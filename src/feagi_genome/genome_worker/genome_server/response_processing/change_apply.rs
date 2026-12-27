@@ -2,26 +2,26 @@
 
 use super::region::{find_region, region_entries};
 use super::{burst_engine, cortical_area, cortical_mapping, modulator, morphology, region_recording};
-use crate::basis::brain_region_ports::{PortSignal, PortSignalSource};
-use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
-use crate::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
-use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
-use crate::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
-use crate::basis::cortical_area::CorticalSubType;
-use crate::basis::cortical_mapping::memory_input::CorticalMappingMemoryInputIdentifier;
-use crate::data::genomes::designer::{GenomeDesigner, RegionPortsEdit};
-use crate::genome_worker::genome_server::change_log::{
+use crate::feagi_genome::basis::brain_region_ports::{PortSignal, PortSignalSource};
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
+use crate::feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
+use crate::feagi_genome::basis::cortical_area::processing::memory::CSTProcessingMemory;
+use crate::feagi_genome::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
+use crate::feagi_genome::basis::cortical_area::CorticalSubType;
+use crate::feagi_genome::basis::cortical_mapping::memory_input::CorticalMappingMemoryInputIdentifier;
+use crate::feagi_genome::data::genomes::designer::{GenomeDesigner, RegionPortsEdit};
+use crate::feagi_genome::genome_worker::genome_server::change_log::{
     AreaOrigin, ChangeLog, ChangeSnapshot, CreatedAreaParams, GenomeChangeOperation, RecordedRule,
 };
-use crate::genome_worker::genome_server::requests::categories::cortical_area::{
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{
     CorticalAreaInfo, CreateCloneFeagiRequestMessage, CreateCloneFeagiRequestMessageError, WrittenNumber,
 };
-use crate::genome_worker::genome_server::requests::categories::genome::{
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome::{
     ApplyChangeError, ChangeApplyStatus, CreateChangesApplyFeagiRequestMessage, CreateChangesApplyFeagiRequestMessageResponse,
 };
-use crate::genome_worker::genome_server::requests::categories::prelude::*;
-use crate::genome_worker::genome_server::requests::unit_codes;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
+use crate::feagi_genome::genome_worker::genome_server::requests::unit_codes;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use std::collections::{BTreeMap, HashMap};
 
 /// What a create calls a memory area

@@ -25,7 +25,7 @@ impl ZenohConnectConfig {
     /// Connect settings for `mode` from the Zenoh 1.10.1 configuration example.
     pub fn for_mode(mode: ZenohNodeMode) -> Self {
         match mode {
-            #[cfg(feature = "std")]
+            #[cfg(feature = "zenoh")]
             ZenohNodeMode::Peer | ZenohNodeMode::Router => Self {
                 timeout_ms: ZenohTimeoutMs::Forever,
                 endpoints: Vec::new(),
@@ -68,11 +68,11 @@ impl ZenohListenConfig {
     /// Listen settings for `mode` from the Zenoh 1.10.1 configuration example.
     pub fn for_mode(mode: ZenohNodeMode) -> Self {
         let endpoints = match mode {
-            #[cfg(feature = "std")]
+            #[cfg(feature = "zenoh")]
             ZenohNodeMode::Router => {
                 vec![ZenohEndpointEntry::Locator("tcp/[::]:7447".to_string())]
             }
-            #[cfg(feature = "std")]
+            #[cfg(feature = "zenoh")]
             ZenohNodeMode::Peer => vec![ZenohEndpointEntry::Locator("tcp/[::]:0".to_string())],
             ZenohNodeMode::Client => Vec::new(),
         };

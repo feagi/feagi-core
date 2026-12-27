@@ -1,27 +1,27 @@
 // Only the rayon engine calls it
-#[cfg_attr(not(feature = "rayon"), allow(dead_code))]
-pub(crate) mod leak_regulation;
+#[cfg_attr(not(feature = "burst-cpu"), allow(dead_code))]
+pub(in crate::burst_cpu) mod leak_regulation;
 
-use crate::neuron_model_dynamics::{add_signals, CPUParallelNeuronDynamics, NeuronCPUAreaState, NeuronCPUParallelDynamics};
-use crate::shared_structs::NeuronRandom;
-use crate::modulator_dynamics::{ModulatorList, ModulatorSignal};
-use burst_basis::neuron_io::NeuronSignal;
-use connectome_basis::modulation::ModulatorKind;
-use connectome_basis::neuron_layout::NeuronLayoutOf;
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::spike_train::SpikeTrain;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantKind;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{LeakNeuronState, LeakTarget};
+use crate::burst_cpu::neuron_model_dynamics::{add_signals, CPUParallelNeuronDynamics, NeuronCPUAreaState, NeuronCPUParallelDynamics};
+use crate::burst_cpu::shared_structs::NeuronRandom;
+use crate::burst_cpu::modulator_dynamics::{ModulatorList, ModulatorSignal};
+use crate::burst_basis::neuron_io::NeuronSignal;
+use crate::connectome_basis::modulation::ModulatorKind;
+use crate::connectome_basis::neuron_layout::NeuronLayoutOf;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::spike_train::SpikeTrain;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantKind;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{LeakNeuronState, LeakTarget};
 use self::leak_regulation::{
     leak_by_share, leak_charge, leak_homeostat, step_area_leak, step_leak_homeostat, take_in_burst, AreaLeakStep, KeptLeakState, LeakHomeostat,
     LeakHomeostatBurst, LeakTerms,
 };
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::{NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyTrait};
-use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
-use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedDecimalUnwrappedTrait, QuantizedElementBase, QuantizedUnsignedIntegerTrait};
-use feagi_basis::BurstDelta;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::{NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyTrait};
+use crate::basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
+use crate::basis::prelude::{QuantizedDecimalTrait, QuantizedDecimalUnwrappedTrait, QuantizedElementBase, QuantizedUnsignedIntegerTrait};
+use crate::basis::BurstDelta;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 
 /// What the CPU engine keeps of an area of the legacy model. All of it is written again in every burst, `kept` from what it was
 #[derive(Debug, Clone, PartialEq)]
@@ -141,7 +141,7 @@ where
             // The fires in a row come from the spike train, which ends with the burst before. Fires forced by
             // stimulation or replay are in it, so they count too
             let fire_limit = area_state.fire_spacing.map(|spacing| FireLimit { spacing, most_fires: cortical_properties.consecutive_fire_count_max });
-            let fires_in_a_row = fire_limit.map_or(NM::FireCount::QUANT_ZERO, |limit| crate::spike_train::fires_in_a_row(spike_train, limit.spacing, limit.most_fires));
+            let fires_in_a_row = fire_limit.map_or(NM::FireCount::QUANT_ZERO, |limit| crate::burst_cpu::spike_train::fires_in_a_row(spike_train, limit.spacing, limit.most_fires));
             if fire_limit.is_some_and(|limit| fires_in_a_row >= limit.most_fires) {
                 // Checked before the chance, so a neuron that has to pause asks for nothing. The pause is
                 // this one burst, after which the train has a gap and the count starts again

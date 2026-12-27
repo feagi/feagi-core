@@ -3,32 +3,32 @@
 //! slots of the whole destination area, and every synapse already entering it has to be pointed to its
 //! new one. Mappings added together move them once
 
-use crate::parallel_burst_engines::rayon_engine::allocator::{AxonBundleDetails, CorticalAreaDetails, RayonConnectomeAllocator};
-use crate::parallel_burst_engines::rayon_engine::connectome::{
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::allocator::{AxonBundleDetails, CorticalAreaDetails, RayonConnectomeAllocator};
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::connectome::{
     with_neuron_model, with_synaptogenesis, RayonConnectome, RayonDataAxonBundleModelElement, RayonDataSynapseModelElement, RayonNeuronModel, RayonSynapseElement, RayonSynapseModel,
     RayonTableAxonBundleElement,
 };
-use crate::parallel_burst_engines::rayon_engine::memory_limit::{
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::memory_limit::{
     bytes_of_bundle_table_element, bytes_per_spike_train, bytes_per_synapse, Estimate,
 };
-use crate::shared_structs::{InverseOutgoingConnectionCount, NeuronInputSlotIndex, NeuronInputSlots};
-use connectome_basis::modulation::ModulatorListIndex;
-use burst_basis::connectome_reshaping::{
+use crate::burst_cpu::shared_structs::{InverseOutgoingConnectionCount, NeuronInputSlotIndex, NeuronInputSlots};
+use crate::connectome_basis::modulation::ModulatorListIndex;
+use crate::burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeResultantVoxelToVoxelMappingEntriesAdd, ConnectomeReshapeResultantVoxelToVoxelMappingEntryAdd, ConnectomeReshapeStep,
     ConnectomeReshapeStepHandler, ConnectomeReshapeStepVoxelToVoxelMappingEntriesAdd, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
 };
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex, NeuronModelNeuronQuantIndex};
-use connectome_basis::neuron_models::neuron_models::NMKind;
-use connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
-use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
-use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::{SMV2VData, SMV2VDefinition};
-use connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag;
-use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
-use connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, EngineAxonBundleIndex, EngineSynapseIndex, SynapseCount, SynapseModelAxonBundleQuantIndex, SynapseV2VModelParameter};
+use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex, NeuronModelNeuronQuantIndex};
+use crate::connectome_basis::neuron_models::neuron_models::NMKind;
+use crate::connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::{SMV2VData, SMV2VDefinition};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, EngineAxonBundleIndex, EngineSynapseIndex, SynapseCount, SynapseModelAxonBundleQuantIndex, SynapseV2VModelParameter};
 use core::ops::Range;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_basis::quantization::quantizable::DecimalQuantizationLevel;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::basis::quantization::quantizable::DecimalQuantizationLevel;
 
 impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<FIQ>, RayonConnectome<FIQ>>
     for RayonConnectomeAllocator<FIQ>
@@ -547,7 +547,7 @@ pub(super) fn bytes_of_new_rings(level: DecimalQuantizationLevel, neurons: usize
     let wanted = if longest > SynapticDelay::SHORTEST { usize::from(longest.bursts()) } else { 0 };
     match wanted.max(old_ring) {
         0 => 0,
-        ring => crate::parallel_burst_engines::rayon_engine::delayed_inputs::bytes_of_rings(level, neurons, ring, slots),
+        ring => crate::burst_cpu::parallel_burst_engines::rayon_engine::delayed_inputs::bytes_of_rings(level, neurons, ring, slots),
     }
 }
 
@@ -611,18 +611,18 @@ pub(super) fn take_first_fit_or_end(free: &mut Vec<Range<usize>>, count: usize, 
 
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 pub(super) mod tests {
-    use crate::parallel_burst_engines::rayon_engine::area_removal_tests::{Brain, Kind, Link};
-    use crate::parallel_burst_engines::rayon_engine::combined_tests::{connect_data, learns};
-    use crate::parallel_burst_engines::rayon_engine::plastic_synapses_tests::{all_to_all, plastic_mapping_data, Fiq, PlasticMapping};
-    use burst_basis::burst_engine::BurstEngine;
-    use burst_basis::connectome_editing::{ConnectomeEditError, ConnectomeEditResultantEnum};
-    use burst_basis::connectome_reshaping::{
+    use crate::burst_cpu::parallel_burst_engines::rayon_engine::area_removal_tests::{Brain, Kind, Link};
+    use crate::burst_cpu::parallel_burst_engines::rayon_engine::combined_tests::{connect_data, learns};
+    use crate::burst_cpu::parallel_burst_engines::rayon_engine::plastic_synapses_tests::{all_to_all, plastic_mapping_data, Fiq, PlasticMapping};
+    use crate::burst_basis::burst_engine::BurstEngine;
+    use crate::burst_basis::connectome_editing::{ConnectomeEditError, ConnectomeEditResultantEnum};
+    use crate::burst_basis::connectome_reshaping::{
         ConnectomeReshapeError, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntriesAdd,
         ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
     };
-    use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-    use feagi_basis::parallelism::block_on_thread;
-    use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+    use crate::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+    use crate::basis::parallelism::block_on_thread;
+    use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
 
     /// (source, destination, delay, whether it learns) of mappings added together, those into one area next to each other
     const TOGETHER: [(usize, usize, u8, bool); 6] = [(1, 3, 3, false), (2, 3, 1, true), (1, 4, 1, false), (2, 4, 5, true), (4, 4, 1, false), (1, 5, 2, false)];

@@ -3,17 +3,17 @@
 use super::area_removal_tests::{Brain, Kind};
 use super::learned_links_tests::{learned, links, memories, props, quiet, scene, tick, two_memories, MemorySpec, MEM, MEM2, ORD, TWIN, UP, UP2};
 use super::plastic_synapses_tests::Fiq;
-use burst_basis::burst_engine::BurstEngine;
-use burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditResultantEnum};
-use burst_basis::memory_inspection::{
+use crate::burst_basis::burst_engine::BurstEngine;
+use crate::burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditResultantEnum};
+use crate::burst_basis::memory_inspection::{
     ConnectomeEditQueryMemories, ConnectomeEditQueryMemory, ConnectomeEditQueryMemoryLinks, ConnectomeEditQueryMemoryNeurons, MemoriesInSlots,
     MemoryAnswer, MemoryLinkEnd, MemoryLinkRange, MemoryLinksInRange, MemoryLinksQuantEnum, MemoryNeuronsInRange, MemoryReport,
     MEMORIES_REPLY_CAPACITY, MEMORY_LINKS_REPLY_CAPACITY, MEMORY_NEURONS_REPLY_CAPACITY,
 };
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::PlasticityMode;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::PlasticityMode;
 use core::cmp::Reverse;
 use core::ops::Range;
-use feagi_basis::parallelism::block_on_thread;
+use crate::basis::parallelism::block_on_thread;
 
 const FULL: u32 = MEMORIES_REPLY_CAPACITY as u32;
 

@@ -1,7 +1,7 @@
 //! What is kept of a memory neuron and of its area. Each burst engine has the rules of their life
-use crate::neuron_models::neuron_models::feagi_legacy_memory::pattern::PatternId;
-use crate::neuron_models::neuron_models::feagi_legacy_memory::{wrapped, NMFeagiLegacyMemoryTrait};
-use feagi_basis::quantization::quantizable::{
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::PatternId;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::{wrapped, NMFeagiLegacyMemoryTrait};
+use crate::basis::quantization::quantizable::{
     DataValueQuantizationError, QuantizedDecimalTrait, QuantizedDecimalUnwrappedTrait, QuantizedUnsignedIntegerTrait,
 };
 use serde::{Deserialize, Serialize};

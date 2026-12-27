@@ -2,10 +2,10 @@
 //! whoever needs it once the neurons ran has it kept here
 
 use super::connectome::{with_neuron_model, RayonDataNeuronMembranePotentialsCollection, RayonNeuronModel, RayonTableCorticalCollection};
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, NeuronModelNeuronQuantIndex};
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_basis::quantization::quantizable::QuantizedDecimalTrait;
+use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, NeuronModelNeuronQuantIndex};
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::basis::quantization::quantizable::QuantizedDecimalTrait;
 use rayon::iter::{IndexedParallelIterator, IntoParallelRefMutIterator, ParallelIterator};
 
 /// Below this, splitting the neurons up takes longer than copying a number for each

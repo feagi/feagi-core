@@ -4,8 +4,8 @@
 mod settings;
 mod state;
 
-use feagi_basis::create_wrapped_quantized_unsigned_integer;
-use feagi_basis::quantization::quantizable::QuantizedUnsignedIntegerUnwrappedTrait;
+use crate::basis::create_wrapped_quantized_unsigned_integer;
+use crate::basis::quantization::quantizable::QuantizedUnsignedIntegerUnwrappedTrait;
 
 pub use settings::{
     ModulatorKind, ModulatorSettings, ModulatorSettingsError, ModulatorStrength, ModulatorTarget,

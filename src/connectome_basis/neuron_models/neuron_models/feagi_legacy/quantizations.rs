@@ -1,24 +1,24 @@
-use crate::neuron_models::neuron_models::{NMEnum, NMKind, NeuronModelEnumConversionError};
+use crate::connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind, NeuronModelEnumConversionError};
 #[cfg(feature = "alloc")]
-use crate::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
+use crate::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
 #[cfg(feature = "alloc")]
-use crate::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-use crate::neuron_models::model_basis::payload_tag::NMPayloadTag;
+use crate::connectome_basis::neuron_models::model_basis::payload_tag::NMPayloadTag;
 #[cfg(feature = "alloc")]
-use crate::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag};
+use crate::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag};
 
 pub mod quant_standard_32_bit {
-    use crate::neuron_models::neuron_models::feagi_legacy::neurogenesis::FeagiLegacyScratchVarianceDefaults;
-    use crate::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantKind;
-    use crate::neuron_models::neuron_models::feagi_legacy::{NMFeagiLegacyDataCorticalInternal, NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyDataCorticalScratch, NMFeagiLegacyDataCorticalVariance, NMFeagiLegacyDataNeuronInternal, NMFeagiLegacyDataNeuronScratch, NMFeagiLegacyDataNeuronVariance, NMFeagiLegacyTrait};
-    use crate::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
-    use crate::neuron_layout::voxel::NeuronLayoutTagVoxel;
-    use crate::neuron_models::model_basis::NeuronModel;
-    use crate::neuron_models::model_basis::payload_tag::NMPayloadTag;
-    use crate::neuron_models::neuron_models::NeuronModelEnumConversionError;
+    use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::neurogenesis::FeagiLegacyScratchVarianceDefaults;
+    use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantKind;
+    use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::{NMFeagiLegacyDataCorticalInternal, NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyDataCorticalScratch, NMFeagiLegacyDataCorticalVariance, NMFeagiLegacyDataNeuronInternal, NMFeagiLegacyDataNeuronScratch, NMFeagiLegacyDataNeuronVariance, NMFeagiLegacyTrait};
+    use crate::connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
+    use crate::connectome_basis::neuron_layout::voxel::NeuronLayoutTagVoxel;
+    use crate::connectome_basis::neuron_models::model_basis::NeuronModel;
+    use crate::connectome_basis::neuron_models::model_basis::payload_tag::NMPayloadTag;
+    use crate::connectome_basis::neuron_models::neuron_models::NeuronModelEnumConversionError;
     use super::NMFeagiLegacyQuantEnum;
-    use crate::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
+    use crate::connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
 
     #[derive(Clone, Copy, PartialEq, Debug, Eq, Hash, ::serde::Serialize, ::serde::Deserialize)]
     pub struct NMFeagiLegacyQuantStandard32Bit;
@@ -87,11 +87,11 @@ impl<P: NMPayloadTag> NMFeagiLegacyQuantEnum<P> {
     }
 
     /// The cortical level context of the layout of the neurogenesis held, whichever quantization it is
-    pub fn get_layout_cortical_context<FIQ: crate::quantization_levels::FeagiIndexQuantization>(&self) -> crate::neuron_layout::CorticalLayoutContextEnum<FIQ>
+    pub fn get_layout_cortical_context<FIQ: crate::connectome_basis::quantization_levels::FeagiIndexQuantization>(&self) -> crate::connectome_basis::neuron_layout::CorticalLayoutContextEnum<FIQ>
     where
-        P: crate::neuron_models::neuron_models::NMNeurogenesisTagType<FIQ>,
+        P: crate::connectome_basis::neuron_models::neuron_models::NMNeurogenesisTagType<FIQ>,
     {
-        use crate::neuron_models::neuron_models::NMNeurogenesisTagType;
+        use crate::connectome_basis::neuron_models::neuron_models::NMNeurogenesisTagType;
         match self {
             Self::Standard32Bit(v) => <P as NMNeurogenesisTagType<FIQ>>::get_layout_cortical_context::<NMFeagiLegacyQuantStandard32Bit>(v),
         }

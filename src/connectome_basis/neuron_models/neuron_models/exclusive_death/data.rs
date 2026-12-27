@@ -1,4 +1,4 @@
-use crate::neuron_models::neuron_models::exclusive_death::NMExclusiveDeathTrait;
+use crate::connectome_basis::neuron_models::neuron_models::exclusive_death::NMExclusiveDeathTrait;
 
 //region Cortical Properties
 
@@ -20,13 +20,13 @@ impl<NM: NMExclusiveDeathTrait> NMExclusiveDeathDataCorticalProperties<NM> {
     #[doc = r" infinite or NaN"]
     pub fn requantize<To: NMExclusiveDeathTrait>(
         &self,
-    ) -> ::core::result::Result<NMExclusiveDeathDataCorticalProperties<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError>
+    ) -> ::core::result::Result<NMExclusiveDeathDataCorticalProperties<To>, crate::basis::quantization::quantizable::DataValueQuantizationError>
     {
         Ok(NMExclusiveDeathDataCorticalProperties::new())
     }
 }
 
-impl<NM: NMExclusiveDeathTrait> crate::neuron_models::model_basis::model_data::CorticalDataPropertiesSpecification<NM>
+impl<NM: NMExclusiveDeathTrait> crate::connectome_basis::neuron_models::model_basis::model_data::CorticalDataPropertiesSpecification<NM>
     for NMExclusiveDeathDataCorticalProperties<NM>
 {
 }
@@ -53,12 +53,12 @@ impl<NM: NMExclusiveDeathTrait> NMExclusiveDeathDataCorticalInternal<NM> {
     #[doc = r" infinite or NaN"]
     pub fn requantize<To: NMExclusiveDeathTrait>(
         &self,
-    ) -> ::core::result::Result<NMExclusiveDeathDataCorticalInternal<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError> {
+    ) -> ::core::result::Result<NMExclusiveDeathDataCorticalInternal<To>, crate::basis::quantization::quantizable::DataValueQuantizationError> {
         Ok(NMExclusiveDeathDataCorticalInternal::new())
     }
 }
 
-impl<NM: NMExclusiveDeathTrait> crate::neuron_models::model_basis::model_data::CorticalDataInternalSpecification<NM>
+impl<NM: NMExclusiveDeathTrait> crate::connectome_basis::neuron_models::model_basis::model_data::CorticalDataInternalSpecification<NM>
     for NMExclusiveDeathDataCorticalInternal<NM>
 {
 }
@@ -85,12 +85,12 @@ impl<NM: NMExclusiveDeathTrait> NMExclusiveDeathDataCorticalScratch<NM> {
     #[doc = r" infinite or NaN"]
     pub fn requantize<To: NMExclusiveDeathTrait>(
         &self,
-    ) -> ::core::result::Result<NMExclusiveDeathDataCorticalScratch<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError> {
+    ) -> ::core::result::Result<NMExclusiveDeathDataCorticalScratch<To>, crate::basis::quantization::quantizable::DataValueQuantizationError> {
         Ok(NMExclusiveDeathDataCorticalScratch::new())
     }
 }
 
-impl<NM: NMExclusiveDeathTrait> crate::neuron_models::model_basis::model_data::CorticalDataScratchSpecification<NM>
+impl<NM: NMExclusiveDeathTrait> crate::connectome_basis::neuron_models::model_basis::model_data::CorticalDataScratchSpecification<NM>
     for NMExclusiveDeathDataCorticalScratch<NM>
 {
 }
@@ -117,7 +117,7 @@ impl<NM: NMExclusiveDeathTrait> NMExclusiveDeathDataCorticalVariance<NM> {
     #[doc = r" infinite or NaN"]
     pub fn requantize<To: NMExclusiveDeathTrait>(
         &self,
-    ) -> ::core::result::Result<NMExclusiveDeathDataCorticalVariance<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError> {
+    ) -> ::core::result::Result<NMExclusiveDeathDataCorticalVariance<To>, crate::basis::quantization::quantizable::DataValueQuantizationError> {
         Ok(NMExclusiveDeathDataCorticalVariance::new())
     }
 }
@@ -144,12 +144,12 @@ impl<NM: NMExclusiveDeathTrait> NMExclusiveDeathDataNeuronInternal<NM> {
     #[doc = r" infinite or NaN"]
     pub fn requantize<To: NMExclusiveDeathTrait>(
         &self,
-    ) -> ::core::result::Result<NMExclusiveDeathDataNeuronInternal<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError> {
+    ) -> ::core::result::Result<NMExclusiveDeathDataNeuronInternal<To>, crate::basis::quantization::quantizable::DataValueQuantizationError> {
         Ok(NMExclusiveDeathDataNeuronInternal::new())
     }
 }
 
-impl<NM: NMExclusiveDeathTrait> crate::neuron_models::model_basis::model_data::NeuronDataInternalSpecification<NM>
+impl<NM: NMExclusiveDeathTrait> crate::connectome_basis::neuron_models::model_basis::model_data::NeuronDataInternalSpecification<NM>
     for NMExclusiveDeathDataNeuronInternal<NM>
 {
 }
@@ -176,12 +176,12 @@ impl<NM: NMExclusiveDeathTrait> NMExclusiveDeathDataNeuronScratch<NM> {
     #[doc = r" infinite or NaN"]
     pub fn requantize<To: NMExclusiveDeathTrait>(
         &self,
-    ) -> ::core::result::Result<NMExclusiveDeathDataNeuronScratch<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError> {
+    ) -> ::core::result::Result<NMExclusiveDeathDataNeuronScratch<To>, crate::basis::quantization::quantizable::DataValueQuantizationError> {
         Ok(NMExclusiveDeathDataNeuronScratch::new())
     }
 }
 
-impl<NM: NMExclusiveDeathTrait> crate::neuron_models::model_basis::model_data::NeuronDataScratchSpecification<NM>
+impl<NM: NMExclusiveDeathTrait> crate::connectome_basis::neuron_models::model_basis::model_data::NeuronDataScratchSpecification<NM>
     for NMExclusiveDeathDataNeuronScratch<NM>
 {
 }
@@ -207,12 +207,12 @@ impl<NM: NMExclusiveDeathTrait> NMExclusiveDeathDataNeuronVariance<NM> {
     #[doc = r" infinite or NaN"]
     pub fn requantize<To: NMExclusiveDeathTrait>(
         &self,
-    ) -> ::core::result::Result<NMExclusiveDeathDataNeuronVariance<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError> {
+    ) -> ::core::result::Result<NMExclusiveDeathDataNeuronVariance<To>, crate::basis::quantization::quantizable::DataValueQuantizationError> {
         Ok(NMExclusiveDeathDataNeuronVariance::new())
     }
 }
 
-impl<NM: NMExclusiveDeathTrait> crate::neuron_models::model_basis::model_data::NeuronDataVarianceSpecification<NM>
+impl<NM: NMExclusiveDeathTrait> crate::connectome_basis::neuron_models::model_basis::model_data::NeuronDataVarianceSpecification<NM>
     for NMExclusiveDeathDataNeuronVariance<NM>
 {
 }

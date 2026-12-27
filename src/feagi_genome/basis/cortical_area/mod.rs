@@ -4,38 +4,38 @@ pub mod processing;
 pub mod sensor;
 pub mod motor;
 
-use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNG;
-use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierParseError, FauxCorticalIdentifier};
-use crate::basis::cortical_area::foundation::{CTFoundationEnum, CTFoundationKind};
-use crate::basis::cortical_area::processing::{CTProcessingEnum, CTProcessingKind};
-use crate::basis::cortical_area::sensor::{CTSensorEnum, CTSensorKind};
-use crate::basis::cortical_area::motor::{CTMotorEnum, CTMotorKind};
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNG;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierParseError, FauxCorticalIdentifier};
+use crate::feagi_genome::basis::cortical_area::foundation::{CTFoundationEnum, CTFoundationKind};
+use crate::feagi_genome::basis::cortical_area::processing::{CTProcessingEnum, CTProcessingKind};
+use crate::feagi_genome::basis::cortical_area::sensor::{CTSensorEnum, CTSensorKind};
+use crate::feagi_genome::basis::cortical_area::motor::{CTMotorEnum, CTMotorKind};
 use core::marker::PhantomData;
 use cortical_identifiers::inner::CorticalIdentifierInner;
 use cortical_identifiers::inner::CorticalIdentifierInnerEncoder;
 #[cfg(feature = "alloc")]
-use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
 #[cfg(feature = "alloc")]
-use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::from_storage::NeurogenesisByStorage;
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::from_storage::NeurogenesisByStorage;
 #[cfg(feature = "alloc")]
-use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMInternalDataTag;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind, NMNeurogenesisTagType};
-use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisByGenerator;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisMethod;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::NeuronModel;
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMInternalDataTag;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind, NMNeurogenesisTagType};
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisByGenerator;
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisMethod;
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::NeuronModel;
 use serde::{Deserialize, Serialize};
-use feagi_basis::collections::spatial::writer::SpatialIndexerWriter;
-use feagi_basis::neurons::{CorticalAreaNeuronCount, DimensionalCorticalAreaDimensions};
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_connectome::connectome_basis::neuron_layout::{CorticalLayoutContextEnum, NeuronLayoutOf, NeuronLayoutParameters, NeuronLayoutTag};
-use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
-use feagi_connectome::connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMCorticalPropertiesTag, NMNeurogenesisGeneratorTag, NMPayloadTag};
+use crate::basis::collections::spatial::writer::SpatialIndexerWriter;
+use crate::basis::neurons::{CorticalAreaNeuronCount, DimensionalCorticalAreaDimensions};
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::feagi_connectome::connectome_basis::neuron_layout::{CorticalLayoutContextEnum, NeuronLayoutOf, NeuronLayoutParameters, NeuronLayoutTag};
+use crate::feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use crate::feagi_connectome::connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMCorticalPropertiesTag, NMNeurogenesisGeneratorTag, NMPayloadTag};
 #[cfg(feature = "alloc")]
-use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag};
-use crate::basis::cortical_unit::CorticalUnitChannelCount;
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag};
+use crate::feagi_genome::basis::cortical_unit::CorticalUnitChannelCount;
 // TODO for IDs, we should probably use a seperate enum of const for setting byte indexing
 
 /// A cortical subtype is a higher level description of a cortical area, such as Power or
@@ -806,7 +806,7 @@ impl<CST: CorticalSubType, FIQ: FeagiIndexQuantization, P: NMNeurogenesisTagType
 #[cfg(feature = "alloc")]
 impl<FIQ: FeagiIndexQuantization> CorticalTypedEnum<CSTNeurogenesisTag<NMNeurogenesisStorageOrGeneratorTag<FIQ>>> {
     /// False if this holds stored neuron data that does not have one value per neuron of its layout
-    pub(crate) fn stored_neurons_match_layout(&self) -> bool {
+    pub(in crate::feagi_genome) fn stored_neurons_match_layout(&self) -> bool {
         let mut matches = true;
         let _: CorticalTypedEnum<CSTNeurogenesisTag<NMNothingTag>> = self.map_ref(CSTMapCheckStored::<FIQ>(&mut matches, PhantomData));
         matches
@@ -841,17 +841,17 @@ impl<CST: CorticalSubType, P: NMPayloadTag> CSTNMMapRef<CST, P, NMNothingTag> fo
 #[cfg(feature = "alloc")]
 impl<FIQ: FeagiIndexQuantization> CorticalTypedEnum<CSTNeurogenesisTag<NMNeurogenesisGeneratorTag<FIQ>>> {
     /// If the neurons of this hold something learned
-    pub(crate) fn is_trainable(&self) -> bool {
+    pub(in crate::feagi_genome) fn is_trainable(&self) -> bool {
         self.read(CSTReadIsTrainable)
     }
 
     /// The bytes of what its area and neurons hold beyond this
-    pub(crate) fn internal_data_bytes(&self) -> usize {
+    pub(in crate::feagi_genome) fn internal_data_bytes(&self) -> usize {
         self.read(CSTReadInternalDataBytes)
     }
 
     /// This holding `data` instead of its start data. None if the data is of another neuron model, or not one value per neuron
-    pub(crate) fn with_internal_data(
+    pub(in crate::feagi_genome) fn with_internal_data(
         &self,
         data: NMEnum<NMInternalDataTag>,
     ) -> Option<CorticalTypedEnum<CSTNeurogenesisTag<NMNeurogenesisStorageOrGeneratorTag<FIQ>>>> {

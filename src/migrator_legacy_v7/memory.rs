@@ -1,8 +1,8 @@
 //! Reads an old genome's memory inputs and replay twins; `lib.rs` calls the builder.
 
-use crate::areas::AreaKind;
-use crate::constants::*;
-use crate::input::{ConnectionV7, GenomeV7, read_text};
+use crate::migrator_legacy_v7::areas::AreaKind;
+use crate::migrator_legacy_v7::constants::*;
+use crate::migrator_legacy_v7::input::{ConnectionV7, GenomeV7, read_text};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What the plan needs to know of each old area

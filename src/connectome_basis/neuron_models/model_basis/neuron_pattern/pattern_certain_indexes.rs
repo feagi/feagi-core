@@ -1,9 +1,9 @@
 use alloc::vec::Vec;
-use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
-use crate::neuron_layout::NeuronLayoutTag;
-use crate::neuron_models::model_basis::neuron_pattern::{NeuronPattern, NeuronPatternError};
-use crate::neuron_models::model_basis::NeuronModel;
-use crate::quantization_levels::FeagiIndexQuantization;
+use crate::basis::neurons::CorticalAreaNeuronLocalIndex;
+use crate::connectome_basis::neuron_layout::NeuronLayoutTag;
+use crate::connectome_basis::neuron_models::model_basis::neuron_pattern::{NeuronPattern, NeuronPatternError};
+use crate::connectome_basis::neuron_models::model_basis::NeuronModel;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
 
 pub struct NeuronPatternCertainIndexes<FIQ, NM>
 where

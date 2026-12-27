@@ -1,6 +1,6 @@
-use crate::parallelism::feagi_signal::signal_errors::FeagiSignalClosed;
-use crate::parallelism::feagi_signal::signal_state::SignalState;
-use crate::parallelism::feagi_signal::signal_traits::{FeagiSignalBackend, FeagiSignalListener, FeagiSignalNotifier};
+use crate::basis::parallelism::feagi_signal::signal_errors::FeagiSignalClosed;
+use crate::basis::parallelism::feagi_signal::signal_state::SignalState;
+use crate::basis::parallelism::feagi_signal::signal_traits::{FeagiSignalBackend, FeagiSignalListener, FeagiSignalNotifier};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// Shared between every notifier and the listener of a std signal

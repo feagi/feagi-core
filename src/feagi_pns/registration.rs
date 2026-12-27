@@ -1,9 +1,9 @@
 //! Registration types between agents and brains. Redefined here for now, to be moved to a shared
 //! crate later
 
-use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use feagi_genome::basis::cortical_unit::CorticalUnitSpawnRequest;
-use feagi_interop::node::feagi_node_id::FeagiNodeID;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::feagi_genome::basis::cortical_unit::CorticalUnitSpawnRequest;
+use crate::feagi_interop::node::feagi_node_id::FeagiNodeID;
 use serde::{Deserialize, Serialize};
 
 /// A human-readable identifier of an agent instance. Up to 16 characters, none of `/ * $ ? #`
@@ -77,8 +77,8 @@ pub enum AgentRegistrationReply {
 /// The key a brain answers registration queries on
 #[cfg(feature = "alloc")]
 pub fn registration_key(brain_node_id: FeagiNodeID) -> String {
-    use feagi_interop::node::feagi_node_id::Base64EncodedFeagiNodeID;
-    use feagi_basis::feagi_id::base_64::FeagiIDBase64;
+    use crate::feagi_interop::node::feagi_node_id::Base64EncodedFeagiNodeID;
+    use crate::basis::feagi_id::base_64::FeagiIDBase64;
     let brain = Base64EncodedFeagiNodeID::from(brain_node_id);
-    format!("{}/{}/registration", feagi_interop::transport::zenoh::zenoh_liveliness_path::FEAGI_KEY_ROOT, brain.as_str())
+    format!("{}/{}/registration", crate::feagi_interop::transport::zenoh::zenoh_liveliness_path::FEAGI_KEY_ROOT, brain.as_str())
 }

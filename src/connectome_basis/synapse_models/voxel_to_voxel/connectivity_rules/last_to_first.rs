@@ -1,12 +1,12 @@
-use feagi_basis::prelude::{QuantizedElementBase, QuantizedUnsignedIntegerTrait};
-use crate::neuron_layout::voxel::NeuronLayoutVoxel;
-use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::basis::{last_voxel, only};
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::{
+use crate::basis::prelude::{QuantizedElementBase, QuantizedUnsignedIntegerTrait};
+use crate::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::basis::{last_voxel, only};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{
     block_synapses, checked_pair_count, voxel_size_and_density, ConnectedBlock, ConnectivityRuleMapper, ConnectivityRuleMapperEnum,
     ConnectivityRuleMapperInitError, VoxelToVoxelGeneratedSynapseMapping,
 };
-use crate::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, SynapseCount};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, SynapseCount};
 
 /// Connectivity Generator (Voxel to Voxel) that connects only the last voxel of the source (the one furthest
 /// along all axes), to the first voxel of the destination. No User Parameters

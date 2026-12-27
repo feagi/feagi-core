@@ -1,9 +1,9 @@
 use core::fmt::Debug;
 use core::hash::Hash;
-use feagi_basis::collections::spatial::SpatialIndexerError;
-use crate::collections::spatial::spatial_indexer::{SpatialIndexer, SpecificSpatialIndexer, SpecificSpatialIndexerEnum};
-use crate::collections::spatial::verify_non_zero_axis;
-use crate::prelude::QuantizedUnsignedIntegerUnwrappedTrait;
+use crate::basis::collections::spatial::SpatialIndexerError;
+use crate::basis::collections::spatial::spatial_indexer::{SpatialIndexer, SpecificSpatialIndexer, SpecificSpatialIndexerEnum};
+use crate::basis::collections::spatial::verify_non_zero_axis;
+use crate::basis::prelude::QuantizedUnsignedIntegerUnwrappedTrait;
 
 /// Capable of spawning or editing a `SpecificSpatialIndexer` with a given axis ordering
 pub trait SpatialIndexerWriter<QI: QuantizedUnsignedIntegerUnwrappedTrait, const NUM_DIMS: usize>:

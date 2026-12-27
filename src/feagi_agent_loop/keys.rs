@@ -1,9 +1,9 @@
 //! The Zenoh keys of registration and of the frames. Both sides make them from the node IDs, so they are never sent
 
 use core::fmt::Write;
-use feagi_basis::feagi_id::base_64::FeagiIDBase64;
-use feagi_interop::node::feagi_node_id::{Base64EncodedFeagiNodeID, FeagiNodeID, NUMBER_OF_BASE_64_BYTES_NODE_ID};
-use feagi_interop::transport::zenoh::zenoh_liveliness_path::FEAGI_KEY_ROOT;
+use crate::basis::feagi_id::base_64::FeagiIDBase64;
+use crate::feagi_interop::node::feagi_node_id::{Base64EncodedFeagiNodeID, FeagiNodeID, NUMBER_OF_BASE_64_BYTES_NODE_ID};
+use crate::feagi_interop::transport::zenoh::zenoh_liveliness_path::FEAGI_KEY_ROOT;
 
 const REGISTRATION: &str = "registration";
 const AGENTS: &str = "agents";

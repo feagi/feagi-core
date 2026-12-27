@@ -1,8 +1,8 @@
-use crate::neuron_models::neuron_models::feagi_advanced::NMFeagiAdvancedTrait;
-use feagi_basis::neurons::CorticalAreaNeuronPotential;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_advanced::NMFeagiAdvancedTrait;
+use crate::basis::neurons::CorticalAreaNeuronPotential;
 
 pub mod wrapped {
-    use feagi_basis::create_wrapped_quantized_decimal;
+    use crate::basis::create_wrapped_quantized_decimal;
 
     create_wrapped_quantized_decimal!(
         /// For handling amounts of time
@@ -41,8 +41,8 @@ impl<NM: NMFeagiAdvancedTrait> NMFeagiAdvancedDataCorticalProperties<NM> {
     #[doc = r" infinite or NaN"]
     pub fn requantize<To: NMFeagiAdvancedTrait>(
         &self,
-    ) -> ::core::result::Result<NMFeagiAdvancedDataCorticalProperties<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError> {
-        use ::feagi_basis::quantization::quantizable::QuantizedDecimalTrait;
+    ) -> ::core::result::Result<NMFeagiAdvancedDataCorticalProperties<To>, crate::basis::quantization::quantizable::DataValueQuantizationError> {
+        use crate::basis::quantization::quantizable::QuantizedDecimalTrait;
         Ok(NMFeagiAdvancedDataCorticalProperties {
             refractory_period: QuantizedDecimalTrait::try_to_quantization(self.refractory_period)?,
             firing_threshold: QuantizedDecimalTrait::try_to_quantization(self.firing_threshold)?,
@@ -55,7 +55,7 @@ impl<NM: NMFeagiAdvancedTrait> NMFeagiAdvancedDataCorticalProperties<NM> {
     }
 }
 
-impl<NM: NMFeagiAdvancedTrait> crate::neuron_models::model_basis::model_data::CorticalDataPropertiesSpecification<NM>
+impl<NM: NMFeagiAdvancedTrait> crate::connectome_basis::neuron_models::model_basis::model_data::CorticalDataPropertiesSpecification<NM>
     for NMFeagiAdvancedDataCorticalProperties<NM>
 {
 }
@@ -75,7 +75,7 @@ impl<NM: NMFeagiAdvancedTrait> NMFeagiAdvancedDataCorticalInternal<NM> {
     #[doc = r" infinite or NaN"]
     pub fn requantize<To: NMFeagiAdvancedTrait>(
         &self,
-    ) -> ::core::result::Result<NMFeagiAdvancedDataCorticalInternal<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError> {
+    ) -> ::core::result::Result<NMFeagiAdvancedDataCorticalInternal<To>, crate::basis::quantization::quantizable::DataValueQuantizationError> {
         Ok(NMFeagiAdvancedDataCorticalInternal::default())
     }
 }
@@ -86,7 +86,7 @@ impl<NM: NMFeagiAdvancedTrait> Default for NMFeagiAdvancedDataCorticalInternal<N
     }
 }
 
-impl<NM: NMFeagiAdvancedTrait> crate::neuron_models::model_basis::model_data::CorticalDataInternalSpecification<NM>
+impl<NM: NMFeagiAdvancedTrait> crate::connectome_basis::neuron_models::model_basis::model_data::CorticalDataInternalSpecification<NM>
     for NMFeagiAdvancedDataCorticalInternal<NM>
 {
 }
@@ -106,7 +106,7 @@ impl<NM: NMFeagiAdvancedTrait> NMFeagiAdvancedDataCorticalScratch<NM> {
     #[doc = r" infinite or NaN"]
     pub fn requantize<To: NMFeagiAdvancedTrait>(
         &self,
-    ) -> ::core::result::Result<NMFeagiAdvancedDataCorticalScratch<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError> {
+    ) -> ::core::result::Result<NMFeagiAdvancedDataCorticalScratch<To>, crate::basis::quantization::quantizable::DataValueQuantizationError> {
         Ok(NMFeagiAdvancedDataCorticalScratch::default())
     }
 }
@@ -117,7 +117,7 @@ impl<NM: NMFeagiAdvancedTrait> Default for NMFeagiAdvancedDataCorticalScratch<NM
     }
 }
 
-impl<NM: NMFeagiAdvancedTrait> crate::neuron_models::model_basis::model_data::CorticalDataScratchSpecification<NM>
+impl<NM: NMFeagiAdvancedTrait> crate::connectome_basis::neuron_models::model_basis::model_data::CorticalDataScratchSpecification<NM>
     for NMFeagiAdvancedDataCorticalScratch<NM>
 {
 }
@@ -143,8 +143,8 @@ impl<NM: NMFeagiAdvancedTrait> NMFeagiAdvancedDataCorticalVariance<NM> {
     #[doc = r" infinite or NaN"]
     pub fn requantize<To: NMFeagiAdvancedTrait>(
         &self,
-    ) -> ::core::result::Result<NMFeagiAdvancedDataCorticalVariance<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError> {
-        use ::feagi_basis::quantization::quantizable::QuantizedDecimalTrait;
+    ) -> ::core::result::Result<NMFeagiAdvancedDataCorticalVariance<To>, crate::basis::quantization::quantizable::DataValueQuantizationError> {
+        use crate::basis::quantization::quantizable::QuantizedDecimalTrait;
         Ok(NMFeagiAdvancedDataCorticalVariance {
             firing_threshold_increment_x: QuantizedDecimalTrait::try_to_quantization(self.firing_threshold_increment_x)?,
             firing_threshold_increment_y: QuantizedDecimalTrait::try_to_quantization(self.firing_threshold_increment_y)?,
@@ -168,15 +168,15 @@ impl<NM: NMFeagiAdvancedTrait> NMFeagiAdvancedDataNeuronInternal<NM> {
     #[doc = r" infinite or NaN"]
     pub fn requantize<To: NMFeagiAdvancedTrait>(
         &self,
-    ) -> ::core::result::Result<NMFeagiAdvancedDataNeuronInternal<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError> {
-        use ::feagi_basis::quantization::quantizable::QuantizedDecimalTrait;
+    ) -> ::core::result::Result<NMFeagiAdvancedDataNeuronInternal<To>, crate::basis::quantization::quantizable::DataValueQuantizationError> {
+        use crate::basis::quantization::quantizable::QuantizedDecimalTrait;
         Ok(NMFeagiAdvancedDataNeuronInternal {
             refractory_countdown: QuantizedDecimalTrait::try_to_quantization(self.refractory_countdown)?,
         })
     }
 }
 
-impl<NM: NMFeagiAdvancedTrait> crate::neuron_models::model_basis::model_data::NeuronDataInternalSpecification<NM>
+impl<NM: NMFeagiAdvancedTrait> crate::connectome_basis::neuron_models::model_basis::model_data::NeuronDataInternalSpecification<NM>
     for NMFeagiAdvancedDataNeuronInternal<NM>
 {
 }
@@ -196,7 +196,7 @@ impl<NM: NMFeagiAdvancedTrait> NMFeagiAdvancedDataNeuronScratch<NM> {
     #[doc = r" infinite or NaN"]
     pub fn requantize<To: NMFeagiAdvancedTrait>(
         &self,
-    ) -> ::core::result::Result<NMFeagiAdvancedDataNeuronScratch<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError> {
+    ) -> ::core::result::Result<NMFeagiAdvancedDataNeuronScratch<To>, crate::basis::quantization::quantizable::DataValueQuantizationError> {
         Ok(NMFeagiAdvancedDataNeuronScratch::default())
     }
 }
@@ -207,7 +207,7 @@ impl<NM: NMFeagiAdvancedTrait> Default for NMFeagiAdvancedDataNeuronScratch<NM> 
     }
 }
 
-impl<NM: NMFeagiAdvancedTrait> crate::neuron_models::model_basis::model_data::NeuronDataScratchSpecification<NM>
+impl<NM: NMFeagiAdvancedTrait> crate::connectome_basis::neuron_models::model_basis::model_data::NeuronDataScratchSpecification<NM>
     for NMFeagiAdvancedDataNeuronScratch<NM>
 {
 }
@@ -227,15 +227,15 @@ impl<NM: NMFeagiAdvancedTrait> NMFeagiAdvancedDataNeuronVariance<NM> {
     #[doc = r" infinite or NaN"]
     pub fn requantize<To: NMFeagiAdvancedTrait>(
         &self,
-    ) -> ::core::result::Result<NMFeagiAdvancedDataNeuronVariance<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError> {
-        use ::feagi_basis::quantization::quantizable::QuantizedDecimalTrait;
+    ) -> ::core::result::Result<NMFeagiAdvancedDataNeuronVariance<To>, crate::basis::quantization::quantizable::DataValueQuantizationError> {
+        use crate::basis::quantization::quantizable::QuantizedDecimalTrait;
         Ok(NMFeagiAdvancedDataNeuronVariance {
             firing_threshold_offset: QuantizedDecimalTrait::try_to_quantization(self.firing_threshold_offset)?,
         })
     }
 }
 
-impl<NM: NMFeagiAdvancedTrait> crate::neuron_models::model_basis::model_data::NeuronDataVarianceSpecification<NM>
+impl<NM: NMFeagiAdvancedTrait> crate::connectome_basis::neuron_models::model_basis::model_data::NeuronDataVarianceSpecification<NM>
     for NMFeagiAdvancedDataNeuronVariance<NM>
 {
 }

@@ -2,18 +2,18 @@
 
 use super::tests::{add_interconnect, add_memory_area, builder_with_region, id_of, memory_generator, meta, Fiq};
 use super::*;
-use crate::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
-use crate::basis::cortical_area::CorticalSubTypeNM;
-use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
-use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
-use feagi_connectome::connectome_basis::modulation::{ModulatorStrength, ModulatorTiming};
-use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
-use feagi_connectome::connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow};
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{PlasticityMode, SMV2VPlasticQuantEnum};
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::VoxelToVoxelSynaptogenesisGenerator;
+use crate::feagi_genome::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
+use crate::feagi_genome::basis::cortical_area::CorticalSubTypeNM;
+use crate::basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
+use crate::basis::neurons::DimensionalCorticalAreaDimensions;
+use crate::feagi_connectome::connectome_basis::modulation::{ModulatorStrength, ModulatorTiming};
+use crate::feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
+use crate::feagi_connectome::connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow};
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{PlasticityMode, SMV2VPlasticQuantEnum};
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::VoxelToVoxelSynaptogenesisGenerator;
 
 type Legacy = NMFeagiLegacyQuantStandard32Bit;
 type Generator = NeurogenesisGeneratorUniformDefault<Fiq, Legacy>;
@@ -246,7 +246,7 @@ fn a_list_holds_known_modulators_once_that_act_on_what_lists_them() {
             meta("Advanced"),
             Default::default(),
             scene.region,
-            CSTProcessingInterconnect::new_default_spawning_request_for::<Fiq, feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::quant_standard_32_bit::NMFeagiAdvancedQuantStandard32Bit>(()),
+            CSTProcessingInterconnect::new_default_spawning_request_for::<Fiq, crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::quant_standard_32_bit::NMFeagiAdvancedQuantStandard32Bit>(()),
         )
         .unwrap();
     scene

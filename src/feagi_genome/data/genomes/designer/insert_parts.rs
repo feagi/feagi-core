@@ -1,38 +1,38 @@
 //! The one way parts of a genome go into the connectome and the designer, in the order they depend on each other
 
 use super::{GenomeDesigner, LoadGenomeError};
-use crate::basis::brain_region::BrainRegionID;
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::basis::cortical_mapping::learned_mapping::{CorticalMappingLearnedMapping, CorticalMappingLearnedMappingIdentifier};
-use crate::basis::cortical_mapping::memory_input::{CorticalMappingMemoryInput, CorticalMappingMemoryInputIdentifier};
-use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleIdentifier, ConnectivityRuleMappingContainerEnum};
-use crate::basis::cortical_mapping::voxel_to_voxel::container::CorticalMappingVoxelToVoxelContainer;
-use crate::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelIdentifier;
-use crate::basis::modulator::ModulatorID;
-use crate::data::containers::brain_region::{BrainRegionContainer, BrainRegionHierarchyContextInner};
-use crate::data::containers::cortical_area::CorticalAreaContainer;
-use crate::data::containers::modulator::ModulatorContainer;
-use crate::data::genomes::storage::sealed::GenesisDensity;
-use crate::data::genomes::storage::GenomeStorage;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_genome::basis::brain_region::BrainRegionID;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::feagi_genome::basis::cortical_mapping::learned_mapping::{CorticalMappingLearnedMapping, CorticalMappingLearnedMappingIdentifier};
+use crate::feagi_genome::basis::cortical_mapping::memory_input::{CorticalMappingMemoryInput, CorticalMappingMemoryInputIdentifier};
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleIdentifier, ConnectivityRuleMappingContainerEnum};
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::container::CorticalMappingVoxelToVoxelContainer;
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelIdentifier;
+use crate::feagi_genome::basis::modulator::ModulatorID;
+use crate::feagi_genome::data::containers::brain_region::{BrainRegionContainer, BrainRegionHierarchyContextInner};
+use crate::feagi_genome::data::containers::cortical_area::CorticalAreaContainer;
+use crate::feagi_genome::data::containers::modulator::ModulatorContainer;
+use crate::feagi_genome::data::genomes::storage::sealed::GenesisDensity;
+use crate::feagi_genome::data::genomes::storage::GenomeStorage;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use std::collections::HashMap;
 
 /// Parts to insert. Their IDs must be free in the designer, and all they name must be in it or among them.
-pub(crate) struct InsertParts<FIQ: FeagiIndexQuantization, Density: GenesisDensity> {
-    pub(crate) inner_brain_regions: HashMap<BrainRegionID, BrainRegionContainer<BrainRegionHierarchyContextInner>>,
-    pub(crate) connectivity_rules: HashMap<ConnectivityRuleIdentifier, ConnectivityRuleMappingContainerEnum<FIQ>>,
-    pub(crate) cortical_areas: HashMap<CorticalIdentifier, CorticalAreaContainer<FIQ, Density::NeurogenesisTag<FIQ>>>,
-    pub(crate) mappings_voxel_to_voxel:
+pub(in crate::feagi_genome) struct InsertParts<FIQ: FeagiIndexQuantization, Density: GenesisDensity> {
+    pub(in crate::feagi_genome) inner_brain_regions: HashMap<BrainRegionID, BrainRegionContainer<BrainRegionHierarchyContextInner>>,
+    pub(in crate::feagi_genome) connectivity_rules: HashMap<ConnectivityRuleIdentifier, ConnectivityRuleMappingContainerEnum<FIQ>>,
+    pub(in crate::feagi_genome) cortical_areas: HashMap<CorticalIdentifier, CorticalAreaContainer<FIQ, Density::NeurogenesisTag<FIQ>>>,
+    pub(in crate::feagi_genome) mappings_voxel_to_voxel:
         HashMap<CorticalMappingVoxelToVoxelIdentifier, CorticalMappingVoxelToVoxelContainer<FIQ, Density::SynaptogenesisTag<FIQ>>>,
-    pub(crate) memory_inputs: HashMap<CorticalMappingMemoryInputIdentifier, CorticalMappingMemoryInput>,
-    pub(crate) learned_mappings: HashMap<CorticalMappingLearnedMappingIdentifier, CorticalMappingLearnedMapping>,
-    pub(crate) modulators: HashMap<ModulatorID, ModulatorContainer>,
+    pub(in crate::feagi_genome) memory_inputs: HashMap<CorticalMappingMemoryInputIdentifier, CorticalMappingMemoryInput>,
+    pub(in crate::feagi_genome) learned_mappings: HashMap<CorticalMappingLearnedMappingIdentifier, CorticalMappingLearnedMapping>,
+    pub(in crate::feagi_genome) modulators: HashMap<ModulatorID, ModulatorContainer>,
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// Inserts the parts and stops at the first refused one; those before it stay, and its modulators are not registered.
     /// Does not resume the connectome or refresh ports.
-    pub(crate) async fn insert_parts<Density: GenesisDensity>(&mut self, parts: InsertParts<FIQ, Density>) -> Result<(), LoadGenomeError<FIQ>> {
+    pub(in crate::feagi_genome) async fn insert_parts<Density: GenesisDensity>(&mut self, parts: InsertParts<FIQ, Density>) -> Result<(), LoadGenomeError<FIQ>> {
         let InsertParts {
             inner_brain_regions,
             connectivity_rules,

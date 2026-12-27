@@ -2,7 +2,7 @@
 
 use core::fmt;
 use core::num::NonZeroU16;
-use feagi_io_units::{AreaCoding, Frames, MotorUnit, Placement, PoseSchema, SensorUnit, Unit, UnitArea, UnitAreaError, UnitAreaRole, ValueCount};
+use crate::feagi_io_units::{AreaCoding, Frames, MotorUnit, Placement, PoseSchema, SensorUnit, Unit, UnitArea, UnitAreaError, UnitAreaRole, ValueCount};
 
 /// The direction byte of a sensor ID.
 const SENSOR: u8 = b'i';

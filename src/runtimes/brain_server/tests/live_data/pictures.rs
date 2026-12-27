@@ -2,7 +2,7 @@
 
 use super::genome::connected_genome;
 use super::*;
-use feagi_genome::basis::cortical_unit::MotorUnit;
+use crate::feagi_genome::basis::cortical_unit::MotorUnit;
 
 const SIZE: [u32; 3] = [4, 2, 3];
 const BYTES: usize = 4 * 2 * 3;

@@ -4,14 +4,14 @@
 use super::engine::S3BurstEngine;
 use super::input_output::{S3BurstInput, S3BurstOutput, S3InputOutput, S3WaitingInput};
 use super::schedule::BurstSchedule;
-use burst_basis::connectome_editing::{
+use crate::burst_basis::connectome_editing::{
     ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditHandler, ConnectomeEditResultantCorticalAreaProperties,
 };
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use embassy_time::{Duration, Timer};
-use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::{FeagiChannelReceiver, FeagiChannelTransmitter};
-use feagi_basis::parallelism::feagi_channel::recycling::Recyclable;
-use feagi_basis::target_frequency::TargetFrequency;
+use crate::basis::parallelism::feagi_channel::base_channels::base_channels::{FeagiChannelReceiver, FeagiChannelTransmitter};
+use crate::basis::parallelism::feagi_channel::recycling::Recyclable;
+use crate::basis::target_frequency::TargetFrequency;
 
 /// How long the loop waits while paused when there is no request it can handle. Bounds how late one is handled while paused
 const PAUSED_POLL_INTERVAL: Duration = Duration::from_millis(1);

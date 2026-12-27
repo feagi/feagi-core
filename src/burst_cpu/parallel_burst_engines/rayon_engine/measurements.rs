@@ -1,6 +1,6 @@
 //! What the CPU engine measures about its own bursts, with its own clock
 
-use burst_basis::metrics::{BurstEngineMetrics, BurstWindow};
+use crate::burst_basis::metrics::{BurstEngineMetrics, BurstWindow};
 use std::time::{Duration, Instant};
 
 /// How much running time a window holds before the next one starts

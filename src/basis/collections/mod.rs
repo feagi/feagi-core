@@ -24,3 +24,6 @@ pub mod generic_collections;
 pub mod spatial;
 
 pub use collections_error::CollectionsError;
+
+pub(crate) use spatial::create_wrapped_signed_integer_spatial;
+pub(crate) use spatial::create_wrapped_unsigned_integer_spatial_dimensions;

@@ -4,15 +4,15 @@ use super::cortical_area::cortical_area_info;
 use super::cortical_mapping::rules_between;
 use super::learned_rule::learned_pairs;
 use super::memory_rule::memory_input_pairs;
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::basis::cortical_mapping::memory_input::CorticalMappingMemoryInputIdentifier;
-use crate::data::genomes::designer::{GenomeDesigner, MoveGroupsError};
-use crate::genome_worker::genome_server::change_log::{
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::feagi_genome::basis::cortical_mapping::memory_input::CorticalMappingMemoryInputIdentifier;
+use crate::feagi_genome::data::genomes::designer::{GenomeDesigner, MoveGroupsError};
+use crate::feagi_genome::genome_worker::genome_server::change_log::{
     AreaOrigin, AreaWithIncoming, ChangeLog, ChangeSnapshot, CreatedAreaParams, GenomeChangeID, GenomeChangeOperation,
 };
-use crate::genome_worker::genome_server::requests::categories::cortical_area::{CorticalAreaInfo, GroupMove};
-use crate::genome_worker::genome_server::requests::categories::prelude::MappingRule;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{CorticalAreaInfo, GroupMove};
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::MappingRule;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use std::collections::{BTreeMap, HashSet};
 
 pub(super) fn area_ids<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>) -> HashSet<CorticalIdentifier> {

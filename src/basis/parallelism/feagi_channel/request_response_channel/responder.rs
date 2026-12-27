@@ -1,8 +1,8 @@
-use crate::parallelism::feagi_channel::base_channels::base_channels::{FeagiChannelReceiver, FeagiChannelTransmitter};
-use crate::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelReceiveError;
-use crate::parallelism::feagi_channel::recycling::Recyclable;
-use crate::parallelism::feagi_channel::request_response_channel::channel_backend::FeagiRequestResponseChannelBackend;
-use crate::parallelism::feagi_channel::request_response_channel::shared_structs::{ReplyStatus, RequestSlot};
+use crate::basis::parallelism::feagi_channel::base_channels::base_channels::{FeagiChannelReceiver, FeagiChannelTransmitter};
+use crate::basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelReceiveError;
+use crate::basis::parallelism::feagi_channel::recycling::Recyclable;
+use crate::basis::parallelism::feagi_channel::request_response_channel::channel_backend::FeagiRequestResponseChannelBackend;
+use crate::basis::parallelism::feagi_channel::request_response_channel::shared_structs::{ReplyStatus, RequestSlot};
 use core::marker::PhantomData;
 use core::ops::DerefMut;
 
@@ -28,7 +28,7 @@ where
     Channels: FeagiRequestResponseChannelBackend,
 {
     /// Creates a responder from the request channel receiver
-    pub(crate) fn new(request_receiver: Channels::RequestReceiver<Request, Response>) -> Self {
+    pub(in crate::basis) fn new(request_receiver: Channels::RequestReceiver<Request, Response>) -> Self {
         FeagiResponder {
             request_receiver,
             _types: PhantomData,

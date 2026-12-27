@@ -1,4 +1,4 @@
-use crate::parallelism::feagi_channel::base_channels::base_errors::{FeagiChannelReceiveError, FeagiChannelTransmitError};
+use crate::basis::parallelism::feagi_channel::base_channels::base_errors::{FeagiChannelReceiveError, FeagiChannelTransmitError};
 use thiserror::Error;
 
 /// A request made over a feagi request / response channel did not produce a response

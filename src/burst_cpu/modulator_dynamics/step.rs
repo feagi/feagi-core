@@ -1,6 +1,6 @@
 //! The step of one modulator
 
-use connectome_basis::modulation::{ModulatorSettings, ModulatorState, ModulatorStrength, ModulatorTiming};
+use crate::connectome_basis::modulation::{ModulatorSettings, ModulatorState, ModulatorStrength, ModulatorTiming};
 
 /// One burst of one modulator. `fired` is the charge its driver fired with in this burst. True while the effect lasts, which includes the
 /// burst it starts in. A fire during the effect or the pause starts nothing

@@ -6,8 +6,8 @@ use super::memory_plan::{
     S3ItemLayout, S3Layouts, S3MemoryItem, S3MemoryNeed, S3MemoryNeeds, S3MemoryPlan, S3PlanError, MEMORY_RULE, PIECE_ALIGNMENT,
 };
 use super::memory_sizes::{S3MemorySizes, S3ModelMemorySizes};
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-use connectome_basis::quantization_levels::{FeagiIndexQuantizationLegacy, FeagiIndexQuantizationLow};
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use crate::connectome_basis::quantization_levels::{FeagiIndexQuantizationLegacy, FeagiIndexQuantizationLow};
 
 /// Those of a firmware with 16 KB of instruction cache
 const PIECES: [u32; 3] = [253_952, 49_168, 16_368];

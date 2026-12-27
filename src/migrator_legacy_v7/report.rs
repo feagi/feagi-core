@@ -1,8 +1,8 @@
 //! What the step did: what converted, what was skipped and why, what changed. All collections are
 //! ordered, so the same input always gives the same bytes.
 
-use crate::core_rules::CoreRulesReport;
-use crate::skip_reason::SkipReason;
+use crate::migrator_legacy_v7::core_rules::CoreRulesReport;
+use crate::migrator_legacy_v7::skip_reason::SkipReason;
 use serde::Serialize;
 use std::collections::BTreeMap;
 

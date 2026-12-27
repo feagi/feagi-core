@@ -1,24 +1,24 @@
 //! The core signal areas (Death, Fatigue, Pain, Pleasure, Fear, Hope): each one ordinary neuron, told apart by ID only; firing does nothing.
 
-use crate::basis::cortical_area::cortical_identifiers::inner::inner_core_signal::CorticalIdentifierInnerEncoderCoreSignal;
-use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInner;
-use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, FauxCorticalIdentifier};
-use crate::basis::cortical_area::foundation::{CTFoundationEnum, CorticalIdentifierFoundation, CorticalTypeFoundation};
-use crate::basis::cortical_area::{
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::inner::inner_core_signal::CorticalIdentifierInnerEncoderCoreSignal;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInner;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, FauxCorticalIdentifier};
+use crate::feagi_genome::basis::cortical_area::foundation::{CTFoundationEnum, CorticalIdentifierFoundation, CorticalTypeFoundation};
+use crate::feagi_genome::basis::cortical_area::{
     CSTNMMap, CSTNMMapRef, CSTPayloadTag, CorticalAllowedRegions, CorticalSubType, CorticalSubTypeNM, NeuronLayoutGateKeeperVoxelBounded,
     SizedVoxelLayoutDefault,
 };
-use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
-use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutTagVoxel;
-use feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMPayloadTag};
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::{NMFeagiLegacyQuantEnum, NMFeagiLegacyQuantKind};
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind, NMNeurogenesisTagType};
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
+use crate::feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutTagVoxel;
+use crate::feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMPayloadTag};
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::{NMFeagiLegacyQuantEnum, NMFeagiLegacyQuantKind};
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind, NMNeurogenesisTagType};
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use serde::{Deserialize, Serialize};
 
-pub use crate::basis::cortical_area::cortical_identifiers::inner::inner_core_signal::CoreSignal;
+pub use crate::feagi_genome::basis::cortical_area::cortical_identifiers::inner::inner_core_signal::CoreSignal;
 
 //region CorticalSubType
 
@@ -190,19 +190,19 @@ impl<P: NMPayloadTag> From<NMFeagiLegacyQuantEnum<P>> for CSTFoundationSignalNME
 
 // Neuron Model: Feagi Legacy
 pub mod feagi_legacy {
-    use crate::basis::cortical_area::foundation::signal::{CSTFoundationSignal, CSTFoundationSignalNMEnum};
-    use crate::basis::cortical_area::{CorticalSubTypeLayoutDefault, CorticalSubTypeNM};
-    use feagi_basis::neurons::CorticalAreaNeuronPotential;
-    use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutOf;
-    use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
-    use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMPayloadTag;
-    use feagi_connectome::connectome_basis::neuron_models::model_basis::NeuronModel;
-    use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-    use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
-    use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::{
+    use crate::feagi_genome::basis::cortical_area::foundation::signal::{CSTFoundationSignal, CSTFoundationSignalNMEnum};
+    use crate::feagi_genome::basis::cortical_area::{CorticalSubTypeLayoutDefault, CorticalSubTypeNM};
+    use crate::basis::neurons::CorticalAreaNeuronPotential;
+    use crate::feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutOf;
+    use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
+    use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMPayloadTag;
+    use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::NeuronModel;
+    use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+    use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
+    use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::{
         NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyDataCorticalVariance, NMFeagiLegacyDataNeuronInternal,
     };
-    use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+    use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 
     /// The same defaults as an Interconnect area, but no refractory period: a signal that is given in neighbouring bursts fires in each of them
     impl CorticalSubTypeNM<CSTFoundationSignal> for NMFeagiLegacyQuantStandard32Bit {

@@ -1,13 +1,13 @@
 //! Where input from outside waits for its burst, and what a burst gave back is sent off. Owned by the burst loop, and
 //! never makes it wait
 
-use burst_basis::neuron_io::{
+use crate::burst_basis::neuron_io::{
     BurstEngineNeuronIo, BurstInput, BurstLoopNeuronIo, BurstLoopState, BurstOutput, BurstOutputArea, BurstOutputChoice, NeuronSignal, WatchedArea,
 };
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_basis::target_frequency::TargetFrequency;
+use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::basis::target_frequency::TargetFrequency;
 use std::time::{Duration, Instant};
 
 /// How long no burst has to run before that is reported, and how often it is from then on. Edits of the connectome pause

@@ -1,6 +1,6 @@
-use crate::quantization::quantizable::base_traits::sealed::QuantizedUnwrappedSeal;
-use crate::quantization::quantizable::data_value_quantization_error::DataValueQuantizationError;
-use crate::quantization::quantizable::{QuantizationLevelPacking, QuantizedElementBase};
+use crate::basis::quantization::quantizable::base_traits::sealed::QuantizedUnwrappedSeal;
+use crate::basis::quantization::quantizable::data_value_quantization_error::DataValueQuantizationError;
+use crate::basis::quantization::quantizable::{QuantizationLevelPacking, QuantizedElementBase};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -647,7 +647,6 @@ pub trait WrappedQuantizedSignedIntegerEnum:
 }
 
 /// Creates a wrapper for quantized signed integers
-#[macro_export]
 macro_rules! create_wrapped_quantized_signed_integer {
     (
         $(#[$meta:meta])*
@@ -657,10 +656,10 @@ macro_rules! create_wrapped_quantized_signed_integer {
         #[repr(transparent)]
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, ::serde::Deserialize)]
         #[serde(bound(deserialize = "Q: ::serde::de::DeserializeOwned"))]
-        $vis struct $struct_name<Q: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(Q);
+        $vis struct $struct_name<Q: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(Q);
 
-        impl<Q: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> $struct_name<Q> {
-            pub const LEVEL: $crate::quantization::quantizable::SignedIntegerQuantizationLevel = Q::LEVEL;
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> $struct_name<Q> {
+            pub const LEVEL: $crate::basis::quantization::quantizable::SignedIntegerQuantizationLevel = Q::LEVEL;
             pub const QUANT_ZERO: Self = Self::const_new(Q::QUANT_ZERO);
             pub const QUANT_ONE: Self = Self::const_new(Q::QUANT_ONE);
             pub const QUANT_MAX: Self = Self::const_new(Q::QUANT_MAX);
@@ -695,18 +694,18 @@ macro_rules! create_wrapped_quantized_signed_integer {
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>
-            $crate::quantization::quantizable::QuantizedElementBase for $struct_name<Q>
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>
+            $crate::basis::quantization::quantizable::QuantizedElementBase for $struct_name<Q>
         {
             const QUANT_ZERO: Self = Self::const_new(Q::QUANT_ZERO);
             const QUANT_ONE: Self = Self::const_new(Q::QUANT_ONE);
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>
-            $crate::quantization::quantizable::QuantizedSignedIntegerTrait for $struct_name<Q>
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>
+            $crate::basis::quantization::quantizable::QuantizedSignedIntegerTrait for $struct_name<Q>
         {
             type QuantType = Q;
-            const LEVEL: $crate::quantization::quantizable::SignedIntegerQuantizationLevel = Q::LEVEL;
+            const LEVEL: $crate::basis::quantization::quantizable::SignedIntegerQuantizationLevel = Q::LEVEL;
             const QUANT_MAX: Self = Self::const_new(Q::QUANT_MAX);
             const QUANT_MAX_I8: Self = Self::const_new(Q::QUANT_MAX_I8);
             const QUANT_MAX_I16: Self = Self::const_new(Q::QUANT_MAX_I16);
@@ -724,11 +723,11 @@ macro_rules! create_wrapped_quantized_signed_integer {
                 Self::const_new(Q::quant_from_isize_unchecked(value))
             }
 
-            fn quant_to_enum(self) -> $crate::quantization::quantizable::SignedIntegerEnum {
+            fn quant_to_enum(self) -> $crate::basis::quantization::quantizable::SignedIntegerEnum {
                 self.0.quant_to_enum()
             }
 
-            fn quant_try_from_isize(value: isize) -> Result<Self, $crate::quantization::quantizable::DataValueQuantizationError> {
+            fn quant_try_from_isize(value: isize) -> Result<Self, $crate::basis::quantization::quantizable::DataValueQuantizationError> {
                 Ok(Self::const_new(Q::quant_try_from_isize(value)?))
             }
 
@@ -752,25 +751,25 @@ macro_rules! create_wrapped_quantized_signed_integer {
                 self.0.quant_to_i64_unchecked()
             }
 
-            fn from_quantization_unchecked<FromQuant: $crate::quantization::quantizable::QuantizedSignedIntegerTrait>(
+            fn from_quantization_unchecked<FromQuant: $crate::basis::quantization::quantizable::QuantizedSignedIntegerTrait>(
                 value: FromQuant,
             ) -> Self {
                 Self::const_new(Q::from_quantization_unchecked(value))
             }
 
-            fn from_quantization_clamped<FromQuant: $crate::quantization::quantizable::QuantizedSignedIntegerTrait>(
+            fn from_quantization_clamped<FromQuant: $crate::basis::quantization::quantizable::QuantizedSignedIntegerTrait>(
                 value: FromQuant,
             ) -> Self {
                 Self::const_new(Q::from_quantization_clamped(value))
             }
 
-            fn try_from_quantization<FromQuant: $crate::quantization::quantizable::QuantizedSignedIntegerTrait>(
+            fn try_from_quantization<FromQuant: $crate::basis::quantization::quantizable::QuantizedSignedIntegerTrait>(
                 value: FromQuant,
-            ) -> Result<Self, $crate::quantization::quantizable::DataValueQuantizationError> {
+            ) -> Result<Self, $crate::basis::quantization::quantizable::DataValueQuantizationError> {
                 Ok(Self::const_new(Q::try_from_quantization(value)?))
             }
 
-            fn clamp_for_quantization<ClampFor: $crate::quantization::quantizable::QuantizedSignedIntegerTrait>(
+            fn clamp_for_quantization<ClampFor: $crate::basis::quantization::quantizable::QuantizedSignedIntegerTrait>(
                 self,
             ) -> Self {
                 Self::const_new(self.0.clamp_for_quantization::<ClampFor>())
@@ -778,7 +777,7 @@ macro_rules! create_wrapped_quantized_signed_integer {
 
             fn clamp_for_quantization_level_runtime(
                 self,
-                level: $crate::quantization::quantizable::SignedIntegerQuantizationLevel,
+                level: $crate::basis::quantization::quantizable::SignedIntegerQuantizationLevel,
             ) -> Self {
                 Self::const_new(self.0.clamp_for_quantization_level_runtime(level))
             }
@@ -792,8 +791,8 @@ macro_rules! create_wrapped_quantized_signed_integer {
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>
-            $crate::quantization::quantizable::QuantizedSignedIntegerWrappedTrait for $struct_name<Q>
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>
+            $crate::basis::quantization::quantizable::QuantizedSignedIntegerWrappedTrait for $struct_name<Q>
         {
             const QUANT_MAX: Self = Self::const_new(Q::QUANT_MAX);
             const QUANT_MAX_I8: Self = Self::const_new(Q::QUANT_MAX_I8);
@@ -810,43 +809,43 @@ macro_rules! create_wrapped_quantized_signed_integer {
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> From<Q> for $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> From<Q> for $struct_name<Q> {
             fn from(value: Q) -> Self {
                 Self(value)
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> From<&Q> for &$struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> From<&Q> for &$struct_name<Q> {
             fn from(value: &Q) -> Self {
                 unsafe { &*(value as *const Q as *const $struct_name<Q>) }
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> From<&mut Q> for &mut $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> From<&mut Q> for &mut $struct_name<Q> {
             fn from(value: &mut Q) -> Self {
                 unsafe { &mut *(value as *mut Q as *mut $struct_name<Q>) }
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> AsRef<Q> for $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> AsRef<Q> for $struct_name<Q> {
             fn as_ref(&self) -> &Q {
                 &self.0
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> AsMut<Q> for $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> AsMut<Q> for $struct_name<Q> {
             fn as_mut(&mut self) -> &mut Q {
                 &mut self.0
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> core::fmt::Display for $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> core::fmt::Display for $struct_name<Q> {
             fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
                 core::fmt::Display::fmt(&self.0, f)
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> ::serde::Serialize for $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> ::serde::Serialize for $struct_name<Q> {
             fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
             where
                 S: ::serde::Serializer,
@@ -855,90 +854,90 @@ macro_rules! create_wrapped_quantized_signed_integer {
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> core::iter::Sum for $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> core::iter::Sum for $struct_name<Q> {
             fn sum<I: Iterator<Item = Self>>(iter: I) -> Self {
                 Self(
-                    iter.map($crate::quantization::quantizable::QuantizedSignedIntegerWrappedTrait::deref)
+                    iter.map($crate::basis::quantization::quantizable::QuantizedSignedIntegerWrappedTrait::deref)
                         .sum(),
                 )
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> core::iter::Product for $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> core::iter::Product for $struct_name<Q> {
             fn product<I: Iterator<Item = Self>>(iter: I) -> Self {
                 Self(
-                    iter.map($crate::quantization::quantizable::QuantizedSignedIntegerWrappedTrait::deref)
+                    iter.map($crate::basis::quantization::quantizable::QuantizedSignedIntegerWrappedTrait::deref)
                         .product(),
                 )
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> core::ops::Add for $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> core::ops::Add for $struct_name<Q> {
             type Output = Self;
             fn add(self, rhs: Self) -> Self::Output {
                 Self(self.0 + rhs.0)
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> core::ops::Sub for $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> core::ops::Sub for $struct_name<Q> {
             type Output = Self;
             fn sub(self, rhs: Self) -> Self::Output {
                 Self(self.0 - rhs.0)
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> core::ops::Mul for $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> core::ops::Mul for $struct_name<Q> {
             type Output = Self;
             fn mul(self, rhs: Self) -> Self::Output {
                 Self(self.0 * rhs.0)
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> core::ops::Div for $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> core::ops::Div for $struct_name<Q> {
             type Output = Self;
             fn div(self, rhs: Self) -> Self::Output {
                 Self(self.0 / rhs.0)
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> core::ops::Rem for $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> core::ops::Rem for $struct_name<Q> {
             type Output = Self;
             fn rem(self, rhs: Self) -> Self::Output {
                 Self(self.0 % rhs.0)
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> core::ops::AddAssign for $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> core::ops::AddAssign for $struct_name<Q> {
             fn add_assign(&mut self, rhs: Self) {
                 self.0 += rhs.0;
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> core::ops::SubAssign for $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> core::ops::SubAssign for $struct_name<Q> {
             fn sub_assign(&mut self, rhs: Self) {
                 self.0 -= rhs.0;
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> core::ops::MulAssign for $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> core::ops::MulAssign for $struct_name<Q> {
             fn mul_assign(&mut self, rhs: Self) {
                 self.0 *= rhs.0;
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> core::ops::DivAssign for $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> core::ops::DivAssign for $struct_name<Q> {
             fn div_assign(&mut self, rhs: Self) {
                 self.0 /= rhs.0;
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> core::ops::RemAssign for $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> core::ops::RemAssign for $struct_name<Q> {
             fn rem_assign(&mut self, rhs: Self) {
                 self.0 %= rhs.0;
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> Default for $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> Default for $struct_name<Q> {
             fn default() -> Self {
                 Self(Q::default())
             }
@@ -954,52 +953,52 @@ macro_rules! create_wrapped_quantized_signed_integer {
             }
 
             impl [<$struct_name Enum>] {
-                pub fn new_from_quantized<FromQuant: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(
+                pub fn new_from_quantized<FromQuant: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(
                     value: $struct_name<FromQuant>
                 ) -> Self {
                     Self::from_signed_integer_enum(
-                        $crate::quantization::quantizable::SignedIntegerEnum::new_from_quantized(value.deref())
+                        $crate::basis::quantization::quantizable::SignedIntegerEnum::new_from_quantized(value.deref())
                     )
                 }
 
-                pub fn from_signed_integer_enum(value: $crate::quantization::quantizable::SignedIntegerEnum) -> Self {
+                pub fn from_signed_integer_enum(value: $crate::basis::quantization::quantizable::SignedIntegerEnum) -> Self {
                     match value {
-                        $crate::quantization::quantizable::SignedIntegerEnum::I8(v) => {
+                        $crate::basis::quantization::quantizable::SignedIntegerEnum::I8(v) => {
                             Self::I8($struct_name::<i8>::new(v))
                         }
-                        $crate::quantization::quantizable::SignedIntegerEnum::I16(v) => {
+                        $crate::basis::quantization::quantizable::SignedIntegerEnum::I16(v) => {
                             Self::I16($struct_name::<i16>::new(v))
                         }
-                        $crate::quantization::quantizable::SignedIntegerEnum::I32(v) => {
+                        $crate::basis::quantization::quantizable::SignedIntegerEnum::I32(v) => {
                             Self::I32($struct_name::<i32>::new(v))
                         }
-                        $crate::quantization::quantizable::SignedIntegerEnum::I64(v) => {
+                        $crate::basis::quantization::quantizable::SignedIntegerEnum::I64(v) => {
                             Self::I64($struct_name::<i64>::new(v))
                         }
                     }
                 }
 
-                pub fn into_signed_integer_enum(self) -> $crate::quantization::quantizable::SignedIntegerEnum {
+                pub fn into_signed_integer_enum(self) -> $crate::basis::quantization::quantizable::SignedIntegerEnum {
                     match self {
-                        Self::I8(v) => $crate::quantization::quantizable::SignedIntegerEnum::I8(v.deref()),
-                        Self::I16(v) => $crate::quantization::quantizable::SignedIntegerEnum::I16(v.deref()),
-                        Self::I32(v) => $crate::quantization::quantizable::SignedIntegerEnum::I32(v.deref()),
-                        Self::I64(v) => $crate::quantization::quantizable::SignedIntegerEnum::I64(v.deref()),
+                        Self::I8(v) => $crate::basis::quantization::quantizable::SignedIntegerEnum::I8(v.deref()),
+                        Self::I16(v) => $crate::basis::quantization::quantizable::SignedIntegerEnum::I16(v.deref()),
+                        Self::I32(v) => $crate::basis::quantization::quantizable::SignedIntegerEnum::I32(v.deref()),
+                        Self::I64(v) => $crate::basis::quantization::quantizable::SignedIntegerEnum::I64(v.deref()),
                     }
                 }
 
-                pub fn get_level(&self) -> $crate::quantization::quantizable::SignedIntegerQuantizationLevel {
+                pub fn get_level(&self) -> $crate::basis::quantization::quantizable::SignedIntegerQuantizationLevel {
                     match self {
-                        Self::I8(_) => $crate::quantization::quantizable::SignedIntegerQuantizationLevel::I8,
-                        Self::I16(_) => $crate::quantization::quantizable::SignedIntegerQuantizationLevel::I16,
-                        Self::I32(_) => $crate::quantization::quantizable::SignedIntegerQuantizationLevel::I32,
-                        Self::I64(_) => $crate::quantization::quantizable::SignedIntegerQuantizationLevel::I64,
+                        Self::I8(_) => $crate::basis::quantization::quantizable::SignedIntegerQuantizationLevel::I8,
+                        Self::I16(_) => $crate::basis::quantization::quantizable::SignedIntegerQuantizationLevel::I16,
+                        Self::I32(_) => $crate::basis::quantization::quantizable::SignedIntegerQuantizationLevel::I32,
+                        Self::I64(_) => $crate::basis::quantization::quantizable::SignedIntegerQuantizationLevel::I64,
                     }
                 }
 
-                pub fn try_into_quant<Quant: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(
+                pub fn try_into_quant<Quant: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(
                     self
-                ) -> Result<Quant, $crate::quantization::quantizable::DataValueQuantizationError> {
+                ) -> Result<Quant, $crate::basis::quantization::quantizable::DataValueQuantizationError> {
                     match self {
                         Self::I8(value) => Quant::try_from_quantization(value.deref()),
                         Self::I16(value) => Quant::try_from_quantization(value.deref()),
@@ -1008,7 +1007,7 @@ macro_rules! create_wrapped_quantized_signed_integer {
                     }
                 }
 
-                pub fn into_quant<Quant: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(self) -> Quant {
+                pub fn into_quant<Quant: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(self) -> Quant {
                     match self {
                         Self::I8(value) => Quant::from_quantization_unchecked(value.deref()),
                         Self::I16(value) => Quant::from_quantization_unchecked(value.deref()),
@@ -1026,31 +1025,31 @@ macro_rules! create_wrapped_quantized_signed_integer {
                     }
                 }
 
-                pub fn try_into_wrapped_quant<Quant: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(
+                pub fn try_into_wrapped_quant<Quant: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(
                     self
-                ) -> Result<$struct_name<Quant>, $crate::quantization::quantizable::DataValueQuantizationError> {
+                ) -> Result<$struct_name<Quant>, $crate::basis::quantization::quantizable::DataValueQuantizationError> {
                     Ok($struct_name::<Quant>::new(self.try_into_quant::<Quant>()?))
                 }
 
-                pub fn into_wrapped_quant<Quant: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(
+                pub fn into_wrapped_quant<Quant: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(
                     self
                 ) -> $struct_name<Quant> {
                     $struct_name::<Quant>::new(self.into_quant::<Quant>())
                 }
             }
 
-            impl $crate::quantization::quantizable::WrappedQuantizedSignedIntegerEnum for [<$struct_name Enum>] {
-                fn get_level(&self) -> $crate::quantization::quantizable::SignedIntegerQuantizationLevel {
+            impl $crate::basis::quantization::quantizable::WrappedQuantizedSignedIntegerEnum for [<$struct_name Enum>] {
+                fn get_level(&self) -> $crate::basis::quantization::quantizable::SignedIntegerQuantizationLevel {
                     [<$struct_name Enum>]::get_level(self)
                 }
 
-                fn try_into_quant<Quant: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(
+                fn try_into_quant<Quant: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(
                     self
-                ) -> Result<Quant, $crate::quantization::quantizable::DataValueQuantizationError> {
+                ) -> Result<Quant, $crate::basis::quantization::quantizable::DataValueQuantizationError> {
                     [<$struct_name Enum>]::try_into_quant(self)
                 }
 
-                fn into_quant<Quant: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(self) -> Quant {
+                fn into_quant<Quant: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(self) -> Quant {
                     [<$struct_name Enum>]::into_quant(self)
                 }
 
@@ -1061,3 +1060,5 @@ macro_rules! create_wrapped_quantized_signed_integer {
         }
     };
 }
+
+pub(crate) use create_wrapped_quantized_signed_integer;

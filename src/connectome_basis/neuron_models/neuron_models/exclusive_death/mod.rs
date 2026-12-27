@@ -6,9 +6,9 @@ pub mod neurogenesis;
 pub mod quantizations;
 
 pub use data::*;
-use crate::neuron_layout::voxel::NeuronLayoutTagVoxel;
-use crate::neuron_models::model_basis::NeuronModel;
-use crate::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantKind;
+use crate::connectome_basis::neuron_layout::voxel::NeuronLayoutTagVoxel;
+use crate::connectome_basis::neuron_models::model_basis::NeuronModel;
+use crate::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantKind;
 
 /// Quantization For the Exclusive Death type
 pub trait NMExclusiveDeathTrait:

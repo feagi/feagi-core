@@ -2,7 +2,7 @@
 
 use super::import::LegacyImport;
 use crate::runtimes::brain_server::agent_unit::AgentUnit;
-use feagi_genome::basis::cortical_unit::CorticalUnitSpawnRequest;
+use crate::feagi_genome::basis::cortical_unit::CorticalUnitSpawnRequest;
 
 impl LegacyImport {
     /// Sides that are only a default are as the agent had them, if it had the unit with the same coding

@@ -1,11 +1,11 @@
-use crate::neuron_layout::voxel::NeuronLayoutVoxel;
-use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::projector::{scaled_blocks, scaled_pair_count};
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::{
+use crate::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::projector::{scaled_blocks, scaled_pair_count};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{
     block_synapses, ConnectivityRuleMapper, ConnectivityRuleMapperEnum, ConnectivityRuleMapperInitError, VoxelToVoxelGeneratedSynapseMapping,
 };
-use crate::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, SynapseCount};
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, SynapseCount};
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
 
 /// The axis (0 to 2 for X to Z) of the other area that each axis is paired with. Works in both directions, as at
 /// most 2 axes are swapped

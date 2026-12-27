@@ -1,16 +1,16 @@
 //! Constant, modulated and self-tuning leak through real bursts, compared bit for bit with the `leak_regulation` code.
 
 use super::*;
-use burst_basis::connectome_editing::ConnectomeEditCorticalAreaProperties;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
+use crate::burst_basis::connectome_editing::ConnectomeEditCorticalAreaProperties;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
     LeakHomeostatSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
 };
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-use crate::parallel_burst_engines::rayon_engine::leak_regulation_tests::{leak_edit, neuron_state};
-use crate::neuron_model_dynamics::feagi_legacy::leak_regulation::{
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::leak_regulation_tests::{leak_edit, neuron_state};
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy::leak_regulation::{
     homeostat_burst, leak_charge, leak_homeostat, new_leak_state, step_leak_homeostat,
 };
-use connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
+use crate::connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
 
 fn defaults() -> LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit> {
     LeakHomeostatSettings {

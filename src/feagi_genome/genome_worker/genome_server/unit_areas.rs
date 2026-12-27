@@ -2,36 +2,36 @@
 //! category, as the answer is only of use next to the burst engine
 
 use core::cell::Cell;
-use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInner;
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::basis::cortical_area::foundation::signal::CoreSignal;
-use crate::basis::cortical_area::foundation::CorticalIdentifierFoundation;
-use crate::basis::cortical_unit::{AreaCoding, CorticalUnitSpawnRequest, CreationFailure, Frames, Unit, UnitArea, UnitAreaRole};
-use crate::data::containers::cortical_area::CorticalAreaContainer;
-use crate::data::genomes::designer::{GenomeDesigner, NotMade};
-use feagi_connectome::connectome_basis::visualization::VisualizationStructureChangeCounter;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInner;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::feagi_genome::basis::cortical_area::foundation::signal::CoreSignal;
+use crate::feagi_genome::basis::cortical_area::foundation::CorticalIdentifierFoundation;
+use crate::feagi_genome::basis::cortical_unit::{AreaCoding, CorticalUnitSpawnRequest, CreationFailure, Frames, Unit, UnitArea, UnitAreaRole};
+use crate::feagi_genome::data::containers::cortical_area::CorticalAreaContainer;
+use crate::feagi_genome::data::genomes::designer::{GenomeDesigner, NotMade};
+use crate::feagi_connectome::connectome_basis::visualization::VisualizationStructureChangeCounter;
 use std::collections::HashMap;
-use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
-use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelBuilder;
-use feagi_basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelReceiveError;
-use feagi_basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
-use feagi_basis::parallelism::feagi_channel::recycling::Recyclable;
-use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{
+use crate::basis::neurons::CorticalAreaNeuronLocalIndex;
+use crate::basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelBuilder;
+use crate::basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelReceiveError;
+use crate::basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
+use crate::basis::parallelism::feagi_channel::recycling::Recyclable;
+use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::{
     FeagiRequestResponseChannelsAllocBackend, FeagiRequesterAlloc, FeagiResponderAlloc,
 };
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_basis::quantization::quantizable::QuantizedElementBase;
-use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
-use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
-use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutParameters;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag};
-use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMEnum;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_burst::burst_basis::neuron_io::{BurstInputArea, NeuronSignal};
-use feagi_io_units::{CoderRule, GivenName};
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::basis::quantization::quantizable::QuantizedElementBase;
+use crate::basis::voxels::CorticalAreaVoxelCoordinates;
+use crate::feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use crate::feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutParameters;
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag};
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::NMEnum;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_connectome::connectome_burst::burst_basis::neuron_io::{BurstInputArea, NeuronSignal};
+use crate::feagi_io_units::{CoderRule, GivenName};
 
 /// How many questions can wait
 const QUESTION_SLOTS: usize = 4;
@@ -166,7 +166,7 @@ pub struct FoundStimulatedArea<FIQ: FeagiIndexQuantization> {
 
 impl<FIQ: FeagiIndexQuantization> FoundStimulatedArea<FIQ> {
     /// None if the area has no such voxel
-    pub(crate) fn neuron_at(&self, voxel: [u32; 3]) -> Option<CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>> {
+    pub(in crate::feagi_genome) fn neuron_at(&self, voxel: [u32; 3]) -> Option<CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>> {
         let is_inside = voxel.iter().zip(&self.size).all(|(axis, side)| axis < side);
         let voxel = CorticalAreaVoxelCoordinates::new_from_usizes_unchecked(voxel.map(|axis| axis as usize));
         is_inside.then(|| self.layout.voxel_neuron_to_index(&voxel, QuantizedElementBase::QUANT_ZERO))
@@ -175,7 +175,7 @@ impl<FIQ: FeagiIndexQuantization> FoundStimulatedArea<FIQ> {
 
 /// Why an area can't be stimulated. Follows the name of the area in a sentence
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum NotStimulated {
+pub(in crate::feagi_genome) enum NotStimulated {
     #[error("does not exist")]
     Missing,
     #[error("is a memory area, which can't be stimulated")]
@@ -277,7 +277,7 @@ pub struct UnitAreasRequester<FIQ: FeagiIndexQuantization> {
 
 /// What a look for a question found while there is no brain
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LookWithoutBrain {
+pub(in crate::feagi_genome) enum LookWithoutBrain {
     Nothing,
     Answered,
     AreasChangedSeen,
@@ -336,7 +336,7 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
     }
 
     /// Answers the next question of each that asks, if there is one. Returns whether one was answered
-    pub(crate) async fn answer_next(&mut self, genome: &mut GenomeDesigner<FIQ>) -> bool {
+    pub(in crate::feagi_genome) async fn answer_next(&mut self, genome: &mut GenomeDesigner<FIQ>) -> bool {
         self.say_hold();
         let answered_asker = self.answer_asker(genome).await;
         let Ok(mut received) = self.questions.try_recv_ref() else { return answered_asker };
@@ -417,7 +417,7 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
     }
 
     /// Answers the next question while there is no brain
-    pub(crate) fn answer_next_without_brain(&self) -> LookWithoutBrain {
+    pub(in crate::feagi_genome) fn answer_next_without_brain(&self) -> LookWithoutBrain {
         let question = match self.questions.try_recv_ref() {
             Ok(question) => question,
             Err(error) => {
@@ -502,7 +502,7 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
     }
 
     /// Says that the bursts were asked to stand still, or to go on. Kept and said again until there is room
-    pub(crate) fn tell_held(&self, is_held: bool) {
+    pub(in crate::feagi_genome) fn tell_held(&self, is_held: bool) {
         self.untold_hold.set(Some(is_held));
         self.say_hold();
     }
@@ -518,7 +518,7 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
 
     /// Passes on what is stimulated by hand. False if there is no room, and nothing was passed on
     #[must_use]
-    pub(crate) fn stimulate(&self, stimuli: Stimuli<FIQ>) -> bool {
+    pub(in crate::feagi_genome) fn stimulate(&self, stimuli: Stimuli<FIQ>) -> bool {
         let mut answer = UnitAreasAnswer::new_for_recycler();
         answer.kind = UnitAreasAnswerKind::Stimulate;
         answer.stimuli = stimuli;
@@ -624,7 +624,7 @@ fn find_death_signal<FIQ: FeagiIndexQuantization>(genome: &GenomeDesigner<FIQ>) 
     Some((id, find_stimulated_area(genome, &id).ok()?))
 }
 
-pub(crate) fn find_stimulated_area<FIQ: FeagiIndexQuantization>(
+pub(in crate::feagi_genome) fn find_stimulated_area<FIQ: FeagiIndexQuantization>(
     genome: &GenomeDesigner<FIQ>,
     id: &CorticalIdentifier,
 ) -> Result<FoundStimulatedArea<FIQ>, NotStimulated> {

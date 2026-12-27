@@ -1,41 +1,41 @@
 //! Memory areas in the burst: phase 2c fingerprints what fired in watched areas, phase 1 of the next burst replays and matches patterns.
 //! An area writes only data it owns, so area and thread order never change a result.
 
-use crate::parallel_burst_engines::rayon_engine::connectome::{
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::connectome::{
     with_neuron_model, RayonConnectome, RayonInputSlotQuant, RayonDataCorticalModelCollection, RayonDataCorticalModelElement, RayonDataNeuronMembranePotentialsCollection,
     RayonDataNeuronModelCollection, RayonDataNeuronModelElement, RayonNeuronModel, RayonTableCorticalCollection, RayonTableCorticalElement,
 };
-use crate::parallel_burst_engines::rayon_engine::delayed_inputs::RayonDelayedInputs;
-use crate::parallel_burst_engines::rayon_engine::firing::{AreaFires, RayonFiring, NEURONS_PER_GROUP};
-use crate::parallel_burst_engines::rayon_engine::learned_links::RayonLearnedMappings;
-use crate::shared_structs::InverseOutgoingConnectionCount;
-use crate::modulator_dynamics::ModulationLevels;
-use crate::neuron_model_dynamics::feagi_legacy_memory::lifecycle::{
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::delayed_inputs::RayonDelayedInputs;
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::firing::{AreaFires, RayonFiring, NEURONS_PER_GROUP};
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::learned_links::RayonLearnedMappings;
+use crate::burst_cpu::shared_structs::InverseOutgoingConnectionCount;
+use crate::burst_cpu::modulator_dynamics::ModulationLevels;
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::lifecycle::{
     first_to_go, keep_in_front, longest_unmatched, outlives_burst, shortest_lived, stays_short_term, MemoryArea, MemoryGate, MemoryNeuronDynamics,
     MemoryNeuronRemoved, MemoryNeuronSlots, MemoryRecallDynamics, MemoryStepOutcome, MemoryVictim, MEMORY_FIRE_DELAY_BURSTS,
 };
-use crate::neuron_model_dynamics::feagi_legacy_memory::pattern::{BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition};
-use crate::neuron_model_dynamics::feagi_legacy_memory::pattern_index::PatternIndex;
-use crate::neuron_model_dynamics::feagi_legacy_memory::replay::{pack_fired, ReplayBlock, ReplayPool, NO_REPLAY_BLOCK};
-use crate::neuron_model_dynamics::feagi_legacy_memory::MemoryModulation;
-use crate::neuron_model_dynamics::NeuronCPUAreaState;
-use crate::shared_structs::PerNeuronUbiquitousFlags;
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::{
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::pattern::{BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition};
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::pattern_index::PatternIndex;
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::replay::{pack_fired, ReplayBlock, ReplayPool, NO_REPLAY_BLOCK};
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::MemoryModulation;
+use crate::burst_cpu::neuron_model_dynamics::NeuronCPUAreaState;
+use crate::burst_cpu::shared_structs::PerNeuronUbiquitousFlags;
+use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::{
     EngineCorticalIndex, EngineNeuronIndex, NeuronModelCorticalQuantIndex, NeuronModelNeuronQuantIndex,
 };
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::lifecycle::{MemoryCounters, MemoryNeuron};
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::SourceKey;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::{wrapped, NMFeagiLegacyMemoryTrait};
-use connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
-use connectome_basis::spike_train::SpikeTrain;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::lifecycle::{MemoryCounters, MemoryNeuron};
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::SourceKey;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::{wrapped, NMFeagiLegacyMemoryTrait};
+use crate::connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
+use crate::connectome_basis::spike_train::SpikeTrain;
 use core::num::NonZeroU16;
 use core::marker::PhantomData;
 use core::ops::Range;
-use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
-use feagi_basis::neurons::CorticalAreaNeuronPotential;
-use feagi_basis::prelude::{QuantizedElementBase, QuantizedUnsignedIntegerTrait};
+use crate::basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
+use crate::basis::neurons::CorticalAreaNeuronPotential;
+use crate::basis::prelude::{QuantizedElementBase, QuantizedUnsignedIntegerTrait};
 use rayon::iter::{IndexedParallelIterator, IntoParallelIterator, IntoParallelRefIterator, IntoParallelRefMutIterator, ParallelIterator};
 use rayon::slice::{ParallelSlice, ParallelSliceMut};
 
@@ -83,8 +83,8 @@ fn write_wanted_in_parts<N: QuantizedUnsignedIntegerTrait>(out: &mut [N], first:
 macro_rules! with_memory_model {
     ($kind:expr, $NM:ident => $body:expr) => {
         match $kind {
-            ::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind::Standard32Bit(_) => {
-                type $NM = ::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+            crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind::Standard32Bit(_) => {
+                type $NM = crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
                 $body
             }
         }

@@ -3,15 +3,15 @@
 
 use super::cortical_mapping::{asked_modulators, asked_properties, asked_settings, modulator_list_error, plastic_rule, with_modulators};
 use super::memory_rule::{asks_for_nothing_else, built_in_morphology, memory_input_pairs, MEMORY_INPUT_RULE};
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::data::genomes::designer::{GenomeDesigner, MappingApplied, SetLearnedMappingError};
-use crate::genome_worker::genome_server::requests::categories::prelude::*;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_basis::synapse_models::plasticity::PlasticityRuleError;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticPropertiesError;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::feagi_genome::data::genomes::designer::{GenomeDesigner, MappingApplied, SetLearnedMappingError};
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_connectome::connectome_basis::synapse_models::plasticity::PlasticityRuleError;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticPropertiesError;
 
 /// The rule of a learned mapping
-pub(crate) const LEARNED_RULE: &str = "associative_memory";
+pub(in crate::feagi_genome) const LEARNED_RULE: &str = "associative_memory";
 
 pub(super) fn learned_morphology() -> MorphologyDefinition {
     built_in_morphology(LEARNED_RULE)

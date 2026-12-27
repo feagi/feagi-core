@@ -1,9 +1,9 @@
-use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use crate::neuron_layout::{NeuronLayoutParameters, NeuronLayoutTag};
-use crate::neuron_models::model_basis::neuron_pattern::NeuronPattern;
-use crate::neuron_models::model_basis::NeuronModel;
-use crate::quantization_levels::FeagiIndexQuantization;
+use crate::basis::neurons::CorticalAreaNeuronLocalIndex;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::connectome_basis::neuron_layout::{NeuronLayoutParameters, NeuronLayoutTag};
+use crate::connectome_basis::neuron_models::model_basis::neuron_pattern::NeuronPattern;
+use crate::connectome_basis::neuron_models::model_basis::NeuronModel;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
 
 // TODO this may not be correct for all layouts?
 

@@ -2,20 +2,20 @@
 //! with what only such a genome needs: the numbers of its conversion, and why it failed
 
 use crate::runtimes::brain_server::rest_refusals::{BrainRefusals, FILES_BUSY};
-use feagi_basis::feagi_message::request::feagi_request_descriptor::FeagiMessageEnum;
-use feagi_interop::transport::rest::server::server_basis::RestRefusals;
+use crate::basis::feagi_message::request::feagi_request_descriptor::FeagiMessageEnum;
+use crate::feagi_interop::transport::rest::server::server_basis::RestRefusals;
 use super::form::{file_of_form, is_form};
 use super::genome_file::file_refusal;
 use super::old_genomes::convert;
 use super::{OldCalls, OldFormats};
-use feagi_basis::feagi_basis_proc_common::define_request_message_category;
-use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError;
-use feagi_genome::data::genomes::file::GENOME_FILE_MARKER;
-use feagi_genome::genome_worker::genome_file_worker::{Loaded, NotLoaded, Sent, Upload, UploadCalls};
-use feagi_genome::genome_worker::genome_load::GenomeSource;
-use feagi_genome::genome_worker::genome_server::requests::categories::genome_upload::{BuiltInName, AMALGAMATION_QUEUED};
-use feagi_genome::genome_worker::genome_server::requests::categories::genome_file::GenomeLoadError;
-use feagi_interop::transport::rest::server::server_basis::{ReadError, Refusal, RestReply, SentRequest, WriteRefusal};
+use crate::basis::feagi_basis_proc_common::define_request_message_category;
+use crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError;
+use crate::feagi_genome::data::genomes::file::GENOME_FILE_MARKER;
+use crate::feagi_genome::genome_worker::genome_file_worker::{Loaded, NotLoaded, Sent, Upload, UploadCalls};
+use crate::feagi_genome::genome_worker::genome_load::GenomeSource;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_upload::{BuiltInName, AMALGAMATION_QUEUED};
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_file::GenomeLoadError;
+use crate::feagi_interop::transport::rest::server::server_basis::{ReadError, Refusal, RestReply, SentRequest, WriteRefusal};
 use serde::Serialize;
 
 const TOO_LARGE: &str = r#"{"error":"FileTooLarge","message":"The file is larger than the limit of 64 MB. The brain is unchanged"}"#;

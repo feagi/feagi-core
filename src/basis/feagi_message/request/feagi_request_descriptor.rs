@@ -1,8 +1,8 @@
-use crate::feagi_message::feagi_message_path::parameters::FeagiMessagePathParameters;
-use crate::feagi_message::feagi_message_path::FeagiMessagePath;
-use crate::feagi_message::request::feagi_request_message::FeagiRequestMessage;
-use crate::feagi_message::request::feagi_request_message_category::FeagiRequestCategory;
-use crate::feagi_message::request::feagi_request_response_payloads::{FeagiMessageError, FeagiRequestPayload, FeagiResponsePayload};
+use crate::basis::feagi_message::feagi_message_path::parameters::FeagiMessagePathParameters;
+use crate::basis::feagi_message::feagi_message_path::FeagiMessagePath;
+use crate::basis::feagi_message::request::feagi_request_message::FeagiRequestMessage;
+use crate::basis::feagi_message::request::feagi_request_message_category::FeagiRequestCategory;
+use crate::basis::feagi_message::request::feagi_request_response_payloads::{FeagiMessageError, FeagiRequestPayload, FeagiResponsePayload};
 
 /// A zero sized struct that contains static information about a specific `FeagiRequestMessage`
 pub trait FeagiRequestMessageDescriptor {
@@ -35,10 +35,10 @@ pub trait FeagiRequestMessageDescriptor {
     type ResponseError: FeagiMessageError;
 
     /// The fields of `RequestPayload`, for documentation (such as open-api)
-    const REQUEST_PAYLOAD_FIELDS: &'static [crate::feagi_message::feagi_message_description::FeagiFieldDescription];
+    const REQUEST_PAYLOAD_FIELDS: &'static [crate::basis::feagi_message::feagi_message_description::FeagiFieldDescription];
 
     /// The fields of `ResponsePayload`, for documentation (such as open-api)
-    const RESPONSE_PAYLOAD_FIELDS: &'static [crate::feagi_message::feagi_message_description::FeagiFieldDescription];
+    const RESPONSE_PAYLOAD_FIELDS: &'static [crate::basis::feagi_message::feagi_message_description::FeagiFieldDescription];
 
     /// The category this message belongs to, whose channel it travels over
     type Category: FeagiRequestCategory;

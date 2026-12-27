@@ -30,10 +30,10 @@ pub(crate) use own_calls::create_old_calls_to;
 pub use area_edits::{EditCorticalAreaFeagiRequestMessage as OldAreaEditMessage, OldAreaEditRequests, OldAreaEditResponses};
 
 use super::request_agents::RegisteredAgentsRequestCategory;
-use feagi_basis::feagi_message::request::feagi_request_descriptor::FeagiMessageEnum;
-use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiRequestCategory, FeagiRequestPayloadDecoder};
-use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
-use feagi_interop::transport::rest::server::server_basis::{ReadError, RestForm, RestReply, SentRequest};
+use crate::basis::feagi_message::request::feagi_request_descriptor::FeagiMessageEnum;
+use crate::basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiRequestCategory, FeagiRequestPayloadDecoder};
+use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
+use crate::feagi_interop::transport::rest::server::server_basis::{ReadError, RestForm, RestReply, SentRequest};
 use serde::de::DeserializeOwned;
 
 /// The old forms of the REST server

@@ -16,9 +16,9 @@ use super::sliders::{self, SlidersLayout};
 use super::spectrum::SpectrumLayout;
 use super::text::TextLayout;
 use super::CoderError;
-use crate::coding::{AreaCoding, Frames, ValueCount};
-use crate::definition::{CoderRule, UnitDefinition};
-use crate::request::{CheckedUnit, MAX_AREAS};
+use crate::feagi_io_units::coding::{AreaCoding, Frames, ValueCount};
+use crate::feagi_io_units::definition::{CoderRule, UnitDefinition};
+use crate::feagi_io_units::request::{CheckedUnit, MAX_AREAS};
 
 /// The coder of one area that is read or written on its own.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -229,7 +229,7 @@ fn pointer_form(frames: Frames, width: u32) -> Option<PointerForm> {
 
 /// The columns per channel that the coder of a unit needs in one of its areas. The one place
 /// that says it: a request is refused when the area is narrower. `size` is that of one channel.
-pub(crate) fn columns_needed(
+pub(in crate::feagi_io_units) fn columns_needed(
     definition: &UnitDefinition,
     index: usize,
     coding: AreaCoding,

@@ -1,12 +1,12 @@
 //! One number for each part of the genome that programs keep a copy of. It is another one once that part reads differently, so
 //! a program sees that something else edited the genome, and what it has to read again
 
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::data::genomes::designer::GenomeDesigner;
-use crate::genome_worker::genome_server::response_processing::cortical_area::cortical_area_info;
-use crate::genome_worker::genome_server::response_processing::morphology::morphology_definition;
-use crate::genome_worker::genome_server::response_processing::region::region_entries;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::feagi_genome::data::genomes::designer::GenomeDesigner;
+use crate::feagi_genome::genome_worker::genome_server::response_processing::cortical_area::cortical_area_info;
+use crate::feagi_genome::genome_worker::genome_server::response_processing::morphology::morphology_definition;
+use crate::feagi_genome::genome_worker::genome_server::response_processing::region::region_entries;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use serde::Serialize;
 use std::hash::{DefaultHasher, Hasher};
 
@@ -28,7 +28,7 @@ pub struct ChangeHashes {
 }
 
 impl ChangeHashes {
-    pub(crate) fn of<FIQ: FeagiIndexQuantization>(genome: &GenomeDesigner<FIQ>) -> Self {
+    pub(in crate::feagi_genome) fn of<FIQ: FeagiIndexQuantization>(genome: &GenomeDesigner<FIQ>) -> Self {
         let mut brain_regions = PartHash::default();
         for (id, mut region) in region_entries(genome) {
             // They come out of sets, in any order

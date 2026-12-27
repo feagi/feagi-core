@@ -12,30 +12,30 @@ use super::memory::{
     RayonMemorySource, RayonMemoryVector,
 };
 use super::modulation::RayonModulation;
-use crate::neuron_model_dynamics::feagi_legacy_memory::pattern::FiringFingerprint;
-use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUAreaState, NeuronCPUParallelDynamics};
-use crate::shared_structs::{InverseOutgoingConnectionCount, NeuronRandom, PerNeuronUbiquitousFlags, SeededRandom};
-use connectome_basis::modulation::ModulatorListIndex;
-use connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
-use connectome_basis::neuron_layout::NeuronLayoutEnum;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::SourceKey;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::{
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::pattern::FiringFingerprint;
+use crate::burst_cpu::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUAreaState, NeuronCPUParallelDynamics};
+use crate::burst_cpu::shared_structs::{InverseOutgoingConnectionCount, NeuronRandom, PerNeuronUbiquitousFlags, SeededRandom};
+use crate::connectome_basis::modulation::ModulatorListIndex;
+use crate::connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
+use crate::connectome_basis::neuron_layout::NeuronLayoutEnum;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::SourceKey;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::{
     wrapped, NMFeagiLegacyMemoryDataCorticalInternal, NMFeagiLegacyMemoryDataCorticalProperties, NMFeagiLegacyMemoryDataCorticalScratch,
     NMFeagiLegacyMemoryDataCorticalVariance, NMFeagiLegacyMemoryDataNeuronInternal, NMFeagiLegacyMemoryDataNeuronScratch,
     NMFeagiLegacyMemoryDataNeuronVariance, NMFeagiLegacyMemoryTrait,
 };
-use connectome_basis::neuron_models::neuron_models::NMKind;
-use connectome_basis::quantization_levels::FeagiIndexQuantizationMini;
-use connectome_basis::spike_train::SpikeTrain;
+use crate::connectome_basis::neuron_models::neuron_models::NMKind;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantizationMini;
+use crate::connectome_basis::spike_train::SpikeTrain;
 use core::num::NonZeroU16;
-use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
-use feagi_basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
-use feagi_basis::prelude::{QuantizedElementBase, QuantizedUnsignedIntegerTrait};
-use feagi_basis::BurstDelta;
+use crate::basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
+use crate::basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
+use crate::basis::prelude::{QuantizedElementBase, QuantizedUnsignedIntegerTrait};
+use crate::basis::BurstDelta;
 
-#[path = "../../../tests/memory_support/small.rs"]
+#[path = "../../../../crates/feagi-connectome/connectome-burst/burst-cpu/tests/memory_support/small.rs"]
 mod small;
 
 impl NeuronCPUAreaState for small::Small {
@@ -49,7 +49,7 @@ type Model = NMFeagiLegacyMemoryQuantStandard32Bit;
 const NEURONS: usize = 8;
 const BURSTS: usize = 80;
 
-fn area_index(area: usize) -> connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex<u8> {
+fn area_index(area: usize) -> crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex<u8> {
     QuantizedUnsignedIntegerTrait::quant_from_usize_unchecked(area)
 }
 

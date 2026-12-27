@@ -1,14 +1,14 @@
 //! Hands a copy of the running genome to whoever makes a file of it. Not a request category, as the answer is the genome's
 //! struct itself, which depends on the quantization and only goes between parts of this program
 
-use crate::data::genomes::designer::GenomeDesigner;
-use crate::genome_worker::genome_server::brain_access::BrainAccess;
-use crate::data::genomes::storage::GenomeStorageLite;
-use feagi_basis::parallelism::feagi_channel::recycling::Recyclable;
-use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{
+use crate::feagi_genome::data::genomes::designer::GenomeDesigner;
+use crate::feagi_genome::genome_worker::genome_server::brain_access::BrainAccess;
+use crate::feagi_genome::data::genomes::storage::GenomeStorageLite;
+use crate::basis::parallelism::feagi_channel::recycling::Recyclable;
+use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::{
     FeagiRequestResponseChannelsAllocBackend, FeagiRequesterAlloc, FeagiResponderAlloc,
 };
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 
 /// Copies that can wait for the genome manager
 const COPY_QUEUE_CAPACITY: usize = 1;
@@ -49,7 +49,7 @@ pub fn create_genome_copy_channels<FIQ: FeagiIndexQuantization>() -> (GenomeCopy
 }
 
 /// Answers a waiting question, if any, without waiting. The copy is made here, between two edits
-pub(crate) async fn answer_genome_copy<FIQ: FeagiIndexQuantization>(
+pub(in crate::feagi_genome) async fn answer_genome_copy<FIQ: FeagiIndexQuantization>(
     responder: &GenomeCopyResponder<FIQ>,
     designer: Result<&GenomeDesigner<FIQ>, BrainAccess>,
 ) -> bool {

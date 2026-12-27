@@ -1,7 +1,7 @@
 //! What the built-in rules that work on single voxels share
 
 use core::ops::Range;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
 
 /// The positions of a range, which a quantized type cannot be stepped through itself
 pub(super) fn positions<N: QuantizedUnsignedIntegerTrait>(range: Range<N>) -> impl Iterator<Item = N> + Clone {

@@ -44,7 +44,7 @@ pub mod impl_std {
             BodyFuture: core::future::Future<Output=()>,
         {
             std::thread::Builder::new()
-                .spawn(move || crate::parallelism::block_on_thread(body()))
+                .spawn(move || crate::basis::parallelism::block_on_thread(body()))
                 .map_err(|_| FeagiWorkerSpawnError::BackendFailure)
         }
     }

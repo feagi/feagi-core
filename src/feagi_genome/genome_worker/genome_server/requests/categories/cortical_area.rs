@@ -3,21 +3,21 @@
 //!
 //! Converted (for reference only) from the old `cortical_area` REST endpoints.
 
-use crate::basis::error_words::ErrorWords;
+use crate::feagi_genome::basis::error_words::ErrorWords;
 use super::cortical_mapping::{MappingRule, MappingRuleFieldType};
 use super::stub_errors::LegacyStubError;
-use feagi_basis::feagi_basis_proc_common::define_request_message_category;
+use crate::basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;
-use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
+use crate::basis::neurons::DimensionalCorticalAreaDimensions;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
     bursts_from_count, levels_from_count, LeakHomeostatSettings, LeakRegulationError, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
 };
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
-use crate::basis::cortical_unit::RequestError;
-use crate::genome_worker::genome_server::requests::unread::{Unread, UnknownKeys};
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
+use crate::feagi_genome::basis::cortical_unit::RequestError;
+use crate::feagi_genome::genome_worker::genome_server::requests::unread::{Unread, UnknownKeys};
 
 /// An x/y/z triple keyed by axis name (signed, used for positions)
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -244,14 +244,14 @@ pub struct CorticalAreaGeometry {
 
 /// Default placement and size of one sub-unit of an IPU/OPU cortical unit
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) struct CorticalUnitTopology {
+pub(in crate::feagi_genome) struct CorticalUnitTopology {
     pub relative_position: [i32; 3],
     pub dimensions: [u32; 3],
 }
 
 /// Metadata describing one IPU or OPU cortical type
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) struct CorticalTypeMetadata {
+pub(in crate::feagi_genome) struct CorticalTypeMetadata {
     /// Friendly name of the cortical unit
     pub description: String,
     /// Supported encodings, e.g. "absolute", "incremental"
@@ -270,7 +270,7 @@ pub(crate) struct CorticalTypeMetadata {
 
 /// Genome memory parameters of a memory cortical area
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) struct MemoryCorticalAreaParameters {
+pub(in crate::feagi_genome) struct MemoryCorticalAreaParameters {
     pub temporal_depth: u32,
     pub longterm_mem_threshold: u32,
     pub lifespan_growth_rate: f32,
@@ -280,7 +280,7 @@ pub(crate) struct MemoryCorticalAreaParameters {
 
 /// One memory of a memory area. Its ages are in bursts
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) struct MemoryItem {
+pub(in crate::feagi_genome) struct MemoryItem {
     /// Its number in the area, from 1. Never given to another memory
     pub number: u64,
     pub is_long_term: bool,
@@ -295,14 +295,14 @@ pub(crate) struct MemoryItem {
 
 /// Runtime state reset outcome for one cortical area
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) struct CorticalAreaResetItem {
+pub(in crate::feagi_genome) struct CorticalAreaResetItem {
     pub cortical_idx: u32,
     pub neurons_reset: u64,
 }
 
 /// Weights into one cortical area that were given back their start
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) struct CorticalAreaResetWeightsItem {
+pub(in crate::feagi_genome) struct CorticalAreaResetWeightsItem {
     pub cortical_id: CorticalIdentifierBase64,
     /// Connections into the area that learn
     pub mappings_reset: u32,
@@ -833,7 +833,7 @@ pub struct CorticalAreaChanges {
 
 impl CorticalAreaChanges {
     /// Whether nothing is asked for. Saying that memories may be forgotten asks for nothing by itself
-    pub(crate) fn asks_nothing(&self) -> bool {
+    pub(in crate::feagi_genome) fn asks_nothing(&self) -> bool {
         *self == Self { forget_memories: self.forget_memories, ..Self::default() }
     }
 }
@@ -980,7 +980,7 @@ pub enum CreateCustomCorticalAreaFeagiRequestMessageError {
     CreationFailed,
 }
 
-impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for CreateCustomCorticalAreaFeagiRequestMessageError {
+impl crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for CreateCustomCorticalAreaFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
 }
 
@@ -1010,7 +1010,7 @@ pub enum CreateCloneFeagiRequestMessageError {
     CreationFailed,
 }
 
-impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for CreateCloneFeagiRequestMessageError {
+impl crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for CreateCloneFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
 }
 
@@ -1114,7 +1114,7 @@ pub enum EditCorticalAreaFeagiRequestMessageError {
     GroupTaken,
 }
 
-impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditCorticalAreaFeagiRequestMessageError {
+impl crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditCorticalAreaFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
 }
 
@@ -1154,7 +1154,7 @@ pub enum CreateCorticalAreaFeagiRequestMessageError {
     CreationFailed,
 }
 
-impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for CreateCorticalAreaFeagiRequestMessageError {
+impl crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for CreateCorticalAreaFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
 }
 
@@ -1201,7 +1201,7 @@ pub enum DeleteCorticalAreaFeagiRequestMessageError {
     NotImplemented,
 }
 
-impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for DeleteCorticalAreaFeagiRequestMessageError {
+impl crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for DeleteCorticalAreaFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
 }
 
@@ -1230,7 +1230,7 @@ pub enum DeleteMultiCorticalAreaFeagiRequestMessageError {
     NotImplemented,
 }
 
-impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for DeleteMultiCorticalAreaFeagiRequestMessageError {
+impl crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for DeleteMultiCorticalAreaFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
 }
 
@@ -1253,7 +1253,7 @@ pub enum CreateMoveGroupsFeagiRequestMessageError {
     NotImplemented,
 }
 
-impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for CreateMoveGroupsFeagiRequestMessageError {
+impl crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for CreateMoveGroupsFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
 }
 
@@ -1272,7 +1272,7 @@ pub enum EditResetFeagiRequestMessageError {
     NotImplemented,
 }
 
-impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditResetFeagiRequestMessageError {
+impl crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditResetFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
 }
 
@@ -1291,7 +1291,7 @@ pub enum EditResetWeightsFeagiRequestMessageError {
     NotImplemented,
 }
 
-impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditResetWeightsFeagiRequestMessageError {
+impl crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditResetWeightsFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
 }
 

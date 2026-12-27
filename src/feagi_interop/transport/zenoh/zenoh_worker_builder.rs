@@ -1,23 +1,23 @@
-use crate::node::feagi_node_flags::FeagiNodeFlags;
-use crate::node::feagi_node_id::{Base64EncodedFeagiNodeID, FeagiNodeID};
-use crate::transport::zenoh::zenoh_configuration::{ZenohConfiguration, ZenohConfigurationBackend};
-use crate::transport::zenoh::zenoh_liveliness_path::{FeagiNodeLivelinessPath, FeagiNodeLivelinessPathConfigurables};
-use crate::transport::zenoh::zenoh_std::configuration_backend::ZenohStdConfigurationBackend;
-use crate::transport::zenoh::zenoh_std::zenoh_configuration_builder::error::ZenohConfigBuildError;
-use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{FeagiRequestResponseChannelsAllocBackend, FeagiResponderAlloc};
-use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
-use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::FeagiWorkerSpawnError;
-use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::{FeagiWorkerBuilder, WorkerStartError};
-use feagi_basis::parallelism::feagi_worker::feagi_worker::FeagiWorker;
-use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_router::FeagiWorkerCommandRouter;
-use feagi_basis::parallelism::feagi_worker::worker_commands::{FeagiWorkerRequest, FeagiWorkerResponse};
+use crate::feagi_interop::node::feagi_node_flags::FeagiNodeFlags;
+use crate::feagi_interop::node::feagi_node_id::{Base64EncodedFeagiNodeID, FeagiNodeID};
+use crate::feagi_interop::transport::zenoh::zenoh_configuration::{ZenohConfiguration, ZenohConfigurationBackend};
+use crate::feagi_interop::transport::zenoh::zenoh_liveliness_path::{FeagiNodeLivelinessPath, FeagiNodeLivelinessPathConfigurables};
+use crate::feagi_interop::transport::zenoh::zenoh_std::configuration_backend::ZenohStdConfigurationBackend;
+use crate::feagi_interop::transport::zenoh::zenoh_std::zenoh_configuration_builder::error::ZenohConfigBuildError;
+use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::{FeagiRequestResponseChannelsAllocBackend, FeagiResponderAlloc};
+use crate::basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
+use crate::basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::FeagiWorkerSpawnError;
+use crate::basis::parallelism::feagi_worker::feagi_worker_builder::{FeagiWorkerBuilder, WorkerStartError};
+use crate::basis::parallelism::feagi_worker::feagi_worker::FeagiWorker;
+use crate::basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_router::FeagiWorkerCommandRouter;
+use crate::basis::parallelism::feagi_worker::worker_commands::{FeagiWorkerRequest, FeagiWorkerResponse};
 use zenoh::Wait;
-use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_processor::FeagiWorkerCommandProcessor;
-use feagi_basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
-use crate::transport::zenoh::zenoh_liveliness_path::ALL_NODES_WILDCARD_KEY;
-use crate::transport::zenoh::zenoh_published_stream::ZenohPublishedStream;
+use crate::basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_processor::FeagiWorkerCommandProcessor;
+use crate::basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
+use crate::feagi_interop::transport::zenoh::zenoh_liveliness_path::ALL_NODES_WILDCARD_KEY;
+use crate::feagi_interop::transport::zenoh::zenoh_published_stream::ZenohPublishedStream;
 use core::ops::ControlFlow;
-use crate::transport::zenoh::zenoh_worker_requests::{
+use crate::feagi_interop::transport::zenoh::zenoh_worker_requests::{
     ZenohDiscoveredNode, ZenohIncomingQuery, ZenohItem, ZenohNodeChange, ZenohQueryReply, ZenohReceiver, ZenohSample, ZenohSender, ZenohTransmitter,
     ZenohWorkerRequest, ZenohWorkerRequestError, ZenohWorkerResponse,
 };

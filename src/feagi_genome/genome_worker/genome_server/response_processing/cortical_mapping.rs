@@ -1,34 +1,34 @@
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-use crate::genome_worker::genome_server::requests::categories::prelude::*;
-use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryResponder, FeagiRequestCategory};
-use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use crate::data::genomes::designer::{DeleteMappingError, GenomeDesigner, MappingApplied, NewMappingKind, NewMappingRule, ReplaceMappingError};
-use feagi_connectome::connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow};
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticDataAxonBundleProperties;
-use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::ConnectivityRuleIdentifier;
-use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
-use crate::basis::cortical_mapping::voxel_to_voxel::container::CorticalMappingVoxelToVoxelContainer;
-use crate::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelIdentifier;
-use feagi_basis::quantization::quantizable::QuantizedDecimalTrait;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{PlasticityMode, SMV2VPlasticQuantEnum};
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisGeneratorTag;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
-use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
-use crate::basis::cortical_area::CorticalSubType;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
+use crate::basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryResponder, FeagiRequestCategory};
+use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_genome::data::genomes::designer::{DeleteMappingError, GenomeDesigner, MappingApplied, NewMappingKind, NewMappingRule, ReplaceMappingError};
+use crate::feagi_connectome::connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow};
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticDataAxonBundleProperties;
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::ConnectivityRuleIdentifier;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::container::CorticalMappingVoxelToVoxelContainer;
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelIdentifier;
+use crate::basis::quantization::quantizable::QuantizedDecimalTrait;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{PlasticityMode, SMV2VPlasticQuantEnum};
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisGeneratorTag;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
+use crate::feagi_genome::basis::cortical_area::processing::memory::CSTProcessingMemory;
+use crate::feagi_genome::basis::cortical_area::CorticalSubType;
 use super::cortical_area::modulators_without_driver;
 use super::recording::{record_mapping, rules_now};
-use crate::genome_worker::genome_server::change_log::ChangeLog;
+use crate::feagi_genome::genome_worker::genome_server::change_log::ChangeLog;
 use super::learning::{mapping_frozen, reset_mapping_weights, set_mapping_frozen};
 use super::learned_rule::{edit_learned_mapping, is_learned_edit, learned_pairs, learned_rule, settings_error};
 use super::memory_rule::{create_memory_input, memory_input_pairs, memory_input_rule, MEMORY_INPUT_RULE};
 use std::collections::{BTreeMap, HashSet};
-use crate::basis::modulator::ModulatorID;
-use crate::data::containers::modulator::ModulatorListError;
+use crate::feagi_genome::basis::modulator::ModulatorID;
+use crate::feagi_genome::data::containers::modulator::ModulatorListError;
 
-pub(crate) async fn cortical_mapping_response<FIQ: FeagiIndexQuantization>(
+pub(in crate::feagi_genome) async fn cortical_mapping_response<FIQ: FeagiIndexQuantization>(
     responder: &FeagiCategoryResponder<CorticalMappingRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
     graph: &mut GenomeDesigner<FIQ>,
     changes: &mut ChangeLog,
@@ -509,7 +509,7 @@ pub(super) fn shortest_decimal(number: f32) -> f64 {
 }
 
 /// A rule that learns nothing
-pub(crate) fn fixed_rule(morphology_id: String, multiplier: f32, delay: SynapticDelay) -> MappingRule {
+pub(in crate::feagi_genome) fn fixed_rule(morphology_id: String, multiplier: f32, delay: SynapticDelay) -> MappingRule {
     MappingRule {
         morphology_id,
         morphology_scalar: [1, 1, 1],
@@ -533,7 +533,7 @@ pub(crate) fn fixed_rule(morphology_id: String, multiplier: f32, delay: Synaptic
 }
 
 /// A rule that learns, or has learning switched off
-pub(crate) fn plastic_rule(morphology_id: String, properties: &SMV2VPlasticDataAxonBundleProperties, delay: SynapticDelay) -> MappingRule {
+pub(in crate::feagi_genome) fn plastic_rule(morphology_id: String, properties: &SMV2VPlasticDataAxonBundleProperties, delay: SynapticDelay) -> MappingRule {
     let rule = &properties.rule;
     MappingRule {
         plasticity_flag: properties.mode != PlasticityMode::Off,
@@ -583,6 +583,6 @@ fn mapping_rule<FIQ: FeagiIndexQuantization>(
 }
 
 /// The rule with the names of its modulators. Without any it says nothing about them
-pub(crate) fn with_modulators(rule: MappingRule, modulators: Vec<String>) -> MappingRule {
+pub(in crate::feagi_genome) fn with_modulators(rule: MappingRule, modulators: Vec<String>) -> MappingRule {
     MappingRule { modulators: (!modulators.is_empty()).then_some(modulators), ..rule }
 }

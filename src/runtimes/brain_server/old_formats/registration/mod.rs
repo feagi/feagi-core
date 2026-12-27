@@ -8,7 +8,7 @@ mod known_sizes;
 pub use format::LegacyRegistration;
 pub use import::{LegacyImport, LegacyLeftOut, LegacyRefusal, LegacyRefusedUnit, LegacyUnitAreas};
 
-use feagi_genome::basis::cortical_unit::{MotorUnit, SensorUnit};
+use crate::feagi_genome::basis::cortical_unit::{MotorUnit, SensorUnit};
 
 /// What the old JSON calls each sensor
 fn sensor_key(sensor: SensorUnit) -> &'static str {

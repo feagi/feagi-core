@@ -4,7 +4,7 @@ use super::area_locks::Brain;
 use super::genome::connected_genome;
 use super::*;
 use core::num::NonZeroU16;
-use feagi_genome::basis::cortical_unit::MotorUnit;
+use crate::feagi_genome::basis::cortical_unit::MotorUnit;
 
 fn positional_servo() -> CorticalUnitSpawnRequest {
     CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::PositionalServo))

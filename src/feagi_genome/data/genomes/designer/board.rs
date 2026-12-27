@@ -2,11 +2,11 @@
 //! violations they would add.
 
 use super::{GenomeDesigner, RegionMember};
-use crate::basis::brain_region::BrainRegionID;
-use crate::basis::brain_region_ports::RegionPorts;
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::basis::error_words::{error_words, ErrorWords};
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_genome::basis::brain_region::BrainRegionID;
+use crate::feagi_genome::basis::brain_region_ports::RegionPorts;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::feagi_genome::basis::error_words::{error_words, ErrorWords};
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use std::collections::{HashMap, HashSet};
 
 /// How many violations a refusal names
@@ -14,7 +14,7 @@ const VIOLATIONS_NAMED: usize = 8;
 
 /// Which edge of a region a port is on
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum PortSide {
+pub(in crate::feagi_genome) enum PortSide {
     /// A connection that enters the region needs its destination as an input port
     Input,
     /// A connection that leaves the region needs its source as an output port
@@ -22,7 +22,7 @@ pub(crate) enum PortSide {
 }
 
 impl PortSide {
-    pub(crate) const fn word(self) -> &'static str {
+    pub(in crate::feagi_genome) const fn word(self) -> &'static str {
         match self {
             Self::Input => "input",
             Self::Output => "output",
@@ -32,7 +32,7 @@ impl PortSide {
 
 /// One connection that crosses the edge of a region without going through a port of it
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct CrossingViolation {
+pub(in crate::feagi_genome) struct CrossingViolation {
     pub source: CorticalIdentifier,
     pub destination: CorticalIdentifier,
     /// The region whose edge is crossed
@@ -42,7 +42,7 @@ pub(crate) struct CrossingViolation {
 
 /// A violation, with what it says in plain words
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct NamedViolation {
+pub(in crate::feagi_genome) struct NamedViolation {
     pub violation: CrossingViolation,
     pub message: String,
 }
@@ -50,7 +50,7 @@ pub(crate) struct NamedViolation {
 /// An edit is refused as it would add these violations. Nothing was changed
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
-pub(crate) struct BoardRuleError(pub ErrorWords);
+pub(in crate::feagi_genome) struct BoardRuleError(pub ErrorWords);
 
 impl BoardRuleError {
     pub(super) fn new(violations: &[NamedViolation]) -> Self {
@@ -393,7 +393,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// Every violation the genome has now. Loaded genomes may have some, which stay editable
-    pub(crate) fn crossing_violations(&self) -> Vec<NamedViolation> {
+    pub(in crate::feagi_genome) fn crossing_violations(&self) -> Vec<NamedViolation> {
         let board = self.board();
         board.named(board.violations())
     }

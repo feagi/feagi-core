@@ -3,17 +3,17 @@
 
 use super::combined_tests::{connect, edit};
 use super::plastic_synapses_tests::{add_area, add_area_with, area_neurogenesis_with, fire, new_engine, run_burst, Area, Engine};
-use burst_basis::connectome_editing::ConnectomeEditCorticalAreaProperties;
-use burst_basis::connectome_reshaping::ConnectomeReshapeStepCorticalAreaResize;
-use connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineNeuronIndex;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::{NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyDataCorticalVariance};
-use connectome_basis::neuron_models::neuron_models::NMEnum;
-use feagi_basis::neurons::CorticalAreaNeuronPotential;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::burst_basis::connectome_editing::ConnectomeEditCorticalAreaProperties;
+use crate::burst_basis::connectome_reshaping::ConnectomeReshapeStepCorticalAreaResize;
+use crate::connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
+use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineNeuronIndex;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::{NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyDataCorticalVariance};
+use crate::connectome_basis::neuron_models::neuron_models::NMEnum;
+use crate::basis::neurons::CorticalAreaNeuronPotential;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
 
 type Properties = NMFeagiLegacyDataCorticalProperties<NMFeagiLegacyQuantStandard32Bit>;
 
@@ -59,7 +59,7 @@ fn edit_limit(engine: &mut Engine, area: Area, limit: Limit) {
     set_limit(&mut properties, limit);
     let zero = CorticalAreaNeuronPotential::QUANT_ZERO;
     let new_properties = NeuronModelEditableCorticalProperties {
-        universal_properties: connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties {
+        universal_properties: crate::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties {
             cortical_level_psp: CorticalAreaNeuronPotential::QUANT_ONE,
             is_psp_uniform: true,
             is_psp_using_neuron_potential: false,
@@ -82,7 +82,7 @@ fn edit_limit(engine: &mut Engine, area: Area, limit: Limit) {
 }
 
 /// The flags of a neuron of an area, to set them before a burst
-fn flags(engine: &mut Engine, area: Area, neuron: usize) -> &mut crate::shared_structs::PerNeuronUbiquitousFlags {
+fn flags(engine: &mut Engine, area: Area, neuron: usize) -> &mut crate::burst_cpu::shared_structs::PerNeuronUbiquitousFlags {
     let start = engine
         .rayon_data
         .table_cortical

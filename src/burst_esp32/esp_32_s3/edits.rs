@@ -5,18 +5,18 @@ use super::connectome::{S3Connectome, S3NeuronModel, S3NeuronModelCollection};
 use super::neuron_block::{NeuronMask, NEURONS_PER_BLOCK};
 use super::neuron_model_dynamics::NeuronS3Dynamics;
 #[cfg(all(target_os = "none", not(feature = "allow-reshape-edits")))]
-use burst_basis::connectome_editing::ConnectomeAllocator;
-use burst_basis::connectome_editing::*;
-use burst_basis::memory_inspection::*;
-use connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
-use connectome_basis::neuron_models::neuron_models::NMEnum;
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::spike_train::BURSTS_PER_WORD;
-use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::burst_basis::connectome_editing::ConnectomeAllocator;
+use crate::burst_basis::connectome_editing::*;
+use crate::burst_basis::memory_inspection::*;
+use crate::connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
+use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use crate::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
+use crate::connectome_basis::neuron_models::neuron_models::NMEnum;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::spike_train::BURSTS_PER_WORD;
+use crate::basis::neurons::CorticalAreaNeuronLocalIndex;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
 
 /// Holds nothing: all places are set aside when the brain is loaded
 pub struct S3ConnectomeAllocator;
@@ -151,7 +151,7 @@ fn cant_remove<FIQ: FeagiIndexQuantization>() -> ConnectomeEditError<FIQ> {
     ConnectomeEditError::ConnectomeEditingNotAllowed
 }
 
-// The error above is gone once any crate switches the feature on in `burst-basis`, which this one isn't told
+// The error above exists only on a chip built without `allow-reshape-edits`
 #[cfg(not(all(target_os = "none", not(feature = "allow-reshape-edits"))))]
 fn cant_remove<FIQ: FeagiIndexQuantization>() -> ConnectomeEditError<FIQ> {
     ConnectomeEditError::GeneralEngineFailure("This engine can't remove axon bundles", false)

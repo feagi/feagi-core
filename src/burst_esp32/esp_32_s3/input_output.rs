@@ -2,14 +2,14 @@
 //! for a fixed number of areas and neurons, which the program chooses. Never makes the burst loop wait
 
 use super::engine::S3BurstEngine;
-use burst_basis::neuron_io::{BurstEngineNeuronIo, BurstLoopState, BurstOutputChoice, NeuronSignal};
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::burst_basis::neuron_io::{BurstEngineNeuronIo, BurstLoopState, BurstOutputChoice, NeuronSignal};
+use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use embassy_time::{Duration, Instant};
-use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
-use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::{FeagiChannelReceiver, FeagiChannelTransmitter};
-use feagi_basis::parallelism::feagi_channel::recycling::Recyclable;
-use feagi_basis::target_frequency::TargetFrequency;
+use crate::basis::neurons::CorticalAreaNeuronLocalIndex;
+use crate::basis::parallelism::feagi_channel::base_channels::base_channels::{FeagiChannelReceiver, FeagiChannelTransmitter};
+use crate::basis::parallelism::feagi_channel::recycling::Recyclable;
+use crate::basis::target_frequency::TargetFrequency;
 use heapless::Vec;
 
 //region Messages

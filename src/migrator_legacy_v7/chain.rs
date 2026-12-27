@@ -1,9 +1,9 @@
 //! Brings an old genome to schema 7 with `feagi-evolutionary` and reads it typed, never as `RuntimeGenome`, which adds random ids and seeds.
 
-use crate::constants::SCHEMA_VERSION_IN;
-use crate::error::MigrateError;
-use crate::input::{GenomeV7, OriginalHeader};
-use crate::report::ChainSummary;
+use crate::migrator_legacy_v7::constants::SCHEMA_VERSION_IN;
+use crate::migrator_legacy_v7::error::MigrateError;
+use crate::migrator_legacy_v7::input::{GenomeV7, OriginalHeader};
+use crate::migrator_legacy_v7::report::ChainSummary;
 use feagi_evolutionary::genome::migrate_genome_value_to_current;
 
 /// A genome at schema 7

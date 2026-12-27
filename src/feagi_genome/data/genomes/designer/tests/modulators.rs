@@ -2,10 +2,10 @@
 
 use super::super::modulators::LeftOut;
 use super::*;
-use crate::basis::brain_region_ports::RegionPorts;
-use crate::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
-use feagi_connectome::connectome_basis::modulation::{ModulatorKind, ModulatorSettings, ModulatorStrength, ModulatorTiming};
-use feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditEnum;
+use crate::feagi_genome::basis::brain_region_ports::RegionPorts;
+use crate::feagi_genome::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
+use crate::feagi_connectome::connectome_basis::modulation::{ModulatorKind, ModulatorSettings, ModulatorStrength, ModulatorTiming};
+use crate::feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditEnum;
 
 /// Clock fires every so many bursts
 const PERIOD: usize = 10;

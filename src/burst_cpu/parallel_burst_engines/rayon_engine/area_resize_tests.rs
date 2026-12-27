@@ -1,42 +1,42 @@
 //! Area resize tests: a brain after a resize must behave and hold the same as one made with the new size.
 
 use super::plastic_synapses_tests::{add_mapping, add_plastic_mapping_by, layout};
-use burst_basis::connectome_reshaping::{
+use crate::burst_basis::connectome_reshaping::{
     AxonBundleSynapseRange, ConnectomeReshapeStepAxonBundleReadOut, ConnectomeReshapeStepCorticalAreaReadOut,
 };
-use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::known_list::{ConnectivityRuleKnownListParameters, ConnectivityRuleMapperKnownList};
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
-use connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMV2VInternalDataTag;
-use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapper;
-use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
-use connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, AxonBundleLocalSynapseIndex, SynapseV2VModelDefinition};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::known_list::{ConnectivityRuleKnownListParameters, ConnectivityRuleMapperKnownList};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMV2VInternalDataTag;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapper;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, AxonBundleLocalSynapseIndex, SynapseV2VModelDefinition};
 use super::area_removal_tests::{
     compare_runs, id, memory_neurogenesis, mix, neurogenesis_of, small, some_fire_everywhere, world, Brain, BrainState, Kind, Link, Neurogenesis, Placed,
     RemoveError, Rng, Twin,
 };
 use super::combined_tests::{connect_data, learns};
 use super::plastic_synapses_tests::{add_cortical_area, all_to_all, plastic_mapping_data, Area, Engine, Fiq, PlasticMapping};
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantEnum;
-use burst_basis::burst_engine::BurstEngine;
-use burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditResultantEnum};
-use burst_basis::connectome_reshaping::{
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantEnum;
+use crate::burst_basis::burst_engine::BurstEngine;
+use crate::burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditResultantEnum};
+use crate::burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeResultantVisualizationMoved, ConnectomeReshapeStepAxonBundleRemove, ConnectomeReshapeStepCorticalAreaAdd,
     ConnectomeReshapeStepCorticalAreaResize, ConnectomeReshapeStepLearnedMappingAdd, ConnectomeReshapeStepLearnedMappingRemove,
     ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepMemoryInputRemove, ConnectomeReshapeStepMemoryReplayAdd,
     ConnectomeReshapeStepMemoryTemporalDepthSet, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
 };
-use connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
-use connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
-use connectome_basis::neuron_models::neuron_models::NMEnum;
-use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use crate::connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
+use crate::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
+use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
+use crate::connectome_basis::neuron_models::neuron_models::NMEnum;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 use core::num::NonZeroU32;
-use feagi_basis::parallelism::block_on_thread;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::basis::parallelism::block_on_thread;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
 
 type ResizeStep = ConnectomeReshapeStepCorticalAreaResize<Fiq>;
 type Moved = ConnectomeReshapeResultantVisualizationMoved<Fiq>;
@@ -282,8 +282,8 @@ fn bytes_by_hand(brain: &Brain) -> u64 {
     let data = &brain.engine.rayon_data;
     let sized = |length: usize, each: usize| (length * each) as u64;
     sized(data.phase_2_neuron_dynamics.neuron_indexes_dynamics.len(), core::mem::size_of::<EngineCorticalIndex<u32>>())
-        + sized(data.phase_2_neuron_dynamics.neuron_flags.len(), core::mem::size_of::<crate::shared_structs::PerNeuronUbiquitousFlags>())
-        + sized(data.phase_6_consolidator_dynamics.neuron_inputs.len(), core::mem::size_of::<crate::shared_structs::NeuronInputSlots<Fiq>>())
+        + sized(data.phase_2_neuron_dynamics.neuron_flags.len(), core::mem::size_of::<crate::burst_cpu::shared_structs::PerNeuronUbiquitousFlags>())
+        + sized(data.phase_6_consolidator_dynamics.neuron_inputs.len(), core::mem::size_of::<crate::burst_cpu::shared_structs::NeuronInputSlots<Fiq>>())
         + sized(data.neuron_model_data.feagi_legacy_32_bit.len(), core::mem::size_of_val(&data.neuron_model_data.feagi_legacy_32_bit.store()[0]))
         + sized(data.neuron_potentials.feagi_legacy_32_bit.len(), 4)
         + sized(data.phase_5_synapse_dynamics.synapses.len(), core::mem::size_of::<super::connectome::RayonSynapseElement<Fiq>>())
@@ -700,7 +700,7 @@ fn try_add(brain: &mut Brain, id: usize, neurons: usize) -> Result<(), RemoveErr
 }
 
 fn try_link(brain: &mut Brain, from: usize, to: usize) -> Result<(), RemoveError> {
-    use burst_basis::connectome_reshaping::ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd;
+    use crate::burst_basis::connectome_reshaping::ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd;
     let (a, b) = (brain.placed(from).neurons, brain.placed(to).neurons);
     let step = ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd { source_index: brain.area(from), destination_index: brain.area(to), synaptogenesis: connect_data(a, b), delay: SynapticDelay::SHORTEST };
     let edit: ConnectomeEditEnum<Fiq> = step.into();

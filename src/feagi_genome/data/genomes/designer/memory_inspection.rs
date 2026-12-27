@@ -1,14 +1,14 @@
 //! Asks the connectome about single memories, without pausing it
 
 use super::*;
-use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
-use crate::basis::cortical_area::CorticalSubType;
-use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
-use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
-use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
-use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutParameters;
-use feagi_connectome::connectome_burst::burst_basis::connectome_editing::MemoryAreaReport;
-use feagi_connectome::connectome_burst::burst_basis::memory_inspection::{
+use crate::feagi_genome::basis::cortical_area::processing::memory::CSTProcessingMemory;
+use crate::feagi_genome::basis::cortical_area::CorticalSubType;
+use crate::basis::neurons::CorticalAreaNeuronLocalIndex;
+use crate::basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
+use crate::feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use crate::feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutParameters;
+use crate::feagi_connectome::connectome_burst::burst_basis::connectome_editing::MemoryAreaReport;
+use crate::feagi_connectome::connectome_burst::burst_basis::memory_inspection::{
     ConnectomeEditQueryMemories, ConnectomeEditQueryMemory, ConnectomeEditQueryMemoryLinks, ConnectomeEditQueryMemoryNeurons, MemoryAnswer,
     MemoryLink, MemoryLinkEnd, MemoryLinkRange, MemoryLinksQuantEnum, MemoryPatternNeuron, MemoryReport, MEMORIES_REPLY_CAPACITY,
     MEMORY_LINKS_REPLY_CAPACITY, MEMORY_NEURONS_REPLY_CAPACITY,
@@ -20,7 +20,7 @@ const RANGES_AT_ONCE: usize = 6;
 
 /// Why a memory can't be shown
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum InspectMemoryError<FIQ: FeagiIndexQuantization> {
+pub(in crate::feagi_genome) enum InspectMemoryError<FIQ: FeagiIndexQuantization> {
     #[error("Cortical area of ID {0} does not exist")]
     CorticalAreaNotFound(CorticalIdentifier),
     #[error("Cortical area {0} is not a memory area")]
@@ -34,31 +34,31 @@ pub(crate) enum InspectMemoryError<FIQ: FeagiIndexQuantization> {
 }
 
 /// What a memory area holds
-pub(crate) struct MemoriesHeld {
-    pub(crate) area: MemoryAreaReport,
+pub(in crate::feagi_genome) struct MemoriesHeld {
+    pub(in crate::feagi_genome) area: MemoryAreaReport,
     /// Every memory, with how many bursts ago it was recalled or formed. In no order
-    pub(crate) memories: Vec<(u32, MemoryReport)>,
+    pub(in crate::feagi_genome) memories: Vec<(u32, MemoryReport)>,
 }
 
 /// What a memory saw in one source
-pub(crate) struct MemorySourceSeen {
-    pub(crate) source: CorticalIdentifier,
+pub(in crate::feagi_genome) struct MemorySourceSeen {
+    pub(in crate::feagi_genome) source: CorticalIdentifier,
     /// The neurons that fired there, in no order. None if the connectome does not keep them
-    pub(crate) neurons: Option<Vec<MemoryPatternNeuron<u32>>>,
+    pub(in crate::feagi_genome) neurons: Option<Vec<MemoryPatternNeuron<u32>>>,
 }
 
 /// The links of a memory with one other area
-pub(crate) struct MemoryLinksWith {
-    pub(crate) other: CorticalIdentifier,
+pub(in crate::feagi_genome) struct MemoryLinksWith {
+    pub(in crate::feagi_genome) other: CorticalIdentifier,
     /// In no order
-    pub(crate) links: Vec<MemoryLink<u32, f32>>,
+    pub(in crate::feagi_genome) links: Vec<MemoryLink<u32, f32>>,
 }
 
-pub(crate) struct MemoryDetail {
-    pub(crate) memory: MemoryReport,
-    pub(crate) learned_from: Vec<MemorySourceSeen>,
-    pub(crate) outgoing: Vec<MemoryLinksWith>,
-    pub(crate) incoming: Vec<MemoryLinksWith>,
+pub(in crate::feagi_genome) struct MemoryDetail {
+    pub(in crate::feagi_genome) memory: MemoryReport,
+    pub(in crate::feagi_genome) learned_from: Vec<MemorySourceSeen>,
+    pub(in crate::feagi_genome) outgoing: Vec<MemoryLinksWith>,
+    pub(in crate::feagi_genome) incoming: Vec<MemoryLinksWith>,
 }
 
 impl<FIQ: FeagiIndexQuantization> InspectMemoryError<FIQ> {
@@ -77,7 +77,7 @@ fn voxel_in<FIQ: FeagiIndexQuantization>(layout: Option<&NeuronLayoutVoxel<FIQ>>
 
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// Which voxel each of some neurons of an area is. None for one that has none
-    pub(crate) fn voxels_of(&self, area: &CorticalIdentifier, neurons: impl Iterator<Item = u32>) -> Vec<Option<[u32; 3]>> {
+    pub(in crate::feagi_genome) fn voxels_of(&self, area: &CorticalIdentifier, neurons: impl Iterator<Item = u32>) -> Vec<Option<[u32; 3]>> {
         let layout = self.voxel_layout_of(area);
         neurons.map(|neuron| voxel_in(layout.as_ref(), neuron)).collect()
     }
@@ -133,7 +133,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// What a memory area holds. `None` if the area doesn't exist or is not a memory area
-    pub(crate) async fn query_memories(&mut self, area: &CorticalIdentifier) -> Result<Option<MemoriesHeld>, InspectMemoryError<FIQ>> {
+    pub(in crate::feagi_genome) async fn query_memories(&mut self, area: &CorticalIdentifier) -> Result<Option<MemoriesHeld>, InspectMemoryError<FIQ>> {
         let Some((_, context)) = self.cortical_areas.get(area) else {
             return Ok(None);
         };
@@ -169,7 +169,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// One memory, what it saw and its links. Bursts run between queries, so it may be forgotten meanwhile (an error).
-    pub(crate) async fn inspect_memory(
+    pub(in crate::feagi_genome) async fn inspect_memory(
         &mut self,
         area: CorticalIdentifier,
         birth_number: u32,

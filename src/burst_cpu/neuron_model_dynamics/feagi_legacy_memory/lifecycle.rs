@@ -1,19 +1,19 @@
 //! The life of a memory neuron in this engine, as functions over borrowed slices without heap or locks. As in the previous
 //! engine, except that each area has its own room and ties are always settled the same way
 
-use feagi_basis::prelude::QuantizedElementBase;
-use crate::neuron_model_dynamics::feagi_legacy_memory::pattern_index::PatternIndex;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::lifecycle::{
+use crate::basis::prelude::QuantizedElementBase;
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::pattern_index::PatternIndex;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::lifecycle::{
     MemoryCounters, MemoryNeuron, MemoryNeuronState, MemorySettings,
 };
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::PatternId;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::{wrapped, NMFeagiLegacyMemoryDataNeuronInternal, NMFeagiLegacyMemoryTrait};
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::PatternId;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::{wrapped, NMFeagiLegacyMemoryDataNeuronInternal, NMFeagiLegacyMemoryTrait};
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use core::marker::PhantomData;
 use core::ops::Range;
-use feagi_basis::neurons::CorticalAreaNeuronPotential;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait;
+use crate::basis::neurons::CorticalAreaNeuronPotential;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait;
 
 /// A memory neuron fires this many bursts after the burst of its pattern, as in the previous engine. The memory step runs one
 /// burst later, so it passes one less to [`MemoryNeuronDynamics::schedule_fire`] and calls [`MemoryNeuronDynamics::take_due_fire`] every burst
@@ -483,7 +483,7 @@ impl<'a, FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait, S: MemoryNeu
 //region Rules for one short-term neuron or a part of an area
 
 /// False if a listed neuron is long-term by its lifespan now, or was made so by [`MemoryArea::promote`]
-pub(crate) fn stays_short_term<FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait>(
+pub(in crate::burst_cpu) fn stays_short_term<FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait>(
     neurons: &mut (impl MemoryNeuronSlots<FIQ, NM> + ?Sized),
     slot: FIQ::NeuronIndexCountQuant,
     threshold: wrapped::Period<NM::Period>,
@@ -496,7 +496,7 @@ pub(crate) fn stays_short_term<FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMem
 }
 
 /// Takes 1 off the lifespan of a short-term neuron that didn't match in this step. False if it is at 0 now
-pub(crate) fn outlives_burst<FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait>(
+pub(in crate::burst_cpu) fn outlives_burst<FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait>(
     neurons: &mut (impl MemoryNeuronSlots<FIQ, NM> + ?Sized),
     slot: FIQ::NeuronIndexCountQuant,
     now: u32,
@@ -512,7 +512,7 @@ pub(crate) fn outlives_burst<FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemor
 }
 
 /// Brings the entries that stay to the front, asking once for each, and gives how many there are. Neither they nor the others keep their order
-pub(crate) fn keep_in_front<T: Copy>(part: &mut [T], mut stays: impl FnMut(T) -> bool) -> usize {
+pub(in crate::burst_cpu) fn keep_in_front<T: Copy>(part: &mut [T], mut stays: impl FnMut(T) -> bool) -> usize {
     let (mut place, mut end) = (0, part.len());
     // In most bursts all stay, so it runs to the next that goes. The last one not asked yet takes the place of that
     while let Some(next) = part[place..end].iter().position(|entry| !stays(*entry)) {
@@ -534,7 +534,7 @@ pub enum MemoryVictim<FIQ: FeagiIndexQuantization> {
 
 impl<FIQ: FeagiIndexQuantization> MemoryVictim<FIQ> {
     /// The one that [`shortest_lived`] found, or only without one the one that [`longest_unmatched`] finds
-    pub(crate) fn of<S, L>(short_term: Option<(S, usize)>, long_term: impl FnOnce() -> Option<(L, usize)>) -> Option<Self> {
+    pub(in crate::burst_cpu) fn of<S, L>(short_term: Option<(S, usize)>, long_term: impl FnOnce() -> Option<(L, usize)>) -> Option<Self> {
         match short_term {
             Some((_, place)) => Some(Self::ShortTerm(place)),
             None => long_term().map(|(_, slot)| Self::LongTerm(FIQ::NeuronIndexCountQuant::quant_from_usize_unchecked(slot))),
@@ -543,10 +543,10 @@ impl<FIQ: FeagiIndexQuantization> MemoryVictim<FIQ> {
 }
 
 /// What of a candidate decides, lowest first, and its place
-pub(crate) type Candidate<K> = Option<(K, usize)>;
+pub(in crate::burst_cpu) type Candidate<K> = Option<(K, usize)>;
 
 /// The first of two candidates to go, `one` among equals
-pub(crate) fn first_to_go<K: PartialOrd>(one: Candidate<K>, other: Candidate<K>) -> Candidate<K> {
+pub(in crate::burst_cpu) fn first_to_go<K: PartialOrd>(one: Candidate<K>, other: Candidate<K>) -> Candidate<K> {
     match (one, other) {
         (Some(one), Some(other)) => Some(if other.0 < one.0 { other } else { one }),
         (one, other) => one.or(other),
@@ -555,7 +555,7 @@ pub(crate) fn first_to_go<K: PartialOrd>(one: Candidate<K>, other: Candidate<K>)
 
 /// The short-term neuron with the lowest (lifespan, birth number) in a part of the list, with its place in the list. Never one that matched
 /// in this step. `first` is the place where the part starts
-pub(crate) fn shortest_lived<FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait>(
+pub(in crate::burst_cpu) fn shortest_lived<FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait>(
     neurons: &(impl MemoryNeuronSlots<FIQ, NM> + ?Sized),
     part: &[FIQ::NeuronIndexCountQuant],
     first: usize,
@@ -570,7 +570,7 @@ pub(crate) fn shortest_lived<FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemor
 
 /// The long-term neuron matched longest ago in some slots, the one with the lowest birth number among equals, with its slot. Never one
 /// that matched in this step
-pub(crate) fn longest_unmatched<FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait>(
+pub(in crate::burst_cpu) fn longest_unmatched<FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMemoryTrait>(
     neurons: &(impl MemoryNeuronSlots<FIQ, NM> + ?Sized),
     slots: Range<usize>,
     now: u32,
@@ -589,10 +589,10 @@ pub(crate) fn longest_unmatched<FIQ: FeagiIndexQuantization, NM: NMFeagiLegacyMe
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::neuron_model_dynamics::feagi_legacy_memory::pattern::{BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition};
-    use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::SourceKey;
-    use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit as Model;
-    use connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy as Fiq;
+    use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::pattern::{BurstFingerprint, FiringFingerprint, PatternWindow, PatternWindowPosition};
+    use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::SourceKey;
+    use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit as Model;
+    use crate::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy as Fiq;
 
     const SLOTS: usize = 40;
 

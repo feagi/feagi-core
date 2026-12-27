@@ -3,17 +3,17 @@
 use super::area_removal_tests::{id, Brain, Kind};
 use super::learned_links_tests::{links, props, quiet, report, tick, two_memories, MemorySpec, MEM, MEM2, UP, UP2};
 use super::plastic_synapses_tests::{add_plastic_mapping_by, all_to_all, Fiq, PlasticMapping};
-use burst_basis::burst_engine::BurstEngine;
-use burst_basis::connectome_editing::{
+use crate::burst_basis::burst_engine::BurstEngine;
+use crate::burst_basis::connectome_editing::{
     ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditLearningSwitch, ConnectomeEditQueryMemoryArea, ConnectomeEditResetWeights,
     ConnectomeEditResultantEnum, LearningTarget, WeightsTarget,
 };
-use connectome_basis::synapse_models::plasticity::SynapseLearning;
-use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::PlasticityMode;
-use connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
-use feagi_basis::parallelism::block_on_thread;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::connectome_basis::synapse_models::plasticity::SynapseLearning;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::PlasticityMode;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
+use crate::basis::parallelism::block_on_thread;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
 
 const RELAY: usize = 60;
 const NEURONS: (usize, usize) = (3, 4);

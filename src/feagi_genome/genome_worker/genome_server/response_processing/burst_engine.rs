@@ -1,20 +1,20 @@
-use crate::genome_worker::genome_server::requests::categories::prelude::*;
-use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryResponder, FeagiRequestCategory};
-use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
-use feagi_basis::target_frequency::TargetFrequency;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use crate::data::genomes::designer::{DesignerGenomeState, GenomeConnectomeEditError, GenomeDesigner};
-use crate::genome_worker::genome_server::burst_metrics::BurstMetricsAsker;
-use crate::genome_worker::genome_server::change_log::{ChangeLog, ChangeSnapshot, GenomeChangeOperation};
-use crate::genome_worker::genome_server::unit_areas::UnitAreasResponder;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
+use crate::basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryResponder, FeagiRequestCategory};
+use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
+use crate::basis::target_frequency::TargetFrequency;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_genome::data::genomes::designer::{DesignerGenomeState, GenomeConnectomeEditError, GenomeDesigner};
+use crate::feagi_genome::genome_worker::genome_server::burst_metrics::BurstMetricsAsker;
+use crate::feagi_genome::genome_worker::genome_server::change_log::{ChangeLog, ChangeSnapshot, GenomeChangeOperation};
+use crate::feagi_genome::genome_worker::genome_server::unit_areas::UnitAreasResponder;
 // Other categories have a stats, status and so on of their own, so these names are not unique in the prelude
-use crate::genome_worker::genome_server::requests::categories::burst_engine::{
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::burst_engine::{
     ReadBurstCounterFeagiRequestMessageResponse, ReadFrequencyStatusFeagiRequestMessageResponse, ReadStatsFeagiRequestMessageResponse, ReadStatusFeagiRequestMessageResponse,
 };
-use feagi_connectome::connectome_burst::burst_basis::metrics::{BurstEngineMetrics, BurstWindow};
+use crate::feagi_connectome::connectome_burst::burst_basis::metrics::{BurstEngineMetrics, BurstWindow};
 use core::time::Duration;
 
-pub(crate) async fn burst_engine_response<FIQ: FeagiIndexQuantization>(
+pub(in crate::feagi_genome) async fn burst_engine_response<FIQ: FeagiIndexQuantization>(
     responder: &FeagiCategoryResponder<BurstEngineRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
     graph: &mut GenomeDesigner<FIQ>,
     burst_metrics: &BurstMetricsAsker<FIQ>,

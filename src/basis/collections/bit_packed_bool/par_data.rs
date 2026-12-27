@@ -1,7 +1,7 @@
 use super::BitBatchParDataError;
-use crate::collections::bit_packed_bool::bit_batch_word::BitBatchWord;
-use crate::collections::quant_indexed::quant_indexed::{QuantContiguousStore, QuantContiguousStoreMut};
-use crate::quantization::prelude::QuantizedUnsignedIntegerTrait;
+use crate::basis::collections::bit_packed_bool::bit_batch_word::BitBatchWord;
+use crate::basis::collections::quant_indexed::quant_indexed::{QuantContiguousStore, QuantContiguousStoreMut};
+use crate::basis::quantization::prelude::QuantizedUnsignedIntegerTrait;
 #[cfg(feature = "alloc")]
 use alloc::{vec, vec::Vec};
 use core::marker::PhantomData;
@@ -13,9 +13,9 @@ use serde::{Deserialize, Serialize};
 /// `valid_bools` tracks how many trailing bits are padding rather than real data.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BitBatchParData<QWord, QBit, S> {
-    pub(crate) words: S,
-    pub(crate) valid_bools: QBit,
-    pub(crate) _marker: PhantomData<QWord>,
+    pub(in crate::basis) words: S,
+    pub(in crate::basis) valid_bools: QBit,
+    pub(in crate::basis) _marker: PhantomData<QWord>,
 }
 
 #[cfg(feature = "alloc")]

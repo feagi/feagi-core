@@ -1,13 +1,13 @@
 //! The list of genome changes as programs of the old interface read it
 
-use feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
-use feagi_genome::basis::cortical_area::processing::memory::CSTProcessingMemory;
-use feagi_genome::basis::cortical_area::CorticalSubType;
-use feagi_genome::genome_worker::genome_server::change_log::{
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
+use crate::feagi_genome::basis::cortical_area::processing::memory::CSTProcessingMemory;
+use crate::feagi_genome::basis::cortical_area::CorticalSubType;
+use crate::feagi_genome::genome_worker::genome_server::change_log::{
     ChangeOrigin, ChangeSnapshot, CreatedAreaParams, GenomeChange, GenomeChangeOperation as Operation,
 };
-use feagi_genome::genome_worker::genome_server::requests::categories::genome::ReadChangesFeagiRequestMessageResponse;
-use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome::ReadChangesFeagiRequestMessageResponse;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
     MappingRule, ModulatorInfo, MorphologyDefinition, RegionMembersEntry,
 };
 use serde::Serialize;

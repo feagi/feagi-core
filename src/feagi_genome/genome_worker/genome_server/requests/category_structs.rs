@@ -1,4 +1,4 @@
-use feagi_basis::feagi_basis_proc_common::define_request_category_group;
+use crate::basis::feagi_basis_proc_common::define_request_category_group;
 use super::categories::prelude::*;
 use super::categories::genome::FeagiGenomeRequestCategory;
 use super::categories::neuroplasticity::NeuroplasticityRequestCategory;

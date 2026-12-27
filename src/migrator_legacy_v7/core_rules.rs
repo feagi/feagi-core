@@ -1,8 +1,8 @@
 //! Like the old core, replaces its shipped rule definitions when one of `CORE_RULE_NAMES` is missing, and reports it.
 
-use crate::constants::*;
-use crate::error::MigrateError;
-use crate::input::{CatchAll, ConnectionV7, GenomeV7, MorphologyParametersV7, MorphologyV7};
+use crate::migrator_legacy_v7::constants::*;
+use crate::migrator_legacy_v7::error::MigrateError;
+use crate::migrator_legacy_v7::input::{CatchAll, ConnectionV7, GenomeV7, MorphologyParametersV7, MorphologyV7};
 use feagi_evolutionary::{Morphology, MorphologyRegistry, MorphologyType, add_core_morphologies};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -70,10 +70,10 @@ fn used_morphology_names(genome: &GenomeV7) -> BTreeSet<&str> {
     for area in genome.blueprint.values() {
         for connections in area.cortical_mapping_dst.iter().flat_map(|destinations| destinations.values()) {
             for connection in connections {
-                if let ConnectionV7::Rule(rule) = connection
-                    && let Some(name) = rule.morphology_id.as_deref()
-                {
-                    used.insert(name);
+                if let ConnectionV7::Rule(rule) = connection {
+                    if let Some(name) = rule.morphology_id.as_deref() {
+                        used.insert(name);
+                    }
                 }
             }
         }

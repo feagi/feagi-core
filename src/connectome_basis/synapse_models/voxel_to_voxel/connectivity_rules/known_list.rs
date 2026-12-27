@@ -1,12 +1,12 @@
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
-use crate::neuron_layout::voxel::NeuronLayoutVoxel;
-use crate::neuron_layout::NeuronLayoutParameters;
-use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::{checked_pair_count, ConnectivityRuleMapperInitError, ConnectivityRuleMapper, ConnectivityRuleMapperEnum, numbered_synapses, VoxelToVoxelGeneratedSynapseMapping, ConnectivityRuleMapperInitParameters};
-use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use crate::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, AxonBundleLocalSynapseIndex, SynapseCount};
+use crate::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use crate::connectome_basis::neuron_layout::NeuronLayoutParameters;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{checked_pair_count, ConnectivityRuleMapperInitError, ConnectivityRuleMapper, ConnectivityRuleMapperEnum, numbered_synapses, VoxelToVoxelGeneratedSynapseMapping, ConnectivityRuleMapperInitParameters};
+use crate::basis::neurons::CorticalAreaNeuronLocalIndex;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, AxonBundleLocalSynapseIndex, SynapseCount};
 
 /// Connectivity Generator (Voxel to Voxel) that connects an explicitly given list of neuron pairs,
 /// in the given order. Pairs with a neuron outside its area are skipped and generate nothing

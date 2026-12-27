@@ -1,5 +1,5 @@
 use alloc::string::String;
-#[cfg(feature = "serde_json")]
+#[cfg(feature = "alloc")]
 use alloc::string::ToString;
 use alloc::vec::Vec;
 
@@ -22,7 +22,7 @@ pub struct ZenohNodeBuilder {
 }
 
 impl ZenohNodeBuilder {
-    pub(in crate::transport::zenoh) fn new(mode: ZenohNodeMode, configuration: ZenohSTDConfigurationBuilder) -> Self {
+    pub(in crate::feagi_interop::transport::zenoh) fn new(mode: ZenohNodeMode, configuration: ZenohSTDConfigurationBuilder) -> Self {
         Self {
             configuration,
             connect: ZenohConnectConfig::for_mode(mode),
@@ -132,7 +132,7 @@ impl ZenohNodeBuilder {
     /// Encodes this node as a JSON5 document. JSON text is valid JSON5.
     ///
     /// Available when the `serde_json` feature is enabled, which the `std` feature turns on.
-    #[cfg(feature = "serde_json")]
+    #[cfg(feature = "alloc")]
     pub fn build_json5(&self) -> Result<String, ZenohConfigBuildError> {
         self.validate()?;
         let document = ZenohJson5Document {
@@ -148,7 +148,7 @@ impl ZenohNodeBuilder {
     }
 
     /// Actually export the config for Zenoh
-    #[cfg(all(feature = "serde_json", feature = "std"))] // no-std zenoh is another crate
+    #[cfg(all(feature = "alloc", feature = "zenoh"))] // no-std zenoh is another crate
     pub fn to_zenoh_config(&self) -> Result<zenoh::Config, ZenohConfigBuildError> {
         let json = self.build_json5()?;
         zenoh::Config::from_json5(json.as_str()).map_err(|_| ZenohConfigBuildError::Json5(json))
@@ -163,7 +163,7 @@ fn validate_endpoint_list(endpoints: &[ZenohEndpointEntry]) -> Result<(), ZenohC
 }
 
 /// Top-level Zenoh JSON5 object for one node.
-#[cfg(feature = "serde_json")]
+#[cfg(feature = "alloc")]
 #[derive(serde::Serialize)]
 struct ZenohJson5Document<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -1,4 +1,4 @@
-use crate::feagi_id::base_64::FeagiIDBase64;
+use crate::basis::feagi_id::base_64::FeagiIDBase64;
 
 /// An ID in feagi that is internally a fixed array of bytes
 pub trait FeagiID<const ID_BYTE_COUNT: usize>: Copy + PartialEq + Eq + core::hash::Hash

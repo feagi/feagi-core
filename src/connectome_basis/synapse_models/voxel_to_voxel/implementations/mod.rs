@@ -1,13 +1,13 @@
-use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::voxel_to_voxel::payload_tag::SMV2VDataTag;
-use crate::synapse_models::voxel_to_voxel::payload_tag::{
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMV2VDataTag;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::{
     SMVoxelToVoxelSynaptogenesisGeneratorParametersTag, SMVoxelToVoxelSynaptogenesisGeneratorTag, SMVoxelToVoxelSynaptogenesisPropertiesTag,
 };
 use voxel_plastic::SMV2VPlasticPropertiesError;
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
 #[cfg(feature = "alloc")]
-use crate::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag;
-use crate::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
 use voxel_multiplier::{SMV2VMultiplierQuantDefinition, SMV2VMultiplierQuantEnum};
 use voxel_plastic::{SMV2VPlasticQuantDefinition, SMV2VPlasticQuantEnum};
 

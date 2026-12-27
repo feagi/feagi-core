@@ -3,15 +3,15 @@
 //! `NeuronModel::NeurogenesisByGenerator` is the shared `NeurogenesisGeneratorUniformDefault`
 // TODO these are stubs, fill them in
 
-use crate::neuron_models::model_basis::neurogenesis::scratch_variance_defaults::NeurogenesisScratchVarianceDefaults;
-use crate::neuron_models::neuron_models::feagi_legacy::NMFeagiLegacyTrait;
-use crate::neuron_models::neuron_models::feagi_legacy::{NMFeagiLegacyDataCorticalVariance, NMFeagiLegacyDataNeuronVariance};
+use crate::connectome_basis::neuron_models::model_basis::neurogenesis::scratch_variance_defaults::NeurogenesisScratchVarianceDefaults;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::NMFeagiLegacyTrait;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::{NMFeagiLegacyDataCorticalVariance, NMFeagiLegacyDataNeuronVariance};
 use core::marker::PhantomData;
-use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
-use feagi_basis::prelude::QuantizedDecimalTrait;
-use crate::neuron_models::model_basis::model_data::CorticalDataVarianceSpecification;
-use crate::neuron_layout::{NeuronLayoutParameters, NeuronLayoutOf};
-use crate::quantization_levels::FeagiIndexQuantization;
+use crate::basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
+use crate::basis::prelude::QuantizedDecimalTrait;
+use crate::connectome_basis::neuron_models::model_basis::model_data::CorticalDataVarianceSpecification;
+use crate::connectome_basis::neuron_layout::{NeuronLayoutParameters, NeuronLayoutOf};
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
 
 //region Scratch Variance
 

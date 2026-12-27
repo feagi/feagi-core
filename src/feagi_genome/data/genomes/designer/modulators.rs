@@ -2,25 +2,25 @@
 //! at once
 
 use super::{CorticalIDInnerRNGSTD, GenomeConnectomeEditError, GenomeDesigner};
-use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierParseError};
-use crate::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
-use crate::basis::cortical_area::CorticalSubType;
-use crate::basis::cortical_mapping::learned_mapping::CorticalMappingLearnedMappingIdentifier;
-use crate::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelIdentifier;
-use crate::basis::modulator::ModulatorID;
-use crate::data::containers::cortical_area::CorticalAreaContainer;
-use crate::data::containers::modulator::{check_modulator_list, ModulatorContainer, ModulatorListError};
-use crate::data::containers::GenomeObjectMetadata;
-use crate::data::genomes::genome_builder::modulator_kinds_of_area;
-use feagi_basis::feagi_id::feagi_id::FeagiID;
-use feagi_basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_connectome::connectome_basis::modulation::{ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings};
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
-use feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditResultantEnum;
-use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierParseError};
+use crate::feagi_genome::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
+use crate::feagi_genome::basis::cortical_area::CorticalSubType;
+use crate::feagi_genome::basis::cortical_mapping::learned_mapping::CorticalMappingLearnedMappingIdentifier;
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelIdentifier;
+use crate::feagi_genome::basis::modulator::ModulatorID;
+use crate::feagi_genome::data::containers::cortical_area::CorticalAreaContainer;
+use crate::feagi_genome::data::containers::modulator::{check_modulator_list, ModulatorContainer, ModulatorListError};
+use crate::feagi_genome::data::containers::GenomeObjectMetadata;
+use crate::feagi_genome::data::genomes::genome_builder::modulator_kinds_of_area;
+use crate::basis::feagi_id::feagi_id::FeagiID;
+use crate::basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::feagi_connectome::connectome_basis::modulation::{ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings};
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
+use crate::feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditResultantEnum;
+use crate::feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
     ConnectomeReshapeStepModulationReplace, ConnectomeReshapeStepResultantEnum, LearnedMappingModulation, ModulatorPlacement,
 };
 use std::collections::HashMap;
@@ -72,7 +72,7 @@ impl LeftOut<'_> {
 
 /// Something that lists a modulator
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ModulatorUser {
+pub(in crate::feagi_genome) enum ModulatorUser {
     Area(CorticalIdentifier),
     /// One entry of the mapping between two areas
     Mapping {
@@ -87,7 +87,7 @@ pub(crate) enum ModulatorUser {
 
 /// Why an edit of a modulator, or of who lists it, was refused. Each, except `Connectome`, is found before anything is changed
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum EditModulatorError<FIQ: FeagiIndexQuantization> {
+pub(in crate::feagi_genome) enum EditModulatorError<FIQ: FeagiIndexQuantization> {
     #[error("Modulator {0} is not in this genome")]
     ModulatorNotFound(ModulatorID),
     #[error("Cortical area of ID {0} does not exist")]
@@ -124,7 +124,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     //region Looking up
 
     /// Everything that lists a modulator, areas first, in the same order each time
-    pub(crate) fn users_of_modulator(&self, id: &ModulatorID) -> Vec<ModulatorUser> {
+    pub(in crate::feagi_genome) fn users_of_modulator(&self, id: &ModulatorID) -> Vec<ModulatorUser> {
         let mut areas: Vec<CorticalIdentifier> = self
             .cortical_areas
             .iter()
@@ -164,19 +164,19 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// Every modulator that watches an area, by name. With [`Self::without_driver_among`] after an edit it says which lost theirs
-    pub(crate) fn modulators_with_a_driver(&self) -> Vec<ModulatorID> {
+    pub(in crate::feagi_genome) fn modulators_with_a_driver(&self) -> Vec<ModulatorID> {
         let mut watching: Vec<_> = self.modulators.iter().filter(|(_, modulator)| modulator.driver.is_some()).collect();
         watching.sort_by(|(_, left), (_, right)| left.name.cmp(&right.name));
         watching.into_iter().map(|(id, _)| *id).collect()
     }
 
-    pub(crate) fn without_driver_among(&self, modulators: &[ModulatorID]) -> Vec<ModulatorID> {
+    pub(in crate::feagi_genome) fn without_driver_among(&self, modulators: &[ModulatorID]) -> Vec<ModulatorID> {
         let is_without = |id: &&ModulatorID| self.modulators.get(id).is_some_and(|modulator| modulator.driver.is_none());
         modulators.iter().filter(is_without).copied().collect()
     }
 
     /// The names of the modulators of a list
-    pub(crate) fn modulator_names(&self, list: &[ModulatorID]) -> Vec<String> {
+    pub(in crate::feagi_genome) fn modulator_names(&self, list: &[ModulatorID]) -> Vec<String> {
         list.iter()
             .filter_map(|id| self.modulators.get(id))
             .map(|modulator| modulator.name.clone())
@@ -184,7 +184,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// The modulators of these names. None if the genome has none of one of them
-    pub(crate) fn modulators_named(&self, names: &[String]) -> Option<Vec<ModulatorID>> {
+    pub(in crate::feagi_genome) fn modulators_named(&self, names: &[String]) -> Option<Vec<ModulatorID>> {
         names
             .iter()
             .map(|name| self.modulators.iter().find(|(_, modulator)| modulator.name == *name).map(|(id, _)| *id))
@@ -200,13 +200,13 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// Whether any kind of modulator acts on the area
-    pub(crate) fn can_have_modulators(&self, area: &CorticalIdentifier) -> bool {
+    pub(in crate::feagi_genome) fn can_have_modulators(&self, area: &CorticalIdentifier) -> bool {
         self.get_editable_cortical_properties(area)
             .is_some_and(|properties| !modulator_kinds_of_area(area, &properties).is_empty())
     }
 
     /// Whether these modulators can act on the area
-    pub(crate) fn check_area_modulators(&self, area: &CorticalIdentifier, list: &[ModulatorID]) -> Result<(), EditModulatorError<FIQ>> {
+    pub(in crate::feagi_genome) fn check_area_modulators(&self, area: &CorticalIdentifier, list: &[ModulatorID]) -> Result<(), EditModulatorError<FIQ>> {
         let properties = self
             .get_editable_cortical_properties(area)
             .ok_or(EditModulatorError::CorticalAreaNotFound(*area))?;
@@ -272,7 +272,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// Sets the modulators that act on an area, in the order their effects are combined, then resumes the connectome. Effects that are running
     /// go on. The genome is unchanged on an error
-    pub(crate) async fn set_area_modulators(&mut self, area: &CorticalIdentifier, list: Vec<ModulatorID>) -> Result<(), EditModulatorError<FIQ>> {
+    pub(in crate::feagi_genome) async fn set_area_modulators(&mut self, area: &CorticalIdentifier, list: Vec<ModulatorID>) -> Result<(), EditModulatorError<FIQ>> {
         self.check_area_modulators(area, &list)?;
         let Some((container, _)) = self.cortical_areas.get_mut(area) else {
             return Err(EditModulatorError::CorticalAreaNotFound(*area));
@@ -295,7 +295,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// Creates a modulator and resumes the connectome. `driver` is an area no modulator watches or made; without one it gets its own in the root.
     /// The genome is unchanged on an error.
-    pub(crate) async fn create_modulator(
+    pub(in crate::feagi_genome) async fn create_modulator(
         &mut self,
         name: String,
         settings: ModulatorSettings,
@@ -370,7 +370,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// Changes a modulator and resumes. A driver can be added but not replaced; kind changes only while unlisted; new duration or pause ends
     /// a running effect. The genome is unchanged on an error.
-    pub(crate) async fn change_modulator(
+    pub(in crate::feagi_genome) async fn change_modulator(
         &mut self,
         id: &ModulatorID,
         settings: ModulatorSettings,
@@ -428,7 +428,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// Everything lists it by its ID, so only the name changes. The area it made to be its driver keeps its name
-    pub(crate) fn rename_modulator(&mut self, id: &ModulatorID, name: String) -> Result<(), EditModulatorError<FIQ>> {
+    pub(in crate::feagi_genome) fn rename_modulator(&mut self, id: &ModulatorID, name: String) -> Result<(), EditModulatorError<FIQ>> {
         self.check_name(&name)?;
         self.modulators.get_mut(id).ok_or(EditModulatorError::ModulatorNotFound(*id))?.name = name;
         Ok(())
@@ -460,7 +460,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// Deletes a modulator that nothing lists, and with it the area it made to be its driver, then resumes the connectome. An area that was
     /// there before stays. There is no way to delete one that is in use. Everything is checked first, so a refusal changes nothing
-    pub(crate) async fn delete_modulator(&mut self, id: &ModulatorID) -> Result<(), EditModulatorError<FIQ>> {
+    pub(in crate::feagi_genome) async fn delete_modulator(&mut self, id: &ModulatorID) -> Result<(), EditModulatorError<FIQ>> {
         let result = self.delete_modulator_edit(id).await;
         self.refresh_ports();
         result

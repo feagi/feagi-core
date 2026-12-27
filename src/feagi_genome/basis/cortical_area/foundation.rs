@@ -1,16 +1,16 @@
-use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNG;
-use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInner;
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierParseError;
-use crate::basis::cortical_area::foundation::power::CSTFoundationPower;
-use crate::basis::cortical_area::foundation::signal::CSTFoundationSignal;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNG;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInner;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierParseError;
+use crate::feagi_genome::basis::cortical_area::foundation::power::CSTFoundationPower;
+use crate::feagi_genome::basis::cortical_area::foundation::signal::CSTFoundationSignal;
 #[cfg(feature = "alloc")]
-use crate::basis::cortical_area::CSTSpawningRequestTag;
-use crate::basis::cortical_area::{CSTConsume, CSTMap, CSTMapRef, CSTNeurogenesisTag, CSTPayloadTag, CSTRead, CorticalSubType, CorticalTypedEnum};
+use crate::feagi_genome::basis::cortical_area::CSTSpawningRequestTag;
+use crate::feagi_genome::basis::cortical_area::{CSTConsume, CSTMap, CSTMapRef, CSTNeurogenesisTag, CSTPayloadTag, CSTRead, CorticalSubType, CorticalTypedEnum};
 use serde::{Deserialize, Serialize};
-use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutTagVoxel;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
+use crate::feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutTagVoxel;
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
 #[cfg(feature = "alloc")]
-use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag};
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag};
 //region Cortical Type
 
 pub const CORTICAL_TYPE_FOUNDATION_ID_BYTE: u8 = b'_'; // 95, using this for compatibility reasons
@@ -141,25 +141,25 @@ pub mod signal;
 
 /// Fires every burst
 pub mod power {
-    use crate::basis::cortical_area::cortical_identifiers::inner::inner_definitive::{definitive_inner_builder_from_bytes, CorticalIdentifierInnerEncoderDefinitive};
-    use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInner;
-    use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, FauxCorticalIdentifier};
-    use crate::basis::cortical_area::foundation::{CTFoundationEnum, CorticalIdentifierFoundation, CorticalTypeFoundation};
-    use crate::basis::cortical_area::{CSTNMMap, CSTNMMapRef, CSTPayloadTag, CorticalAllowedRegions, CorticalSubType, NeuronLayoutGateKeeperVoxelBounded, SizedVoxelLayoutDefault};
-    use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
-    use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-    use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_bfloat_16::NMExclusivePowerQuantBFloat16;
-    use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_16::NMExclusivePowerQuantFloat16;
-    use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
-    use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_64::NMExclusivePowerQuantFloat64;
-    use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::{
+    use crate::feagi_genome::basis::cortical_area::cortical_identifiers::inner::inner_definitive::{definitive_inner_builder_from_bytes, CorticalIdentifierInnerEncoderDefinitive};
+    use crate::feagi_genome::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInner;
+    use crate::feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, FauxCorticalIdentifier};
+    use crate::feagi_genome::basis::cortical_area::foundation::{CTFoundationEnum, CorticalIdentifierFoundation, CorticalTypeFoundation};
+    use crate::feagi_genome::basis::cortical_area::{CSTNMMap, CSTNMMapRef, CSTPayloadTag, CorticalAllowedRegions, CorticalSubType, NeuronLayoutGateKeeperVoxelBounded, SizedVoxelLayoutDefault};
+    use crate::basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
+    use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+    use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_bfloat_16::NMExclusivePowerQuantBFloat16;
+    use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_16::NMExclusivePowerQuantFloat16;
+    use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
+    use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_64::NMExclusivePowerQuantFloat64;
+    use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::{
         NMExclusivePowerQuantEnum, NMExclusivePowerQuantKind,
     };
-    use feagi_connectome::connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind, NMNeurogenesisTagType};
+    use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind, NMNeurogenesisTagType};
     use serde::{Deserialize, Serialize};
-    use feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
-    use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutTagVoxel;
-    use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMPayloadTag};
+    use crate::feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
+    use crate::feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutTagVoxel;
+    use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMPayloadTag};
     //region CorticalSubType
 
     const POWER_INNER_ID: u64 = definitive_inner_builder_from_bytes(*b"___pwr");
@@ -246,10 +246,10 @@ pub mod power {
         fn spawn_default_generator<FIQ: FeagiIndexQuantization>(self) -> CSTFoundationPowerNMEnum<NMNeurogenesisGeneratorTag<FIQ>> {
             match self {
                 CSTFoundationPower::ExclusivePower(kind) => match kind {
-                    NMExclusivePowerQuantKind::Float16(_) => <NMExclusivePowerQuantFloat16 as crate::basis::cortical_area::CorticalSubTypeNM<Self>>::spawn_neurogenesis_generator_wrapped::<FIQ, Self::NeuronLayoutDefault<FIQ>>(),
-                    NMExclusivePowerQuantKind::BFloat16(_) => <NMExclusivePowerQuantBFloat16 as crate::basis::cortical_area::CorticalSubTypeNM<Self>>::spawn_neurogenesis_generator_wrapped::<FIQ, Self::NeuronLayoutDefault<FIQ>>(),
-                    NMExclusivePowerQuantKind::Float32(_) => <NMExclusivePowerQuantFloat32 as crate::basis::cortical_area::CorticalSubTypeNM<Self>>::spawn_neurogenesis_generator_wrapped::<FIQ, Self::NeuronLayoutDefault<FIQ>>(),
-                    NMExclusivePowerQuantKind::Float64(_) => <NMExclusivePowerQuantFloat64 as crate::basis::cortical_area::CorticalSubTypeNM<Self>>::spawn_neurogenesis_generator_wrapped::<FIQ, Self::NeuronLayoutDefault<FIQ>>(),
+                    NMExclusivePowerQuantKind::Float16(_) => <NMExclusivePowerQuantFloat16 as crate::feagi_genome::basis::cortical_area::CorticalSubTypeNM<Self>>::spawn_neurogenesis_generator_wrapped::<FIQ, Self::NeuronLayoutDefault<FIQ>>(),
+                    NMExclusivePowerQuantKind::BFloat16(_) => <NMExclusivePowerQuantBFloat16 as crate::feagi_genome::basis::cortical_area::CorticalSubTypeNM<Self>>::spawn_neurogenesis_generator_wrapped::<FIQ, Self::NeuronLayoutDefault<FIQ>>(),
+                    NMExclusivePowerQuantKind::Float32(_) => <NMExclusivePowerQuantFloat32 as crate::feagi_genome::basis::cortical_area::CorticalSubTypeNM<Self>>::spawn_neurogenesis_generator_wrapped::<FIQ, Self::NeuronLayoutDefault<FIQ>>(),
+                    NMExclusivePowerQuantKind::Float64(_) => <NMExclusivePowerQuantFloat64 as crate::feagi_genome::basis::cortical_area::CorticalSubTypeNM<Self>>::spawn_neurogenesis_generator_wrapped::<FIQ, Self::NeuronLayoutDefault<FIQ>>(),
                 },
             }
         }
@@ -335,22 +335,22 @@ pub mod power {
 
     // Neuron Model: Exclusive Power
     pub mod exclusive_power {
-        use crate::basis::cortical_area::foundation::power::{CSTFoundationPower, CSTFoundationPowerNMEnum};
-        use crate::basis::cortical_area::{CorticalSubTypeLayoutDefault, CorticalSubTypeNM};
-        use feagi_basis::neurons::CorticalAreaNeuronPotential;
-        use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutOf;
-        use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
-        use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-        use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_bfloat_16::NMExclusivePowerQuantBFloat16;
-        use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_16::NMExclusivePowerQuantFloat16;
-        use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
-        use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_64::NMExclusivePowerQuantFloat64;
-        use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::{
+        use crate::feagi_genome::basis::cortical_area::foundation::power::{CSTFoundationPower, CSTFoundationPowerNMEnum};
+        use crate::feagi_genome::basis::cortical_area::{CorticalSubTypeLayoutDefault, CorticalSubTypeNM};
+        use crate::basis::neurons::CorticalAreaNeuronPotential;
+        use crate::feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutOf;
+        use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
+        use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+        use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_bfloat_16::NMExclusivePowerQuantBFloat16;
+        use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_16::NMExclusivePowerQuantFloat16;
+        use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
+        use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_64::NMExclusivePowerQuantFloat64;
+        use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::{
             NMExclusivePowerDataCorticalInternal, NMExclusivePowerDataCorticalProperties, NMExclusivePowerDataCorticalVariance,
             NMExclusivePowerDataNeuronInternal,
         };
-        use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMPayloadTag;
-        use feagi_connectome::connectome_basis::neuron_models::model_basis::NeuronModel;
+        use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMPayloadTag;
+        use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::NeuronModel;
 
         // TODO quick here for now, but we should make a better version later that is generic
         /// Supports a quantization of Exclusive Power under the Power subtype. Every quantization
@@ -398,7 +398,7 @@ pub mod power {
 
 #[repr(C, u8)]
 #[derive(Copy, Clone, Debug, Hash, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum CorticalIdentifierFoundation {
+pub(in crate::feagi_genome) enum CorticalIdentifierFoundation {
     Power(CorticalIdentifierInner<<CSTFoundationPower as CorticalSubType>::InnerCorticalIDEncoder>) = 0,
     Signal(CorticalIdentifierInner<<CSTFoundationSignal as CorticalSubType>::InnerCorticalIDEncoder>) = 1,
 }

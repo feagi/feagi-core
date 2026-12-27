@@ -5,11 +5,11 @@
 
 use core::ops::ControlFlow;
 
-use crate::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelReceiveError;
-use crate::parallelism::feagi_channel::request_response_channel::FeagiRequestResponseChannelBackend;
-use crate::parallelism::feagi_channel::request_response_channel::FeagiResponder;
-use crate::parallelism::feagi_worker::worker_internals::feagi_worker_command_processor::FeagiWorkerCommandProcessor;
-use crate::parallelism::feagi_worker::worker_commands::{FeagiWorkerRequest, FeagiWorkerResponse};
+use crate::basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelReceiveError;
+use crate::basis::parallelism::feagi_channel::request_response_channel::FeagiRequestResponseChannelBackend;
+use crate::basis::parallelism::feagi_channel::request_response_channel::FeagiResponder;
+use crate::basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_processor::FeagiWorkerCommandProcessor;
+use crate::basis::parallelism::feagi_worker::worker_commands::{FeagiWorkerRequest, FeagiWorkerResponse};
 
 /// The responder half of the pair whose requester is given to `FeagiWorker::new`
 pub type FeagiWorkerCommandResponder<ChannelBackend, CommandProcessor> = FeagiResponder<

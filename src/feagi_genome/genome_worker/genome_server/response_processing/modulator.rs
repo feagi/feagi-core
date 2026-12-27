@@ -2,16 +2,16 @@
 
 use super::cortical_area::modulator_user_info;
 use super::cortical_mapping::shortest_decimal;
-use crate::genome_worker::genome_server::change_log::{ChangeLog, ChangeSnapshot, GenomeChangeOperation};
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::basis::modulator::ModulatorID;
-use crate::data::containers::modulator::ModulatorContainer;
-use crate::data::genomes::designer::{EditModulatorError, GenomeConnectomeEditError, GenomeDesigner, ModulatorUser};
-use crate::genome_worker::genome_server::requests::categories::prelude::*;
-use feagi_basis::feagi_message::request::feagi_request_message_category::FeagiCategoryResponder;
-use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
-use feagi_connectome::connectome_basis::modulation::{ModulatorKind, ModulatorSettings, ModulatorSettingsError, ModulatorStrength, ModulatorTiming};
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_genome::genome_worker::genome_server::change_log::{ChangeLog, ChangeSnapshot, GenomeChangeOperation};
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::feagi_genome::basis::modulator::ModulatorID;
+use crate::feagi_genome::data::containers::modulator::ModulatorContainer;
+use crate::feagi_genome::data::genomes::designer::{EditModulatorError, GenomeConnectomeEditError, GenomeDesigner, ModulatorUser};
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
+use crate::basis::feagi_message::request::feagi_request_message_category::FeagiCategoryResponder;
+use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
+use crate::feagi_connectome::connectome_basis::modulation::{ModulatorKind, ModulatorSettings, ModulatorSettingsError, ModulatorStrength, ModulatorTiming};
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 
 /// What the calls that give nothing else answer
 const SUCCESS: &str = "success";
@@ -49,7 +49,7 @@ const fn kind_name(kind: ModulatorKind) -> &'static str {
     }
 }
 
-pub(crate) async fn modulator_response<FIQ: FeagiIndexQuantization>(
+pub(in crate::feagi_genome) async fn modulator_response<FIQ: FeagiIndexQuantization>(
     responder: &FeagiCategoryResponder<ModulatorRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
     graph: &mut GenomeDesigner<FIQ>,
     changes: &mut ChangeLog,
@@ -156,7 +156,7 @@ fn find_modulator<'a, FIQ: FeagiIndexQuantization>(graph: &'a GenomeDesigner<FIQ
         .map(|(id, modulator)| (*id, modulator))
 }
 
-pub(crate) fn modulator_info(modulator: &ModulatorContainer) -> ModulatorInfo {
+pub(in crate::feagi_genome) fn modulator_info(modulator: &ModulatorContainer) -> ModulatorInfo {
     let settings = modulator.get_settings();
     let full_scale_potential = match settings.strength() {
         ModulatorStrength::Fixed => None,

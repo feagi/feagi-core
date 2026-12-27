@@ -2,13 +2,13 @@ pub mod inner_random;
 pub mod inner_definitive;
 pub mod inner_core_signal;
 
-use crate::basis::cortical_area::cortical_identifiers::{CorticalIDType, CorticalIdentifier, CorticalIdentifierParseError, FauxCorticalIdentifier};
-use crate::basis::cortical_area::CorticalSubType;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIDType, CorticalIdentifier, CorticalIdentifierParseError, FauxCorticalIdentifier};
+use crate::feagi_genome::basis::cortical_area::CorticalSubType;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use core::fmt::Debug;
 use core::hash::Hash;
-use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNG;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNG;
 
 /// Defines how the CorticalIdentifierInner is encoded to bytes
 pub trait CorticalIdentifierInnerEncoder: Sized + Clone + Debug + Hash{

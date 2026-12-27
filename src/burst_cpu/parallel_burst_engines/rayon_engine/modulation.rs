@@ -6,26 +6,26 @@ use super::connectome::RayonConnectome;
 use super::connectome::{RayonDataNeuronMembranePotentialsCollection, RayonTableCorticalCollection};
 use super::firing::RayonFiring;
 use super::kept_charges::KeptCharges;
-use crate::modulator_dynamics::{modulator_signal, step_modulator, ModulatedStrength, ModulationLevels, ModulatorSignal};
+use crate::burst_cpu::modulator_dynamics::{modulator_signal, step_modulator, ModulatedStrength, ModulationLevels, ModulatorSignal};
 #[cfg(feature = "allow-reshape-edits")]
-use burst_basis::connectome_reshaping::{
+use crate::burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeResultantModulationReplace, ConnectomeReshapeStepModulationReplace, LearnedMappingModulation,
     ModulatorPlacement,
 };
 #[cfg(feature = "allow-reshape-edits")]
-use connectome_basis::modulation::{ModulatorKind, ModulatorTarget};
+use crate::connectome_basis::modulation::{ModulatorKind, ModulatorTarget};
 #[cfg(feature = "allow-reshape-edits")]
-use connectome_basis::neuron_models::neuron_models::{feagi_legacy, feagi_legacy_memory};
-use connectome_basis::modulation::{ModulatorIndex, ModulatorListIndex, ModulatorSettings, ModulatorState, ModulatorStrength};
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use crate::connectome_basis::neuron_models::neuron_models::{feagi_legacy, feagi_legacy_memory};
+use crate::connectome_basis::modulation::{ModulatorIndex, ModulatorListIndex, ModulatorSettings, ModulatorState, ModulatorStrength};
+use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 #[cfg(feature = "allow-reshape-edits")]
-use connectome_basis::neuron_models::neuron_models::NMKind;
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::neuron_models::neuron_models::NMKind;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
 #[cfg(feature = "allow-reshape-edits")]
-use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
-use feagi_basis::neurons::CorticalAreaNeuronPotential;
-use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedElementBase, QuantizedUnsignedIntegerTrait};
-use feagi_basis::quantization::quantizable::{QuantizedDecimalTrait, QuantizedUnsignedIntegerUnwrappedTrait};
+use crate::basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
+use crate::basis::neurons::CorticalAreaNeuronPotential;
+use crate::basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedElementBase, QuantizedUnsignedIntegerTrait};
+use crate::basis::quantization::quantizable::{QuantizedDecimalTrait, QuantizedUnsignedIntegerUnwrappedTrait};
 
 /// One modulator: what it is, what it watches, and where it is in its effect
 #[derive(Debug)]
@@ -292,7 +292,7 @@ impl RayonModulation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modulator_dynamics::MappingModulation;
+    use crate::burst_cpu::modulator_dynamics::MappingModulation;
 
     #[test]
     fn list_zero_is_no_modulators() {

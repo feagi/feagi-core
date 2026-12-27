@@ -1,11 +1,11 @@
 //! Time implementations that require STD
-use feagi_basis::target_frequency::TargetFrequency;
+use crate::basis::target_frequency::TargetFrequency;
 use std::time::{Duration, Instant};
 
 
 
 /// The burst loop's schedule
-pub(crate) struct NPUTimings {
+pub(in crate::connectome_burst) struct NPUTimings {
     when_next_burst: Instant,
     when_next_visualization: Instant,
     waiter: BurstWaiter,
@@ -88,15 +88,15 @@ mod sleep_halves_wait {
     use std::time::Instant;
 
     /// Waits for the bursts of one worker
-    pub(crate) struct BurstWaiter;
+    pub(in crate::connectome_burst) struct BurstWaiter;
 
     impl BurstWaiter {
-        pub(crate) fn new() -> Self {
+        pub(in crate::connectome_burst) fn new() -> Self {
             Self
         }
 
         /// Waits until `deadline`, sleeping in halves with the OS sleep, then spinning
-        pub(crate) async fn wait_until(&self, deadline: Instant) {
+        pub(in crate::connectome_burst) async fn wait_until(&self, deadline: Instant) {
             super::sleep_halves_then_spin(deadline, std::thread::sleep);
         }
     }
@@ -110,18 +110,18 @@ mod windows_wait {
     use std::time::{Duration, Instant};
 
     /// Waits for the bursts of one worker
-    pub(crate) struct BurstWaiter {
+    pub(in crate::connectome_burst) struct BurstWaiter {
         /// None where the high resolution timer could not be made
         timer: Option<HighResolutionTimer>,
     }
 
     impl BurstWaiter {
-        pub(crate) fn new() -> Self {
+        pub(in crate::connectome_burst) fn new() -> Self {
             Self { timer: HighResolutionTimer::new() }
         }
 
         /// Waits until `deadline`, on the high resolution timer if there is one
-        pub(crate) async fn wait_until(&self, deadline: Instant) {
+        pub(in crate::connectome_burst) async fn wait_until(&self, deadline: Instant) {
             match &self.timer {
                 Some(timer) => super::sleep_halves_then_spin(deadline, |duration| timer.sleep(duration)),
                 None => wait_until_spinning_last_18_ms(deadline),
@@ -212,9 +212,9 @@ mod windows_wait {
 #[cfg(test)]
 mod wait_timing_report {
     //! Reports the wait between bursts on this machine; never fails on the numbers. Ignored by default, run with
-    //! `cargo test -p connectome-burst --features std --lib burst_wait_timing_report -- --ignored --nocapture`.
+    //! `cargo test --lib burst_wait_timing_report -- --ignored --nocapture`.
     use super::NPUTimings;
-    use feagi_basis::target_frequency::TargetFrequency;
+    use crate::basis::target_frequency::TargetFrequency;
     use std::io::Write;
     use std::task::{Context, Poll, Waker};
     use std::time::{Duration, Instant};

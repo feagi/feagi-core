@@ -1,8 +1,8 @@
 //! The units of an agent as programs read and write them. FEAGI keeps them as they come over the network: the requests,
 //! and the description beside them
 
-use feagi_genome::basis::cortical_unit::CorticalUnitSpawnRequest;
-use feagi_agent_loop::description::{
+use crate::feagi_genome::basis::cortical_unit::CorticalUnitSpawnRequest;
+use crate::feagi_agent_loop::description::{
     write_description, ChannelDescription, CommandStep, DescribedPlace, Description, DescriptionRecord, DescriptionRefused, PhysicalRange,
     UnitDescription, WriteDescriptionError, MAX_DESCRIBED_REGISTRATION_BYTES,
 };
@@ -128,7 +128,7 @@ pub(super) fn described_units(requests: &[CorticalUnitSpawnRequest], description
 #[cfg(test)]
 mod tests {
     use super::*;
-    use feagi_genome::basis::cortical_unit::{MotorUnit, Unit};
+    use crate::feagi_genome::basis::cortical_unit::{MotorUnit, Unit};
 
     #[test]
     fn units_are_the_same_after_being_kept() {

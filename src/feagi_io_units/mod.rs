@@ -1,5 +1,4 @@
 //! What each sensor and motor unit is: areas, coding, sizes and places. No `alloc`, clock or message channels, so chips can use it.
-#![no_std]
 #![forbid(unsafe_code)]
 
 pub mod coders;

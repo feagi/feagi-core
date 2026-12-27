@@ -7,16 +7,16 @@ use super::region::{
     change_area_region, change_region_parent, create_region, edit_region, find_region, region_and_members_error, region_entries, region_error,
     relocate_members,
 };
-use crate::basis::brain_region::BrainRegionID;
-use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
-use crate::basis::modulator::ModulatorID;
-use crate::data::genomes::designer::{GenomeDesigner, RegionPortsEdit};
-use crate::genome_worker::genome_server::change_log::{
+use crate::feagi_genome::basis::brain_region::BrainRegionID;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
+use crate::feagi_genome::basis::modulator::ModulatorID;
+use crate::feagi_genome::data::genomes::designer::{GenomeDesigner, RegionPortsEdit};
+use crate::feagi_genome::genome_worker::genome_server::change_log::{
     ChangeLog, ChangeSnapshot, CreatedRegionParams, GenomeChangeID, GenomeChangeOperation, RegionProperties,
 };
-use crate::genome_worker::genome_server::requests::categories::cortical_area::{CorticalAreaChanges, CorticalPosition3d};
-use crate::genome_worker::genome_server::requests::categories::prelude::*;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{CorticalAreaChanges, CorticalPosition3d};
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use std::collections::HashMap;
 
 /// The region of an ID as reading it gives it, with its ID as it is written

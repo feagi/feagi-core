@@ -2,15 +2,15 @@
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 #[cfg(feature = "alloc")]
-use crate::neuron_models::model_basis::neurogenesis::from_storage::NeurogenesisByStorage;
-use crate::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
-use crate::neuron_models::model_basis::neurogenesis::NeurogenesisMethod;
+use crate::connectome_basis::neuron_models::model_basis::neurogenesis::from_storage::NeurogenesisByStorage;
+use crate::connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
+use crate::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisMethod;
 #[cfg(feature = "alloc")]
-use crate::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
-use crate::neuron_layout::{NeuronLayoutParameters, NeuronLayoutOf, CorticalLayoutContextEnum, NeuronLayoutEnum};
-use crate::neuron_models::model_basis::NeuronModel;
-use crate::neuron_models::neuron_models::NMNeurogenesisTagType;
-use crate::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
+use crate::connectome_basis::neuron_layout::{NeuronLayoutParameters, NeuronLayoutOf, CorticalLayoutContextEnum, NeuronLayoutEnum};
+use crate::connectome_basis::neuron_models::model_basis::NeuronModel;
+use crate::connectome_basis::neuron_models::neuron_models::NMNeurogenesisTagType;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
 
 /// A tag selecting a kind of data held per neuron model and quantization, such as the generator of
 /// a cortical area. A tag holds no data itself: the enums [`NMEnum`] and `NM*QuantEnum` hold the

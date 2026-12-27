@@ -1,7 +1,7 @@
 //! Memory inputs: the neurons of a source area that fire become patterns of a memory area. A memory
 //! input makes no synapses, so it is not a voxel to voxel mapping
 
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use serde::{Deserialize, Serialize};
 
 /// Names a memory input: the area whose fires the memory area remembers, and the memory area
@@ -15,7 +15,7 @@ impl CorticalMappingMemoryInputIdentifier {
     /// The bytes the identifier encodes to. Memory inputs are put in order by these, in a file and
     /// when they are loaded into the engine, so that a loaded brain always numbers its twins the same way
     #[cfg(feature = "std")]
-    pub(crate) fn sort_key(&self) -> Result<Vec<u8>, postcard::Error> {
+    pub(in crate::feagi_genome) fn sort_key(&self) -> Result<Vec<u8>, postcard::Error> {
         postcard::to_allocvec(self)
     }
 }

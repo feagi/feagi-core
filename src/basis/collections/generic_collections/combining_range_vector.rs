@@ -1,4 +1,4 @@
-use crate::quantization::quantizable::QuantizedUnsignedIntegerTrait;
+use crate::basis::quantization::quantizable::QuantizedUnsignedIntegerTrait;
 use core::ops::Range;
 
 // TODO this may be too ultra specific and may need to eb dropped

@@ -1,7 +1,7 @@
-use crate::basis::brain_region::{BrainRegionAncestryID, BrainRegionID};
-use crate::basis::brain_region_ports::RegionPorts;
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
+use crate::feagi_genome::basis::brain_region::{BrainRegionAncestryID, BrainRegionID};
+use crate::feagi_genome::basis::brain_region_ports::RegionPorts;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::feagi_genome::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
 use std::collections::HashSet;
 
 
@@ -49,10 +49,10 @@ pub trait BrainRegionContainerUniversalMut: BrainRegionContainerUniversal {
 
 #[derive(Clone, Debug)]
 pub struct BrainRegionContainer<HierarchyContext: BrainRegionHierarchyContext> {
-    pub(crate) ancestor_id: BrainRegionAncestryID,
-    pub(crate) metadata: GenomeObjectMetadata,
-    pub(crate) hierarchy: HierarchyContext,
-    pub(crate) ports: RegionPorts,
+    pub(in crate::feagi_genome) ancestor_id: BrainRegionAncestryID,
+    pub(in crate::feagi_genome) metadata: GenomeObjectMetadata,
+    pub(in crate::feagi_genome) hierarchy: HierarchyContext,
+    pub(in crate::feagi_genome) ports: RegionPorts,
 }
 
 impl<HierarchyContext: BrainRegionHierarchyContext> BrainRegionContainer<HierarchyContext> {

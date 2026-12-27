@@ -1,9 +1,9 @@
-use crate::collections::quant_indexed::spatial::SpatialQuantIndexedOwning;
-use crate::collections::spatial::spatial_indexer::SpatialIndexerOf;
-use crate::prelude::QuantIndexed;
+use crate::basis::collections::quant_indexed::spatial::SpatialQuantIndexedOwning;
+use crate::basis::collections::spatial::spatial_indexer::SpatialIndexerOf;
+use crate::basis::prelude::QuantIndexed;
 #[cfg(feature = "alloc")]
 use alloc::vec::Vec;
-use crate::{create_wrapped_quantized_decimal, create_wrapped_quantized_unsigned_integer, create_wrapped_unsigned_integer_spatial_dimensions};
+use crate::basis::{create_wrapped_quantized_decimal, create_wrapped_quantized_unsigned_integer, create_wrapped_unsigned_integer_spatial_dimensions};
 
 create_wrapped_quantized_decimal!(
     /// Represents the Membrane Potential of a single neuron

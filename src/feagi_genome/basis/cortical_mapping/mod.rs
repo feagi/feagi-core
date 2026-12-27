@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::fmt::Debug;
 use std::hash::{Hash, Hasher};
 use serde::{Deserialize, Serialize};
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 
 
 

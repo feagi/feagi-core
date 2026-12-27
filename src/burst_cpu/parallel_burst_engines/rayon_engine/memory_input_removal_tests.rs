@@ -4,15 +4,15 @@
 use super::area_removal_tests::{empty_windows, id, memory_case, Brain, Kind};
 use super::combined_tests::edit;
 use super::plastic_synapses_tests::Area;
-use crate::neuron_model_dynamics::feagi_legacy_memory::pattern::FiringFingerprint;
-use burst_basis::burst_engine::BurstEngine;
-use burst_basis::connectome_editing::{
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::pattern::FiringFingerprint;
+use crate::burst_basis::burst_engine::BurstEngine;
+use crate::burst_basis::connectome_editing::{
     ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditQueryMemoryArea, ConnectomeEditResultantEnum, MemoryAreaReport,
 };
-use burst_basis::connectome_reshaping::{ConnectomeReshapeError, ConnectomeReshapeStepMemoryInputRemove};
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use feagi_basis::parallelism::block_on_thread;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::burst_basis::connectome_reshaping::{ConnectomeReshapeError, ConnectomeReshapeStepMemoryInputRemove};
+use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use crate::basis::parallelism::block_on_thread;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
 
 const SOURCE: usize = 70;
 const OTHER: usize = 71;

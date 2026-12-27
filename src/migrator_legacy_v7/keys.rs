@@ -1,8 +1,8 @@
 //! Keeps count of the keys the step does not read, so that none is lost without a word.
 
-use crate::constants::IGNORED_KEYS;
-use crate::input::CatchAll;
-use crate::report::{IgnoredKey, UnaccountedKey};
+use crate::migrator_legacy_v7::constants::IGNORED_KEYS;
+use crate::migrator_legacy_v7::input::CatchAll;
+use crate::migrator_legacy_v7::report::{IgnoredKey, UnaccountedKey};
 use std::collections::BTreeMap;
 
 /// Counts the keys found in the catch-all maps, by scope and key

@@ -1,13 +1,13 @@
 //! The ports of brain regions in requests and replies: reads what a request says about them, refusing by name what can't be read, and
 //! writes what the genome holds
 
-use crate::genome_worker::genome_server::requests::unread::Unread;
-use crate::basis::brain_region_ports::{PortKind, PortSignal, PortSignalSource};
-use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
-use crate::basis::error_words::{error_words, ErrorWords};
-use crate::data::genomes::designer::{NamedViolation, RegionPortView, RegionPortsEdit};
-use crate::genome_worker::genome_server::requests::categories::prelude::*;
-use feagi_io_units::{Frames, Placement};
+use crate::feagi_genome::genome_worker::genome_server::requests::unread::Unread;
+use crate::feagi_genome::basis::brain_region_ports::{PortKind, PortSignal, PortSignalSource};
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
+use crate::feagi_genome::basis::error_words::{error_words, ErrorWords};
+use crate::feagi_genome::data::genomes::designer::{NamedViolation, RegionPortView, RegionPortsEdit};
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
+use crate::feagi_io_units::{Frames, Placement};
 use serde::de::value::StrDeserializer;
 use serde::de::IntoDeserializer;
 use serde::Deserialize;
@@ -57,7 +57,7 @@ pub(super) fn ports_edit(
 }
 
 /// The ports of one region as a reply writes them, by area ID
-pub(crate) fn encoding_entries(view: &RegionPortView) -> BTreeMap<String, PortEncodingEntry> {
+pub(in crate::feagi_genome) fn encoding_entries(view: &RegionPortView) -> BTreeMap<String, PortEncodingEntry> {
     view.signals
         .iter()
         .map(|(area, signal)| {

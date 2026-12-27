@@ -9,14 +9,14 @@
 //! An upload may carry something other than a genome file. What a server takes is set at compile time by the type it gives
 //! the worker for `UploadCalls`, as `NeuronProcessorSingleEngineWorkerBuilder` is given its `Engine`
 
-use crate::genome_worker::genome_server::requests::categories::genome::AmalgamationPendingSummary;
-use crate::data::containers::brain_region::BrainRegionContainerUniversal;
-use crate::basis::brain_region::BrainRegionID;
-use crate::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
-use crate::genome_worker::genome_server::brain_access::BrainAccess;
-use crate::genome_worker::genome_load::{build, check, clear, BuiltInGenomes, GenomeSource, LoadStep, LoadStepRequester};
-use crate::genome_worker::genome_server::genome_copy::{GenomeCopyQuestion, GenomeCopyRequester};
-use crate::genome_worker::genome_server::requests::categories::genome_file::{
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome::AmalgamationPendingSummary;
+use crate::feagi_genome::data::containers::brain_region::BrainRegionContainerUniversal;
+use crate::feagi_genome::basis::brain_region::BrainRegionID;
+use crate::feagi_genome::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
+use crate::feagi_genome::genome_worker::genome_server::brain_access::BrainAccess;
+use crate::feagi_genome::genome_worker::genome_load::{build, check, clear, BuiltInGenomes, GenomeSource, LoadStep, LoadStepRequester};
+use crate::feagi_genome::genome_worker::genome_server::genome_copy::{GenomeCopyQuestion, GenomeCopyRequester};
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_file::{
     CreateResetFeagiRequestMessageError, CreateResetFeagiRequestMessageResponse,
     CreateSaveFeagiRequestMessage, CreateSaveFeagiRequestMessageResponse, CreateUploadBarebonesFeagiRequestMessageResponse,
     CreateUploadEssentialFeagiRequestMessageResponse,
@@ -29,23 +29,23 @@ use core::future::{poll_fn, Future};
 use core::pin::pin;
 use core::task::Poll;
 use core::marker::PhantomData;
-use feagi_basis::feagi_error;
-use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiCategoryResponder, FeagiRequestCategory};
-use feagi_basis::parallelism::feagi_channel::recycling::Recyclable;
-use feagi_basis::observability::component;
-use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{FeagiRequestResponseChannelsAllocBackend, FeagiResponderAlloc};
-use feagi_basis::parallelism::feagi_signal::implementations::std_signal::{FeagiSignalListenerStd, FeagiSignalNotifierStd};
-use feagi_basis::parallelism::feagi_signal::signal_traits::{FeagiSignalListener, FeagiSignalNotifier};
-use feagi_basis::parallelism::feagi_worker::feagi_worker::FeagiWorker;
-use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::{FeagiWorkerBuilder, WorkerStartError};
-use feagi_basis::parallelism::feagi_worker::worker_commands::{FeagiWorkerRequest, FeagiWorkerResponse};
-use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_processor::FeagiWorkerCommandProcessor;
-use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_router::FeagiWorkerCommandRouter;
-use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
-use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::FeagiWorkerSpawnError;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_burst::burst_basis::multi_engine::SingleEngineIndexing;
-use feagi_connectome::connectome_burst::worker_commands::ConnectomeRequester;
+use crate::basis::feagi_error;
+use crate::basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiCategoryResponder, FeagiRequestCategory};
+use crate::basis::parallelism::feagi_channel::recycling::Recyclable;
+use crate::basis::observability::component;
+use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::{FeagiRequestResponseChannelsAllocBackend, FeagiResponderAlloc};
+use crate::basis::parallelism::feagi_signal::implementations::std_signal::{FeagiSignalListenerStd, FeagiSignalNotifierStd};
+use crate::basis::parallelism::feagi_signal::signal_traits::{FeagiSignalListener, FeagiSignalNotifier};
+use crate::basis::parallelism::feagi_worker::feagi_worker::FeagiWorker;
+use crate::basis::parallelism::feagi_worker::feagi_worker_builder::{FeagiWorkerBuilder, WorkerStartError};
+use crate::basis::parallelism::feagi_worker::worker_commands::{FeagiWorkerRequest, FeagiWorkerResponse};
+use crate::basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_processor::FeagiWorkerCommandProcessor;
+use crate::basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_router::FeagiWorkerCommandRouter;
+use crate::basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
+use crate::basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::FeagiWorkerSpawnError;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_connectome::connectome_burst::burst_basis::multi_engine::SingleEngineIndexing;
+use crate::feagi_connectome::connectome_burst::worker_commands::ConnectomeRequester;
 use std::path::{Path, PathBuf};
 
 type Channels = FeagiRequestResponseChannelsAllocBackend;
@@ -543,10 +543,10 @@ fn write_genome_file(target: &Path, bytes: &[u8]) -> Result<(), GenomeFileError>
             let mut start = Vec::new();
             std::fs::File::open(target)
                 .map_err(cannot_write)?
-                .take(crate::data::genomes::file::GENOME_FILE_MARKER.len() as u64)
+                .take(crate::feagi_genome::data::genomes::file::GENOME_FILE_MARKER.len() as u64)
                 .read_to_end(&mut start)
                 .map_err(cannot_write)?;
-            if start != crate::data::genomes::file::GENOME_FILE_MARKER {
+            if start != crate::feagi_genome::data::genomes::file::GENOME_FILE_MARKER {
                 return Err(GenomeFileError::WouldOverwriteAnotherFile);
             }
         }

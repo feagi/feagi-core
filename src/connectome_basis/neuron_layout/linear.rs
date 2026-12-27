@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
-use feagi_basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronLocalIndex};
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use crate::neuron_layout::{NeuronLayoutParameters, NeuronLayoutError, NeuronLayoutTag, NeuronLayoutEnum, CorticalLayoutContextEnum};
-use crate::quantization_levels::FeagiIndexQuantization;
+use crate::basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronLocalIndex};
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::connectome_basis::neuron_layout::{NeuronLayoutParameters, NeuronLayoutError, NeuronLayoutTag, NeuronLayoutEnum, CorticalLayoutContextEnum};
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
 
 /// General linear layout
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

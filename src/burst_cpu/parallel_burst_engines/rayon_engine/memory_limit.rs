@@ -1,24 +1,24 @@
 //! The most bytes the arrays of the engine may hold. The estimate is the length of every array times the size of what it stores, so it
 //! walks no neurons. It leaves out what memory areas fill while running, which is not limited
 
-use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
-use crate::parallel_burst_engines::rayon_engine::connectome::{
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::connectome::{
     RayonConnectome, RayonDataNeuronModelElement, RayonDataSynapseModelElement, RayonNeuronModel, RayonSynapseElement, RayonSynapseModel,
     RayonTableAxonBundleElement, RayonTableCorticalElement,
 };
-use crate::shared_structs::{NeuronInputSlots, PerNeuronUbiquitousFlags};
+use crate::burst_cpu::shared_structs::{NeuronInputSlots, PerNeuronUbiquitousFlags};
 #[cfg(feature = "allow-reshape-edits")]
-use burst_basis::connectome_reshaping::{
+use crate::burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeResultantCheckRoom, ConnectomeReshapeStepCheckRoom, ConnectomeReshapeStepHandler,
 };
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex};
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::spike_train::BURSTS_PER_WORD as WORD_BURSTS;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
-use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
-use feagi_basis::neurons::CorticalAreaNeuronPotential;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_basis::quantization::quantizable::DecimalQuantizationLevel;
+use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex};
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::spike_train::BURSTS_PER_WORD as WORD_BURSTS;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
+use crate::basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
+use crate::basis::neurons::CorticalAreaNeuronPotential;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::basis::quantization::quantizable::DecimalQuantizationLevel;
 use half::{bf16, f16};
 
 const BURSTS_PER_WORD: usize = WORD_BURSTS as usize;
@@ -203,11 +203,11 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
     /// Bounds every add: all held plus all added, nothing taken off. Holds if only what was taken out comes back: first the learned
     /// mappings, area by area, into areas with no entries at that time, then all mapping entries in one step
     fn check_room(&self, edit: &ConnectomeReshapeStepCheckRoom<FIQ>, data: &RayonConnectome<FIQ>) -> Result<(), ConnectomeReshapeError<FIQ>> {
-        use crate::parallel_burst_engines::rayon_engine::connectome::{with_neuron_model, with_synapse_model, RayonPhase3Visualization};
-        use crate::parallel_burst_engines::rayon_engine::firing::RayonFiring;
-        use crate::parallel_burst_engines::rayon_engine::learned_links::RayonLearnedMapping;
-        use crate::parallel_burst_engines::rayon_engine::mapping_allocator::{bytes_of_new_rings, fits, number_neurons};
-        use connectome_basis::quantization_levels::MembranePotentialQuantization;
+        use crate::burst_cpu::parallel_burst_engines::rayon_engine::connectome::{with_neuron_model, with_synapse_model, RayonPhase3Visualization};
+        use crate::burst_cpu::parallel_burst_engines::rayon_engine::firing::RayonFiring;
+        use crate::burst_cpu::parallel_burst_engines::rayon_engine::learned_links::RayonLearnedMapping;
+        use crate::burst_cpu::parallel_burst_engines::rayon_engine::mapping_allocator::{bytes_of_new_rings, fits, number_neurons};
+        use crate::connectome_basis::quantization_levels::MembranePotentialQuantization;
 
         let new_synapses = edit.new_synapses.quant_to_usize();
         if !fits::<FIQ::SynapseIndexCountQuant>(data.phase_5_synapse_dynamics.synapses.len(), new_synapses) {
@@ -277,8 +277,8 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod tests {
     use super::*;
-    use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-    use connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
+    use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+    use crate::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
 
     type Error = ConnectomeReshapeError<FeagiIndexQuantizationLegacy>;
 
@@ -307,18 +307,18 @@ mod tests {
 
     //region Room for an edit
 
-    use crate::parallel_burst_engines::rayon_engine::area_removal_tests::{Brain, Kind};
-    use crate::parallel_burst_engines::rayon_engine::combined_tests::edit;
-    use crate::parallel_burst_engines::rayon_engine::learned_links_tests::{props, try_learned};
-    use burst_basis::burst_engine::BurstEngine;
-    use burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditError};
-    use connectome_basis::synapse_models::voxel_to_voxel::SynapseCount;
-    use feagi_basis::neurons::CorticalAreaNeuronCount;
-    use crate::parallel_burst_engines::rayon_engine::mapping_allocator::tests::add;
-    use burst_basis::connectome_reshaping::{AreaRoom, ConnectomeReshapeStepCheckRoom, ConnectomeReshapeStepLearnedMappingRemove, ConnectomeReshapeStepMemoryInputRemove};
-    use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-    use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::PlasticityMode;
-    use feagi_basis::parallelism::block_on_thread;
+    use crate::burst_cpu::parallel_burst_engines::rayon_engine::area_removal_tests::{Brain, Kind};
+    use crate::burst_cpu::parallel_burst_engines::rayon_engine::combined_tests::edit;
+    use crate::burst_cpu::parallel_burst_engines::rayon_engine::learned_links_tests::{props, try_learned};
+    use crate::burst_basis::burst_engine::BurstEngine;
+    use crate::burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditError};
+    use crate::connectome_basis::synapse_models::voxel_to_voxel::SynapseCount;
+    use crate::basis::neurons::CorticalAreaNeuronCount;
+    use crate::burst_cpu::parallel_burst_engines::rayon_engine::mapping_allocator::tests::add;
+    use crate::burst_basis::connectome_reshaping::{AreaRoom, ConnectomeReshapeStepCheckRoom, ConnectomeReshapeStepLearnedMappingRemove, ConnectomeReshapeStepMemoryInputRemove};
+    use crate::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+    use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::PlasticityMode;
+    use crate::basis::parallelism::block_on_thread;
 
     const INPUT: usize = 1;
     const RESIZED: usize = 2;

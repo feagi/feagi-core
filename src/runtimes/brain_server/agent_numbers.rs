@@ -1,7 +1,7 @@
 //! What the health check says about the agents, asked of the worker that has them
 
-use feagi_basis::parallelism::feagi_channel::recycling::Recyclable;
-use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{
+use crate::basis::parallelism::feagi_channel::recycling::Recyclable;
+use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::{
     FeagiRequestResponseChannelsAllocBackend, FeagiRequesterAlloc, FeagiResponderAlloc,
 };
 

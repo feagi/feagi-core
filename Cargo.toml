@@ -14,6 +14,7 @@
 
 [package]
 name = "feagi-core"
+description = "Build and run adaptive spiking neural networks for embodied systems"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -27,125 +28,106 @@ documentation.workspace = true
 workspace = true
 
 [features]
-
-default = [
-    "std",
-    "runtime_feagi_design_server",
-    "old-formats"
-]
-
-std = [
-    "alloc",
-    "genome", "feagi-io-units",
-    "thiserror?/std", "serde?/std", "serde_json?/std",
-    "feagi-basis/std", "feagi-basis/rayon", "feagi-interop?/std", "feagi-genome?/std", "feagi-connectome/burst-cpu",
-    "feagi-migrator?/std", "feagi-pns?/std", "feagi-agent-loop?/std"
-]
-
-alloc = [
-    "serde?/alloc", "serde?/derive", "serde_json?/alloc",
-    "feagi-basis/alloc", "feagi-interop?/alloc",
-    "feagi-genome?/alloc", "feagi-connectome/alloc", "feagi-migrator?/alloc", "feagi-pns?/alloc", "feagi-agent-loop?/alloc"
-]
-
-# Genomes, and what a program that serves or converts them needs. On with `std`, so only a program without it names this
-genome = [
-    "alloc",
-    "feagi-genome", "feagi-migrator", "feagi-pns", "feagi-agent-loop", "feagi-interop",
-    "serde_json", "thiserror", "serde", "postcard", "heapless"
-]
-
-# The ESP32 burst engine. Needs neither std nor alloc
-burst-esp32 = [
-    "feagi-connectome/burst-esp32"
-]
-
-### Runtimes are default implementations ###
-
-runtime_feagi_design_server = [
-    "genome", "feagi-io-units", "rest_swagger_ui", "zenoh_ws", "zenoh_shm", "log-tracing"
-]
-
-### Extensions of functionality ###
-
-log-tracing = [
-    "std", "feagi-basis/log-tracing"
-]
-
-log-defmt = [
-    "feagi-basis/log-defmt"
-]
-
-# Channels between Embassy tasks, for programs on a chip
-embassy = [
-    "feagi-basis/embassy"
-]
-
-rest_server = [
-    "feagi-interop/transport_rest"
-]
-
-rest_open_api = [
-    "rest_server",
-    "feagi-interop/open_api_endpoint"
-]
-
-rest_swagger_ui = [
-    "rest_open_api",
-    "feagi-interop/swagger_web_ui"
-]
-
-zenoh_ws = [
-    "feagi-interop/transport_ws"
-]
-
+default = ["std", "runtime_feagi_design_server", "old-formats"]
+# js for WASM support
+std = ["alloc", "thiserror/std", "serde/std", "serde_json?/std", "half/std", "uuid/std", "uuid/v7", "uuid/js", "base64/std", "thingbuf/std", "dep:ahash", "ahash/std", "dep:rand", "rand/serde", "rand/std", "rand/alloc", "rand/thread_rng", "tracing?/std", "postcard?/use-std", "picoserve?/std", "serde-json-core?/std"]
+alloc = ["dep:serde_json", "serde/alloc", "serde_json/alloc", "serde_arrays/alloc", "thingbuf/alloc", "half/alloc", "heapless/alloc", "picoserve?/alloc"]
+# Genomes, and what a program that serves or converts them needs
+genome = ["alloc", "allow-reshape-edits", "dep:postcard", "postcard/alloc", "dep:crc32fast", "dep:rand", "uuid/serde", "base64/alloc"]
+feagi-io-units = []
+# Websocket is currently the only transport ZenohConfigurationBuilder supports
+zenoh = ["std", "genome", "feagi-io-units", "dep:zenoh", "zenoh/transport_ws", "zenoh/shared-memory", "zenoh_ws", "zenoh_shm"]
+zenoh_ws = ["zenoh"]
 # For small boards. Off by default
-zenoh_udp = [
-    "feagi-interop/transport_udp"
-]
-
+zenoh_udp = ["zenoh", "zenoh/transport_udp"]
 # Shared memory between programs of one computer, on by itself where this is built in, except on Linux
-zenoh_shm = [
-    "feagi-interop?/shared_memory"
-]
-
+zenoh_shm = ["zenoh"]
+# Multithreaded CPU engine (rayon)
+# The ESP32 engine's tests compare its rules and bursts with this engine's, which builds its brain by adding areas
+burst-cpu = ["std", "dep:rayon"]
+# The ESP32 burst engine. Needs neither std nor alloc
+burst-esp32 = ["dep:embassy-time", "dep:bump-into", "dep:postcard", "dep:crc32fast"]
+rest_server = ["dep:picoserve", "dep:serde-json-core"]
+rest_open_api = ["rest_server"]
+rest_swagger_ui = ["rest_open_api"]
+### Runtimes are default implementations ###
+runtime_feagi_design_server = ["genome", "feagi-io-units", "burst-cpu", "zenoh", "rest_swagger_ui", "log-tracing"]
+### Extensions of functionality ###
+# The logging macros become `tracing` events. For builds with an operating system.
+log-tracing = ["std", "dep:tracing"]
+# The logging macros become `defmt` frames. Only on bare metal targets, elsewhere they do nothing.
+# Not together with `log-tracing`.
+log-defmt = ["dep:defmt"]
+# Channels between Embassy tasks, for chips. Needs neither std nor alloc
+embassy = ["dep:embassy-sync"]
 # The brain server reads and answers REST as the old FEAGI did, so that its programs go on working
 old-formats = []
-
-# Reads genomes of the old FEAGI and converts them (the `migrate_genome` example)
-legacy-genomes = [
-    "std",
-    "genome",
-    "feagi-migrator/legacy-genomes"
-]
-
-# TODO
-
+# Reads genomes of the old FEAGI (schema 2 to 7) through the published `feagi-evolutionary` chain
+# and converts them. Off by default: the old crates are only compiled when this is on
+legacy-genomes = ["std", "genome", "dep:feagi-evolutionary", "dep:sha2", "serde_json/std", "serde/std", "base64/default"]
+# Internal, not for programs
+allow-reshape-edits = ["alloc"]
 
 [dependencies]
-# FEAGI (Always)
-feagi-basis = {path = "crates/feagi-basis", default-features = false}
-feagi-connectome = {path = "crates/feagi-connectome", default-features = false}
-
-# Feagi (Sometimes)
-feagi-interop = {path = "crates/feagi-interop", optional = true}
-feagi-genome = {path = "crates/feagi-genome", optional = true}
-feagi-io-units = {path = "crates/feagi-io-units", optional = true}
-feagi-migrator = {path = "crates/feagi-migrator", optional = true}
-feagi-pns = {path = "crates/feagi-pns", default-features = false, optional = true}
-feagi-agent-loop = {path = "crates/feagi-agent-loop", default-features = false, optional = true}
-
-# External (sometimes)
-thiserror = {workspace = true, optional = true}
-serde = {workspace = true, default-features = false, optional = true}
+thiserror = {workspace = true}
+# Required by FeagiError
+serde = {workspace = true, features = ["derive"]}
 postcard = {workspace = true, optional = true}
-heapless = {workspace = true, optional = true}
-serde_json = {workspace = true, optional = true, default-features = false}
+heapless = {workspace = true, features = ["serde"]}
+serde_json = {workspace = true, optional = true}
+paste = {workspace = true}
+# Required by wrapped decimals
+half = {workspace = true, features = ["serde"]}
+rayon = {workspace = true, optional = true}
+libm = {workspace = true}
+# The clock of the burst loop
+embassy-time = {version = "0.5.2", default-features = false, optional = true}
+# Tells a damaged brain, as it does a genome file
+crc32fast = {workspace = true, optional = true}
+# Cuts the memory of the ESP32-S3 into the arrays of a brain. Without a heap. Another version has to be read first, as it is `unsafe` inside
+bump-into = {version = "=0.8.3", optional = true}
+feagi-basis-proc-common = {path = "crates/feagi-basis/feagi-basis-proc-common"}
+base64 = {workspace = true}
+delegate = {workspace = true}
+ahash = {workspace = true, optional = true}
+serde_arrays = {workspace = true}
+# TODO review features
+# The channels of the Zenoh worker
+thingbuf = {workspace = true, features = ["static"]}
+uuid = {workspace = true}
+embassy-sync = {workspace = true, optional = true}
+rand = {workspace = true, optional = true}
+tracing = {workspace = true, optional = true}
+# TODO swap this with zenoh-no-std in no std env
+zenoh = {workspace = true, features = ["default", "internal", "unstable"], optional = true}
+picoserve = {workspace = true, optional = true}
+serde-json-core = {workspace = true, optional = true}
+# Only for the old genome files, behind `legacy-genomes`
+feagi-evolutionary = {version = "=0.0.72", optional = true}
+sha2 = {version = "0.10", optional = true}
 
 [dev-dependencies]
-flate2 = "1.1.10"
+flate2 = {version = "1.1.10"}
 # The agent's way for async programs is tried on a real runtime
-tokio = { version = "1.53", features = ["rt", "time"] }
+tokio = {version = "1.53", features = ["rt", "time"]}
+criterion = {version = "0.8.2", features = ["html_reports"]}
+pollster = {version = "1.0.3"}
+serde = {workspace = true, features = ["derive", "std"]}
+# Only the tests read the old traces and the saved forms
+serde_json = {workspace = true, features = ["std"]}
+# The memory tests step areas in parallel
+rayon = {workspace = true}
+critical-section = {workspace = true, features = ["std"]}
+embassy-sync = {workspace = true}
+# The burst loop runs on a clock that the tests move
+embassy-time = {version = "0.5.2", features = ["mock-driver", "generic-queue-8"]}
+heapless = {workspace = true}
+uuid = {workspace = true, features = ["std", "v7"]}
+tracing = {workspace = true, features = ["std"]}
+postcard = {workspace = true}
+
+[target."cfg(target_os = \"none\")".dependencies]
+defmt = {workspace = true, optional = true}
 
 [[example]]
 name = "designer_brain_server"
@@ -191,35 +173,7 @@ required-features = ["runtime_feagi_design_server", "legacy-genomes"]
 
 [workspace]
 resolver = "2"
-members = [
-    "crates/feagi-macro-components",
-
-    "crates/feagi-basis",
-    "crates/feagi-basis/feagi-basis-proc-common",
-
-    "crates/feagi-connectome",
-    "crates/feagi-connectome/connectome-basis",
-    "crates/feagi-connectome/connectome-burst",
-    "crates/feagi-connectome/connectome-burst/burst-basis",
-    "crates/feagi-connectome/connectome-burst/burst-cpu",
-    "crates/feagi-connectome/connectome-burst/burst-esp32",
-
-    "crates/feagi-genome",
-
-    "crates/feagi-io-units",
-
-    "crates/feagi-interop",
-
-    "crates/feagi-migrator",
-    "crates/feagi-migrator/migrator-legacy-v7",
-
-    "crates/feagi-pns",
-    "crates/feagi-agent-loop",
-
-    "crates/feagi-dataset-contracts",
-    "crates/feagi-trainer",
-
-]
+members = ["crates/feagi-macro-components", "crates/feagi-basis/feagi-basis-proc-common", "crates/feagi-dataset-contracts", "crates/feagi-trainer"]
 
 
 [workspace.package]

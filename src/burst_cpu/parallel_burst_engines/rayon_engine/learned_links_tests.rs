@@ -3,34 +3,34 @@
 use super::area_removal_tests::{Brain, Kind, Placed, RemoveError, MEMORY_SLOTS};
 use super::connectome::RayonConnectome;
 use super::plastic_synapses_tests::{add_cortical_area, fire, run_burst, Area, Fiq};
-use burst_basis::burst_engine::BurstEngine;
-use burst_basis::connectome_editing::{
+use crate::burst_basis::burst_engine::BurstEngine;
+use crate::burst_basis::connectome_editing::{
     ConnectomeEditError, ConnectomeEditQueryLearnedMapping, ConnectomeEditQueryLearnedSynapseCounts, ConnectomeEditResultantEnum,
     LearnedMappingReport, LEARNED_SYNAPSES_REPLY_CAPACITY,
 };
-use burst_basis::connectome_reshaping::{ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepLearnedMappingAdd};
-use connectome_basis::modulation::{ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorStrength, ModulatorTiming};
-use connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
-use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
-use connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::wrapped as memory_wrapped;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::{
+use crate::burst_basis::connectome_reshaping::{ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepLearnedMappingAdd};
+use crate::connectome_basis::modulation::{ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorStrength, ModulatorTiming};
+use crate::connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
+use crate::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
+use crate::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::wrapped as memory_wrapped;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::{
     NMFeagiLegacyMemoryDataCorticalInternal, NMFeagiLegacyMemoryDataCorticalProperties, NMFeagiLegacyMemoryDataCorticalVariance,
     NMFeagiLegacyMemoryDataNeuronInternal,
 };
-use connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
-use connectome_basis::neuron_models::neuron_models::NMEnum;
-use connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow};
-use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
+use crate::connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
+use crate::connectome_basis::neuron_models::neuron_models::NMEnum;
+use crate::connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
     PlasticityMode, SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticQuantEnum,
 };
 use core::num::{NonZeroU16, NonZeroU32};
-use feagi_basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronPotential};
-use feagi_basis::parallelism::block_on_thread;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronPotential};
+use crate::basis::parallelism::block_on_thread;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
 use serde::Deserialize;
 
 //region Building
@@ -211,7 +211,7 @@ pub(super) fn report(brain: &mut Brain, from: usize, to: usize) -> Option<Learne
 
 pub(super) fn report_of(brain: &mut Brain, source: Area, destination: Area) -> Option<LearnedMappingReport> {
     let edit = ConnectomeEditQueryLearnedMapping { source, destination };
-    let edit: burst_basis::connectome_editing::ConnectomeEditEnum<Fiq> = edit.into();
+    let edit: crate::burst_basis::connectome_editing::ConnectomeEditEnum<Fiq> = edit.into();
     assert!(!edit.pauses_bursting());
     match block_on_thread(brain.engine.run_connectome_edit(edit)) {
         Ok(ConnectomeEditResultantEnum::QueryLearnedMapping(answer)) => answer.0,
@@ -402,7 +402,7 @@ fn old_trace_differences(
     window_edit: Option<(usize, u16)>,
     twin_rows: usize,
 ) -> Vec<String> {
-    let golden: OldGolden = serde_json::from_str(include_str!("../../../tests/memory_traces/memory_regression.json")).unwrap();
+    let golden: OldGolden = serde_json::from_str(include_str!("../../../../crates/feagi-connectome/connectome-burst/burst-cpu/tests/memory_traces/memory_regression.json")).unwrap();
     let trace = golden.traces.iter().find(|trace| trace.name == name).unwrap();
     let mut brain = scene(memory);
     brain.add_twin(TWIN, UP, MEM);
@@ -930,7 +930,7 @@ fn a_memory_area_frozen_at_either_end_stops_its_links_learning_and_making_new_on
 }
 
 fn filled(brain: &mut Brain) -> u32 {
-    let edit: burst_basis::connectome_editing::ConnectomeEditEnum<Fiq> = burst_basis::connectome_editing::ConnectomeEditQueryMetrics.into();
+    let edit: crate::burst_basis::connectome_editing::ConnectomeEditEnum<Fiq> = crate::burst_basis::connectome_editing::ConnectomeEditQueryMetrics.into();
     match block_on_thread(brain.engine.run_connectome_edit(edit)) {
         Ok(ConnectomeEditResultantEnum::QueryMetrics(metrics)) => metrics.0.learned_mappings_filled,
         _ => panic!("the engine answered with something else"),
@@ -987,7 +987,7 @@ fn a_full_store_refuses_counts_goes_on_learning_and_is_reported_once() {
 
 /// The destinations in the reply to a range of learned mappings, or how long the range was if the engine refused it
 fn counted_destinations(brain: &mut Brain, mappings: core::ops::Range<u32>) -> Result<Vec<Area>, u32> {
-    let edit: burst_basis::connectome_editing::ConnectomeEditEnum<Fiq> = ConnectomeEditQueryLearnedSynapseCounts { mappings }.into();
+    let edit: crate::burst_basis::connectome_editing::ConnectomeEditEnum<Fiq> = ConnectomeEditQueryLearnedSynapseCounts { mappings }.into();
     assert!(!edit.pauses_bursting());
     match block_on_thread(brain.engine.run_connectome_edit(edit)) {
         Ok(ConnectomeEditResultantEnum::QueryLearnedSynapseCounts(reply)) => Ok(reply.0.iter().map(|held| held.destination).collect()),
@@ -1113,7 +1113,7 @@ fn the_step_that_adds_a_mapping_checks_everything_before_it_changes_anything() {
     assert!(brain.engine.rayon_data.learned_links(brain.area(MEM), brain.area(DRV)).is_none());
     // A memory area sends only through learned mappings
     brain.engine.connectome_allocator.set_most_bytes(u64::MAX);
-    let step = burst_basis::connectome_reshaping::ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
+    let step = crate::burst_basis::connectome_reshaping::ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd {
         source_index: brain.area(MEM),
         destination_index: brain.area(ORD),
         synaptogenesis: super::combined_tests::connect_data(MEMORY_SLOTS, 3),
@@ -1158,7 +1158,7 @@ fn a_memory_area_with_learned_mappings_takes_a_formation_modulator_and_keeps_its
 /// A reward given by its driver reaches a learned mapping through the edit, one burst later, as in an axon bundle: without it nothing is learned
 #[test]
 fn a_learned_mapping_takes_its_reward_from_the_modulators_it_lists() {
-    use burst_basis::connectome_reshaping::{ConnectomeReshapeStepModulationReplace, LearnedMappingModulation};
+    use crate::burst_basis::connectome_reshaping::{ConnectomeReshapeStepModulationReplace, LearnedMappingModulation};
     let run = |is_rewarded: bool| {
         let mut brain = ord_brain(props(3, 1, 3, 1, PlasticityMode::CoFiring));
         brain.add(DRV, 1, Kind::Input, 1.0);
@@ -1182,7 +1182,7 @@ fn a_learned_mapping_takes_its_reward_from_the_modulators_it_lists() {
             learned_mappings,
         };
         let (known, unknown) = (target(brain.area(ORD)), target(brain.area(UP)));
-        let mut refusal = |wrong| match feagi_basis::parallelism::block_on_thread(brain.engine.run_connectome_edit(replace(wrong).into())) {
+        let mut refusal = |wrong| match crate::basis::parallelism::block_on_thread(brain.engine.run_connectome_edit(replace(wrong).into())) {
             Err(ConnectomeEditError::ConnectomeReshapingError(error)) => error,
             _ => panic!("the engine refuses it"),
         };

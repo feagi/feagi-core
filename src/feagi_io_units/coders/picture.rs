@@ -88,13 +88,13 @@ impl PictureShape {
     }
 
     /// Every place of these rows in the order of their bytes: rows from the top, then columns, then colours.
-    pub(crate) fn places(&self, rows: Range<u32>) -> impl Iterator<Item = (u32, u32, u32)> {
+    pub(in crate::feagi_io_units) fn places(&self, rows: Range<u32>) -> impl Iterator<Item = (u32, u32, u32)> {
         let (width, colours) = (self.width(), self.colours.count());
         rows.flat_map(move |row| (0..width).flat_map(move |column| (0..colours).map(move |colour| (row, column, colour))))
     }
 
     /// The place of a byte in a picture of this shape, or `None` outside it.
-    pub(crate) fn index(&self, row: u32, column: u32, colour: u32) -> Option<usize> {
+    pub(in crate::feagi_io_units) fn index(&self, row: u32, column: u32, colour: u32) -> Option<usize> {
         if row >= self.height() || column >= self.width() || colour >= self.colours.count() {
             return None;
         }
@@ -105,7 +105,7 @@ impl PictureShape {
 
 /// A strength as a byte: 0 to 255, rounded with halves up, and not-a-number gives 0. The whole
 /// part and the rest are compared, so no `libm` is needed.
-pub(crate) fn round_to_byte(value: f32) -> u8 {
+pub(in crate::feagi_io_units) fn round_to_byte(value: f32) -> u8 {
     if value.is_nan() || value <= 0.0 {
         return 0;
     }
@@ -124,7 +124,7 @@ pub(crate) fn round_to_byte(value: f32) -> u8 {
 
 /// Writes one picture's voxels; `byte_at` gets row, column, colour inside `shape`, `first_x` is the channel's first column.
 /// `rows` lie inside `shape`. All picture writers use it.
-pub(crate) fn write_voxels(
+pub(in crate::feagi_io_units) fn write_voxels(
     shape: &PictureShape,
     first_x: u32,
     rows: Range<u32>,
@@ -193,7 +193,7 @@ impl PictureLayout {
     }
 
     /// The column where the picture of a channel starts.
-    pub(crate) fn first_x(&self, channel: u16) -> Result<u32, CoderError> {
+    pub(in crate::feagi_io_units) fn first_x(&self, channel: u16) -> Result<u32, CoderError> {
         first_x(self.channels, self.shape.width, channel)
     }
 
@@ -226,7 +226,7 @@ impl PictureLayout {
 }
 
 /// An error for a picture or buffer of the wrong length.
-pub(crate) fn wrong_length(expected: usize, got: usize) -> CoderError {
+pub(in crate::feagi_io_units) fn wrong_length(expected: usize, got: usize) -> CoderError {
     CoderError::WrongPictureLength {
         expected: u32::try_from(expected).unwrap_or(u32::MAX),
         got: u32::try_from(got).unwrap_or(u32::MAX),

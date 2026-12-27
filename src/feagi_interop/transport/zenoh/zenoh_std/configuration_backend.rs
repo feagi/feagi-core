@@ -3,9 +3,9 @@
 use super::zenoh_configuration_builder::configuration_builder::ZenohSTDConfigurationBuilder;
 use super::zenoh_configuration_builder::connect::ZenohEndpointEntry;
 use super::zenoh_configuration_builder::error::ZenohConfigBuildError;
-#[cfg(feature = "shared_memory")]
+#[cfg(feature = "zenoh_shm")]
 use super::zenoh_configuration_builder::transport::ZenohSharedMemoryTransport;
-use crate::transport::zenoh::zenoh_configuration::{ZenohConfiguration, ZenohConfigurationBackend};
+use crate::feagi_interop::transport::zenoh::zenoh_configuration::{ZenohConfiguration, ZenohConfigurationBackend};
 
 /// Lowers a [`ZenohConfiguration`] into a `zenoh::Config`
 ///
@@ -20,15 +20,15 @@ impl ZenohConfigurationBackend for ZenohStdConfigurationBackend {
     type BackendError = ZenohConfigBuildError;
 
     fn build_zenoh_config(config: ZenohConfiguration) -> Result<zenoh::Config, ZenohConfigBuildError> {
-        #[cfg_attr(not(feature = "transport_udp"), allow(unused_mut))]
+        #[cfg_attr(not(feature = "zenoh_udp"), allow(unused_mut))]
         let mut listen: Vec<_> = config.ws_server_bind().map(ws_endpoint).into_iter().collect();
-        #[cfg(feature = "transport_udp")]
+        #[cfg(feature = "zenoh_udp")]
         listen.extend(config.udp_server_bind().map(|socket| ZenohEndpointEntry::Locator(format!("udp/{socket}"))));
         let connect = config.ws_client_target().map(|socket| vec![ws_endpoint(socket)]).unwrap_or_default();
 
-        #[cfg_attr(not(feature = "shared_memory"), allow(unused_mut))]
+        #[cfg_attr(not(feature = "zenoh_shm"), allow(unused_mut))]
         let mut builder = ZenohSTDConfigurationBuilder::default();
-        #[cfg(feature = "shared_memory")]
+        #[cfg(feature = "zenoh_shm")]
         builder.set_shared_memory(ZenohSharedMemoryTransport { enabled: config.shared_memory(), ..Default::default() })?;
         let mut node = match (listen.is_empty(), connect.is_empty()) {
             (false, true) => builder.into_router(),
@@ -82,15 +82,14 @@ fn ws_endpoint(socket: core::net::SocketAddr) -> ZenohEndpointEntry {
     ZenohEndpointEntry::Locator(format!("ws/{socket}"))
 }
 
-#[cfg(all(test, any(feature = "shared_memory", feature = "transport_udp")))]
-#[path = "../../../../../../tests/common/ports.rs"]
-mod ports;
+#[cfg(all(test, any(feature = "zenoh_shm", feature = "zenoh_udp")))]
+use crate::test_ports as ports;
 
-#[cfg(all(test, feature = "shared_memory"))]
+#[cfg(all(test, feature = "zenoh_shm"))]
 mod tests {
     use super::ports::free_address;
     use super::*;
-    use crate::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
+    use crate::feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
     use std::net::SocketAddr;
     use std::time::Duration;
     use zenoh::Wait;
@@ -232,11 +231,11 @@ mod tests {
     }
 }
 
-#[cfg(all(test, feature = "transport_udp"))]
+#[cfg(all(test, feature = "zenoh_udp"))]
 mod udp_tests {
     use super::ports::free_address;
     use super::*;
-    use crate::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
+    use crate::feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
     use std::time::Duration;
     use zenoh::Wait;
 

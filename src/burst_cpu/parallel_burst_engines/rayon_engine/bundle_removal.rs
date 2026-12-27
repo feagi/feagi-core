@@ -1,16 +1,16 @@
 //! Removes axon bundles: cuts synapses, frees slots, unlists them, redoes input slots and output counts. Checked by `bundle_removal_tests`.
 
-use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
-use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
-use burst_basis::connectome_editing::AxonBundleRemovalRefusal;
-use burst_basis::connectome_reshaping::{
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
+use crate::burst_basis::connectome_editing::AxonBundleRemovalRefusal;
+use crate::burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeResultantAxonBundleRemove, ConnectomeReshapeStep, ConnectomeReshapeStepAxonBundleRemove, ConnectomeReshapeStepHandler,
 };
-use connectome_basis::modulation::ModulatorListIndex;
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::connectome_basis::modulation::ModulatorListIndex;
+use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
 
 impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepAxonBundleRemove<FIQ>, RayonConnectome<FIQ>>
     for RayonConnectomeAllocator<FIQ>

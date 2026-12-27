@@ -6,12 +6,12 @@
 //! as stable Rust can only size the document's array there, and handed to the server builder as
 //! a `&'static str`
 
-use feagi_basis::feagi_message::feagi_message_description::{FeagiFieldDescription, FeagiFieldKind, FeagiMessagePathElementDescription};
-use feagi_basis::feagi_message::feagi_message_path::FeagiMessagePath;
-use feagi_basis::feagi_message::request::feagi_request_descriptor::{FeagiMessageEnum, FeagiRequestMessageDescriptor};
-use feagi_basis::feagi_message::request::feagi_request_message_category::FeagiRequestCategory;
-use feagi_basis::feagi_message::request::feagi_request_message_grouping::{FeagiConfiguredCategoryRequester, NCat, NMDes, NNull};
-use feagi_basis::parallelism::feagi_channel::request_response_channel::FeagiRequestResponseChannelBackend;
+use crate::basis::feagi_message::feagi_message_description::{FeagiFieldDescription, FeagiFieldKind, FeagiMessagePathElementDescription};
+use crate::basis::feagi_message::feagi_message_path::FeagiMessagePath;
+use crate::basis::feagi_message::request::feagi_request_descriptor::{FeagiMessageEnum, FeagiRequestMessageDescriptor};
+use crate::basis::feagi_message::request::feagi_request_message_category::FeagiRequestCategory;
+use crate::basis::feagi_message::request::feagi_request_message_grouping::{FeagiConfiguredCategoryRequester, NCat, NMDes, NNull};
+use crate::basis::parallelism::feagi_channel::request_response_channel::FeagiRequestResponseChannelBackend;
 
 const FEAGI_INFO_TITLE: &str = "FEAGI";
 const FEAGI_INFO_VERSION: &str = "0.0.0"; // TODO package var?
@@ -40,13 +40,12 @@ const METHODS: [(FeagiMessageEnum, &str); 5] = [
 /// ```ignore
 /// const OPEN_API_JSON: &str = feagi_open_api_json!(GenomeManagerRequesters<ChannelBackend>, ChannelBackend);
 /// ```
-#[macro_export]
 macro_rules! feagi_open_api_json {
     ($group:ty, $channels:ty) => {{
-        type Routes = $crate::transport::rest::server::server_basis::GroupRestRoutes<$group, $channels>;
-        const LEN: usize = $crate::transport::rest::server::open_api_builder::open_api_json_len::<Routes>();
-        const BYTES: [u8; LEN] = $crate::transport::rest::server::open_api_builder::open_api_json_bytes::<Routes, LEN>();
-        const JSON: &str = $crate::transport::rest::server::open_api_builder::json_str(&BYTES);
+        type Routes = $crate::feagi_interop::transport::rest::server::server_basis::GroupRestRoutes<$group, $channels>;
+        const LEN: usize = $crate::feagi_interop::transport::rest::server::open_api_builder::open_api_json_len::<Routes>();
+        const BYTES: [u8; LEN] = $crate::feagi_interop::transport::rest::server::open_api_builder::open_api_json_bytes::<Routes, LEN>();
+        const JSON: &str = $crate::feagi_interop::transport::rest::server::open_api_builder::json_str(&BYTES);
         JSON
     }};
 }
@@ -605,3 +604,5 @@ impl<'a> ConstJsonWriter<'a> {
 }
 
 //endregion
+
+pub(crate) use feagi_open_api_json;

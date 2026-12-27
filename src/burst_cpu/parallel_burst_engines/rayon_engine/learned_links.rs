@@ -1,45 +1,45 @@
 //! Learned mappings in the burst: phase 5b per mapping, 5c per piece (send, learn, count links), 5d makes new links.
 //! A piece names neurons only by slot in their area and birth number, never by engine index.
 
-use crate::parallel_burst_engines::rayon_engine::connectome::{
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::connectome::{
     with_neuron_model, RayonConnectome, RayonDataCorticalModelCollection, RayonDataNeuronInputSlotsCollection,
     RayonDataNeuronMembranePotentialsCollection, RayonDataNeuronModelCollection, RayonDataNeuronModelElement, RayonInputSlotQuant, RayonNeuronModel,
     RayonTableCorticalCollection, RayonTableCorticalElement,
 };
-use crate::parallel_burst_engines::rayon_engine::firing::RayonFiring;
-use crate::parallel_burst_engines::rayon_engine::learned_pieces::{pieces_for, Candidate, LearnedBurst, LearnedPiece, PieceMap};
-use crate::parallel_burst_engines::rayon_engine::memory::{is_learning_frozen, with_memory_model, RayonMemoryAreas, RayonMemoryModel};
-use crate::parallel_burst_engines::rayon_engine::modulation::{scale_output, RayonModulation};
-use crate::shared_structs::{NeuronInputSlots, PerNeuronUbiquitousFlags};
-use crate::synapse_cpu_parallel_dynamics::{CPUParallelSynapseDynamics, SynapseCPUParallelDynamics};
-use crate::synapse_cpu_parallel_dynamics::voxel_plastic::SMV2VPlasticCPUDefinition;
-use crate::synapse_cpu_parallel_dynamics::plasticity::{
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::firing::RayonFiring;
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::learned_pieces::{pieces_for, Candidate, LearnedBurst, LearnedPiece, PieceMap};
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::memory::{is_learning_frozen, with_memory_model, RayonMemoryAreas, RayonMemoryModel};
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::modulation::{scale_output, RayonModulation};
+use crate::burst_cpu::shared_structs::{NeuronInputSlots, PerNeuronUbiquitousFlags};
+use crate::burst_cpu::synapse_cpu_parallel_dynamics::{CPUParallelSynapseDynamics, SynapseCPUParallelDynamics};
+use crate::burst_cpu::synapse_cpu_parallel_dynamics::voxel_plastic::SMV2VPlasticCPUDefinition;
+use crate::burst_cpu::synapse_cpu_parallel_dynamics::plasticity::{
     learn_synapse, saw_fire, weight_of_new_synapse, AssociativePairs, AxonBundleLearningInputs, BurstLearning, BurstSignal, FiredInWindow,
     LearningSynapseCPUParallelDynamics, PlasticBundleState, Punished, Rewarded, TracesOnly,
 };
-use burst_basis::connectome_editing::LearnedMappingReport;
-use connectome_basis::modulation::ModulatorListIndex;
-use crate::modulator_dynamics::ModulatedStrength;
-use connectome_basis::neuron_layout::{NeuronLayoutEnum, NeuronLayoutParameters};
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex};
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind;
-use connectome_basis::neuron_models::neuron_models::NMKind;
-use connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
-use connectome_basis::spike_train::SpikeTrain;
-use crate::neuron_model_dynamics::feagi_legacy_memory::learned_links::{LearnedLinkSource, LearnedLinkStore, LearnedLinkVisit};
-use crate::neuron_model_dynamics::feagi_legacy_memory::learned_link::LearnedLink;
-use connectome_basis::synapse_models::plasticity::{PlasticityWindow, SynapseLearning};
-use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
+use crate::burst_basis::connectome_editing::LearnedMappingReport;
+use crate::connectome_basis::modulation::ModulatorListIndex;
+use crate::burst_cpu::modulator_dynamics::ModulatedStrength;
+use crate::connectome_basis::neuron_layout::{NeuronLayoutEnum, NeuronLayoutParameters};
+use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex};
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind;
+use crate::connectome_basis::neuron_models::neuron_models::NMKind;
+use crate::connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
+use crate::connectome_basis::spike_train::SpikeTrain;
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::learned_links::{LearnedLinkSource, LearnedLinkStore, LearnedLinkVisit};
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::learned_link::LearnedLink;
+use crate::connectome_basis::synapse_models::plasticity::{PlasticityWindow, SynapseLearning};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
     PlasticityMode, SMV2VPlasticDataAxonBundleInternal, SMV2VPlasticDataAxonBundleProperties,
     SMV2VPlasticDefinition, SMV2VPlasticQuantDefinition,
 };
-use connectome_basis::synapse_models::voxel_to_voxel::AxonBundleLocalSynapseIndex;
-use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
-use feagi_basis::neurons::CorticalAreaNeuronPotential;
-use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedElementBase, QuantizedUnsignedIntegerTrait};
-use feagi_basis::BurstIndex;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::AxonBundleLocalSynapseIndex;
+use crate::basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
+use crate::basis::neurons::CorticalAreaNeuronPotential;
+use crate::basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedElementBase, QuantizedUnsignedIntegerTrait};
+use crate::basis::BurstIndex;
 use rayon::iter::{IndexedParallelIterator, IntoParallelRefMutIterator, ParallelIterator};
 use rayon::slice::ParallelSliceMut;
 
@@ -635,7 +635,7 @@ impl<FIQ: FeagiIndexQuantization> LearnedReads<'_, FIQ> {
         let engine =
             EngineNeuronIndex::<FIQ::NeuronIndexCountQuant>::quant_from_usize_unchecked(destination.engine_neuron_start.quant_to_usize() + neuron);
         let inputs = self.inputs.get(engine).expect("every neuron has input slots");
-        let slot = crate::shared_structs::NeuronInputSlotIndex::<FIQ::SynapseIndexCountQuant>::quant_from_usize_unchecked(
+        let slot = crate::burst_cpu::shared_structs::NeuronInputSlotIndex::<FIQ::SynapseIndexCountQuant>::quant_from_usize_unchecked(
             inputs.start.quant_to_usize() + place,
         );
         // SAFETY: slot `place` of every neuron of the destination belongs to this mapping alone: the layout (`learned_slots.rs`) gives each
@@ -1283,14 +1283,14 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
 
 impl<FIQ: FeagiIndexQuantization> RayonDataNeuronInputSlotsCollection<FIQ> {
     /// Sets slots of a membrane potential quantization to 0
-    pub(super) fn zero_slots(&mut self, level: feagi_basis::quantization::quantizable::DecimalQuantizationLevel, slots: core::ops::Range<usize>) {
-        use feagi_basis::quantization::quantizable::DecimalQuantizationLevel;
+    pub(super) fn zero_slots(&mut self, level: crate::basis::quantization::quantizable::DecimalQuantizationLevel, slots: core::ops::Range<usize>) {
+        use crate::basis::quantization::quantizable::DecimalQuantizationLevel;
         fn zero<Q: RayonInputSlotQuant, FIQ: FeagiIndexQuantization>(
-            vector: &mut QuantIndexedVector<crate::shared_structs::NeuronInputSlotIndex<FIQ::SynapseIndexCountQuant>, CorticalAreaNeuronPotential<Q>>,
+            vector: &mut QuantIndexedVector<crate::burst_cpu::shared_structs::NeuronInputSlotIndex<FIQ::SynapseIndexCountQuant>, CorticalAreaNeuronPotential<Q>>,
             slots: core::ops::Range<usize>,
         ) {
             for slot in slots {
-                if let Some(value) = vector.get_mut(crate::shared_structs::NeuronInputSlotIndex::quant_from_usize_unchecked(slot)) {
+                if let Some(value) = vector.get_mut(crate::burst_cpu::shared_structs::NeuronInputSlotIndex::quant_from_usize_unchecked(slot)) {
                     *value = CorticalAreaNeuronPotential::QUANT_ZERO;
                 }
             }

@@ -2,17 +2,17 @@
 
 use super::units::{NewContainer, NewUnitPlace};
 use super::{CreateCorticalAreaError, GenomeConnectomeEditError, GenomeDesigner};
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::basis::cortical_unit::{CorticalUnitSpawnRequest, CreationFailure, UnitArea};
-use crate::data::containers::{GenomeObjectCoordinate2D, GenomeObjectCoordinate3D};
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditError;
-use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::ConnectomeReshapeError;
-use feagi_io_units::GivenName;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::feagi_genome::basis::cortical_unit::{CorticalUnitSpawnRequest, CreationFailure, UnitArea};
+use crate::feagi_genome::data::containers::{GenomeObjectCoordinate2D, GenomeObjectCoordinate3D};
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditError;
+use crate::feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::ConnectomeReshapeError;
+use crate::feagi_io_units::GivenName;
 
 /// Why the areas were not made, and the first one that stood in the way
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NotMade {
+pub(in crate::feagi_genome) enum NotMade {
     /// This kind of area can't be connected yet, so it is not made
     NotSupportedYet {
         unit: u8,
@@ -28,7 +28,7 @@ pub(crate) enum NotMade {
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// Gives the IDs of the areas made, where the table of units puts them in the root region. Everything that can be
     /// checked is checked before the bursts pause. After a later failure, those made so far are deleted again
-    pub(crate) async fn create_missing_unit_areas(
+    pub(in crate::feagi_genome) async fn create_missing_unit_areas(
         &mut self,
         units: &[CorticalUnitSpawnRequest],
         unit_names: &[Option<GivenName>],

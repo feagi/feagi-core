@@ -28,48 +28,48 @@ pub mod report;
 pub mod rules;
 pub mod skip_reason;
 
-use crate::areas::{AreaKind, AreaSettings, BuiltArea, build_area, classify, is_unflagged_memory_id, old_id_bytes};
-use crate::io_layout::{FoundLayout, find_layout};
-use crate::memory::{AreaFacts, MemoryPlan, PlannedTwin, is_rule_of, plan_memory};
-use crate::constants::*;
-use crate::digest::ResultDigest;
-use crate::core_rules::effective_morphologies;
-use crate::io_ids::IdLayout;
-use crate::input::{AreaV7, ConnectionV7, GenomeV7, Lenient, ModulatorsV7, MorphologyV7, OriginalHeader, RuleV7, SeedV7, read, read_text};
-use crate::modulators::{DriverArea, ModulatorPlan, PlannedDriver, PlannedModulator, plan_modulators};
-use crate::keys::KeyLedger;
-use crate::regions::{InnerRegion, Place, RegionsPlan, plan_regions};
-use crate::report::{AreaEntry, ChainSummary, ClassifierEntry, ConnectionEntry, Counts, IdList, MigrationReport, ModulatorEntry};
-use crate::built::built_connections;
-use crate::learned::{LearnedSettings, LearnedVerdict, judge_learned_pair};
-use crate::ports::convert_ports;
-use crate::plastic::{PairLearning, judge_pair, plastic_synaptogenesis_of, properties_of};
-use crate::skip_reason::SkipReason;
-use crate::rules::{Ends, RuleBook, RuleRequest, Seed, check_connection, read_delay, spawn_mapper, spec_of, synaptogenesis_of, translate, visit_pairs};
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_basis::target_frequency::TargetFrequency;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::LeakRegulationSettings;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-use feagi_genome::basis::brain_region::BrainRegionID;
-use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use feagi_genome::basis::cortical_area::foundation::power::CSTFoundationPower;
-use feagi_genome::basis::cortical_area::foundation::signal::CSTFoundationSignal;
-use feagi_genome::basis::cortical_area::motor::unit_area::CSTMotorUnitArea;
-use feagi_genome::basis::cortical_area::sensor::unit_area::CSTSensorUnitArea;
-use feagi_io_units::UnitAreaRole;
-use feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
-use feagi_genome::basis::cortical_area::processing::memory::CSTProcessingMemory;
-use feagi_genome::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
-use feagi_connectome::connectome_basis::modulation::ModulatorTarget;
-use feagi_genome::basis::cortical_mapping::voxel_to_voxel::MappingEntryID;
-use feagi_genome::basis::modulator::ModulatorID;
-use feagi_genome::data::containers::modulator::ModulatorContainer;
-use feagi_connectome::connectome_basis::modulation::{ModulatorStrength, ModulatorTiming};
-use feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder};
-use feagi_genome::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
+use crate::migrator_legacy_v7::areas::{AreaKind, AreaSettings, BuiltArea, build_area, classify, is_unflagged_memory_id, old_id_bytes};
+use crate::migrator_legacy_v7::io_layout::{FoundLayout, find_layout};
+use crate::migrator_legacy_v7::memory::{AreaFacts, MemoryPlan, PlannedTwin, is_rule_of, plan_memory};
+use crate::migrator_legacy_v7::constants::*;
+use crate::migrator_legacy_v7::digest::ResultDigest;
+use crate::migrator_legacy_v7::core_rules::effective_morphologies;
+use crate::migrator_legacy_v7::io_ids::IdLayout;
+use crate::migrator_legacy_v7::input::{AreaV7, ConnectionV7, GenomeV7, Lenient, ModulatorsV7, MorphologyV7, OriginalHeader, RuleV7, SeedV7, read, read_text};
+use crate::migrator_legacy_v7::modulators::{DriverArea, ModulatorPlan, PlannedDriver, PlannedModulator, plan_modulators};
+use crate::migrator_legacy_v7::keys::KeyLedger;
+use crate::migrator_legacy_v7::regions::{InnerRegion, Place, RegionsPlan, plan_regions};
+use crate::migrator_legacy_v7::report::{AreaEntry, ChainSummary, ClassifierEntry, ConnectionEntry, Counts, IdList, MigrationReport, ModulatorEntry};
+use crate::migrator_legacy_v7::built::built_connections;
+use crate::migrator_legacy_v7::learned::{LearnedSettings, LearnedVerdict, judge_learned_pair};
+use crate::migrator_legacy_v7::ports::convert_ports;
+use crate::migrator_legacy_v7::plastic::{PairLearning, judge_pair, plastic_synaptogenesis_of, properties_of};
+use crate::migrator_legacy_v7::skip_reason::SkipReason;
+use crate::migrator_legacy_v7::rules::{Ends, RuleBook, RuleRequest, Seed, check_connection, read_delay, spawn_mapper, spec_of, synaptogenesis_of, translate, visit_pairs};
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::basis::target_frequency::TargetFrequency;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::LeakRegulationSettings;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use crate::feagi_genome::basis::brain_region::BrainRegionID;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::feagi_genome::basis::cortical_area::foundation::power::CSTFoundationPower;
+use crate::feagi_genome::basis::cortical_area::foundation::signal::CSTFoundationSignal;
+use crate::feagi_genome::basis::cortical_area::motor::unit_area::CSTMotorUnitArea;
+use crate::feagi_genome::basis::cortical_area::sensor::unit_area::CSTSensorUnitArea;
+use crate::feagi_io_units::UnitAreaRole;
+use crate::feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
+use crate::feagi_genome::basis::cortical_area::processing::memory::CSTProcessingMemory;
+use crate::feagi_genome::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
+use crate::feagi_connectome::connectome_basis::modulation::ModulatorTarget;
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::MappingEntryID;
+use crate::feagi_genome::basis::modulator::ModulatorID;
+use crate::feagi_genome::data::containers::modulator::ModulatorContainer;
+use crate::feagi_connectome::connectome_basis::modulation::{ModulatorStrength, ModulatorTiming};
+use crate::feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder};
+use crate::feagi_genome::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub use crate::error::MigrateError;
+pub use crate::migrator_legacy_v7::error::MigrateError;
 
 /// The result of a migration
 pub struct Migrated {
@@ -442,30 +442,32 @@ pub fn migrate_to_feagi_v8_lite_or_full(genome: &GenomeV7, header: &OriginalHead
                 Ok(()) => {
                     twin_old = Some(twin.clone());
                     outcome.twin_made = made;
-                    if made && let Some(source_area) = converted_areas.iter().find(|area| area.old_id == *source_old) {
-                        let name = format!("{}_twin", source_area.name.replace(' ', "_"));
-                        let copy = ConvertedArea {
-                            old_id: twin.clone(),
-                            name: name.clone(),
-                            kind: KIND_MEMORY_TWIN,
-                            new_id: twin_id.to_string(),
-                            dimensions: source_area.dimensions,
-                            neurons_per_voxel: source_area.neurons_per_voxel,
-                            settings: source_area.settings.clone(),
-                        };
-                        area_entries.push(AreaEntry {
-                            old_id: twin.clone(),
-                            name,
-                            kind: KIND_MEMORY_TWIN.to_string(),
-                            converted: true,
-                            skip_reason: None,
-                            new_id: Some(twin_id.to_string()),
-                            notes: vec![NOTE_TWIN_MADE.to_string()],
-                        });
-                        extra_ids.insert(twin.clone(), twin_id.to_string());
-                        made_twins.push((twin.clone(), twin_id));
-                        converted_areas.push(copy);
-                        counts.twins_made += 1;
+                    if made {
+                        if let Some(source_area) = converted_areas.iter().find(|area| area.old_id == *source_old) {
+                            let name = format!("{}_twin", source_area.name.replace(' ', "_"));
+                            let copy = ConvertedArea {
+                                old_id: twin.clone(),
+                                name: name.clone(),
+                                kind: KIND_MEMORY_TWIN,
+                                new_id: twin_id.to_string(),
+                                dimensions: source_area.dimensions,
+                                neurons_per_voxel: source_area.neurons_per_voxel,
+                                settings: source_area.settings.clone(),
+                            };
+                            area_entries.push(AreaEntry {
+                                old_id: twin.clone(),
+                                name,
+                                kind: KIND_MEMORY_TWIN.to_string(),
+                                converted: true,
+                                skip_reason: None,
+                                new_id: Some(twin_id.to_string()),
+                                notes: vec![NOTE_TWIN_MADE.to_string()],
+                            });
+                            extra_ids.insert(twin.clone(), twin_id.to_string());
+                            made_twins.push((twin.clone(), twin_id));
+                            converted_areas.push(copy);
+                            counts.twins_made += 1;
+                        }
                     }
                 }
                 Err(_) => outcome.twin_refused = true,
@@ -870,10 +872,10 @@ fn memory_connection(
         if connection.rule_name().is_some() && matches!(connection, ConnectionV7::List(_)) {
             entry.notes.push(NOTE_FEEDING_LIST_FORM.to_string());
         }
-        if let ConnectionV7::Rule(rule) = connection
-            && !has_default_feeding_values(rule)
-        {
-            entry.notes.push(NOTE_FEEDING_IGNORED.to_string());
+        if let ConnectionV7::Rule(rule) = connection {
+            if !has_default_feeding_values(rule) {
+                entry.notes.push(NOTE_FEEDING_IGNORED.to_string());
+            }
         }
         if !seen_pairs.insert(pair) {
             entry.notes.push(NOTE_SECOND_FEEDING_RULE.to_string());

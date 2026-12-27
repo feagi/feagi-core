@@ -1,14 +1,14 @@
 //! Reads connections back from the built genome, so dump and digest show what the new core would wire.
 
-use crate::constants::Fiq;
-use crate::error::MigrateError;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticQuantEnum};
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
-use feagi_genome::data::genomes::storage::GenomeStorageLite;
+use crate::migrator_legacy_v7::constants::Fiq;
+use crate::migrator_legacy_v7::error::MigrateError;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticQuantEnum};
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
+use crate::feagi_genome::data::genomes::storage::GenomeStorageLite;
 use std::collections::BTreeMap;
 
 /// One mapping entry of the built genome

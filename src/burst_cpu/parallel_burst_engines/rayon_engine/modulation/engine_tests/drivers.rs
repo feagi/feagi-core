@@ -3,7 +3,7 @@
 use super::super::super::combined_tests;
 use super::super::super::plastic_synapses_tests::{add_area as add_input_area, fire, new_engine, run_burst};
 use super::*;
-use burst_basis::connectome_reshaping::ConnectomeReshapeStepCorticalAreaRemove;
+use crate::burst_basis::connectome_reshaping::ConnectomeReshapeStepCorticalAreaRemove;
 
 fn reward(timing: ModulatorTiming) -> ModulatorSettings {
     settings(ModulatorKind::Reward, 100.0, ModulatorStrength::Fixed, timing)

@@ -5,28 +5,28 @@
 use std::fmt::Debug;
 use serde::{Deserialize, Serialize};
 use serde::de::DeserializeOwned;
-use feagi_basis::feagi_basis_proc_common::feagi_id;
-use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleMapper, ConnectivityRuleMapperEnum, ConnectivityRuleMapperInitError, ConnectivityRuleMapperInitParameters};
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_all::ConnectivityRuleMapperAllToAll;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_voxel::ConnectivityRuleMapperAllToVoxel;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::known_list::ConnectivityRuleMapperKnownList;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::pattern::ConnectivityRuleMapperPattern;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::projector::ConnectivityRuleMapperProjector;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::transpose_xy::ConnectivityRuleMapperTransposeXY;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::transpose_yz::ConnectivityRuleMapperTransposeYZ;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::transpose_xz::ConnectivityRuleMapperTransposeXZ;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::last_to_first::ConnectivityRuleMapperLastToFirst;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::first_to_last::ConnectivityRuleMapperFirstToLast;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::sweeper::ConnectivityRuleMapperSweeper;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::tile::ConnectivityRuleMapperTile;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::rotator_z::ConnectivityRuleMapperRotatorZ;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::randomizer::ConnectivityRuleMapperRandomizer;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::single_voxel_map::ConnectivityRuleMapperSingleVoxelMap;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::vector::ConnectivityRuleMapperVector;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::voxel_to_all::ConnectivityRuleMapperVoxelToAll;
-use crate::data::containers::GenomeObjectMetadata;
+use crate::basis::feagi_basis_proc_common::feagi_id;
+use crate::feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleMapper, ConnectivityRuleMapperEnum, ConnectivityRuleMapperInitError, ConnectivityRuleMapperInitParameters};
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_all::ConnectivityRuleMapperAllToAll;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_voxel::ConnectivityRuleMapperAllToVoxel;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::known_list::ConnectivityRuleMapperKnownList;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::pattern::ConnectivityRuleMapperPattern;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::projector::ConnectivityRuleMapperProjector;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::transpose_xy::ConnectivityRuleMapperTransposeXY;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::transpose_yz::ConnectivityRuleMapperTransposeYZ;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::transpose_xz::ConnectivityRuleMapperTransposeXZ;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::last_to_first::ConnectivityRuleMapperLastToFirst;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::first_to_last::ConnectivityRuleMapperFirstToLast;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::sweeper::ConnectivityRuleMapperSweeper;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::tile::ConnectivityRuleMapperTile;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::rotator_z::ConnectivityRuleMapperRotatorZ;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::randomizer::ConnectivityRuleMapperRandomizer;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::single_voxel_map::ConnectivityRuleMapperSingleVoxelMap;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::vector::ConnectivityRuleMapperVector;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::voxel_to_all::ConnectivityRuleMapperVoxelToAll;
+use crate::feagi_genome::data::containers::GenomeObjectMetadata;
 
 /// Specifies some form of connectivity rule, either an innate one or a user defined one. Saved by
 /// position in this list, so only ever append to it!
@@ -771,7 +771,7 @@ where
 //endregion
 
 /// Adds innate rules
-pub(crate) fn add_innate_connectivity_rules<FIQ, F>(mut func: F)
+pub(in crate::feagi_genome) fn add_innate_connectivity_rules<FIQ, F>(mut func: F)
 where
     FIQ: FeagiIndexQuantization,
     F: FnMut((ConnectivityRuleIdentifier, ConnectivityRuleMappingContainerEnum<FIQ>))

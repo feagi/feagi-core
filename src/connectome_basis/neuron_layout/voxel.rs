@@ -1,13 +1,13 @@
 use core::fmt::Debug;
 use core::marker::PhantomData;
 use serde::{Deserialize, Serialize};
-use feagi_basis::collections::spatial::spatial_indexer::SpatialIndexerOfEnum;
-use feagi_basis::collections::spatial::writer::SpatialIndexerWriter;
-use feagi_basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronLocalIndex, DimensionalCorticalAreaDimensions, DimensionalCorticalAreaNeuronCoordinates, DimensionalCorticalAreaNeuronIndexer};
-use crate::neuron_layout::{NeuronLayoutParameters, NeuronLayoutError, NeuronLayoutTag, NeuronLayoutEnum, CorticalLayoutContextEnum};
-use crate::quantization_levels::FeagiIndexQuantization;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
+use crate::basis::collections::spatial::spatial_indexer::SpatialIndexerOfEnum;
+use crate::basis::collections::spatial::writer::SpatialIndexerWriter;
+use crate::basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronLocalIndex, DimensionalCorticalAreaDimensions, DimensionalCorticalAreaNeuronCoordinates, DimensionalCorticalAreaNeuronIndexer};
+use crate::connectome_basis::neuron_layout::{NeuronLayoutParameters, NeuronLayoutError, NeuronLayoutTag, NeuronLayoutEnum, CorticalLayoutContextEnum};
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::basis::voxels::CorticalAreaVoxelCoordinates;
 
 
 /// Defines the layout as a grid of voxels, with a 4th dimension used as density. Ordering of 

@@ -2,15 +2,15 @@
 
 use super::connectome::{with_neuron_model, RayonConnectome, RayonNeuronModel, RayonTableCorticalElement};
 use super::CPURayonBurstEngine;
-use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
-use burst_basis::neuron_io::{BurstEngineNeuronIo, NeuronIoError, NeuronSignal};
-use burst_basis::visualization::BurstEngineVisualizationSupport;
-use connectome_basis::neuron_layout::NeuronLayoutParameters;
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex, NeuronModelNeuronQuantIndex};
-use connectome_basis::neuron_models::neuron_models::NMKind;
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
-use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
+use crate::burst_cpu::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
+use crate::burst_basis::neuron_io::{BurstEngineNeuronIo, NeuronIoError, NeuronSignal};
+use crate::burst_basis::visualization::BurstEngineVisualizationSupport;
+use crate::connectome_basis::neuron_layout::NeuronLayoutParameters;
+use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex, NeuronModelNeuronQuantIndex};
+use crate::connectome_basis::neuron_models::neuron_models::NMKind;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
+use crate::basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
 
 impl<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationSupport> BurstEngineNeuronIo<FIQ> for CPURayonBurstEngine<FIQ, VIS> {
     fn add_neuron_input(

@@ -1,11 +1,11 @@
-use crate::neuron_models::neuron_models::feagi_legacy_memory::lifecycle::{requantize_lifespan, MemoryCounters, MemoryNeuron, MemorySettings};
-use crate::neuron_models::neuron_models::feagi_legacy_memory::NMFeagiLegacyMemoryTrait;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::lifecycle::{requantize_lifespan, MemoryCounters, MemoryNeuron, MemorySettings};
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::NMFeagiLegacyMemoryTrait;
 use core::num::NonZeroU16;
-use feagi_basis::prelude::QuantizedElementBase;
-use feagi_basis::neurons::CorticalAreaNeuronPotential;
+use crate::basis::prelude::QuantizedElementBase;
+use crate::basis::neurons::CorticalAreaNeuronPotential;
 
 pub mod wrapped {
-    use feagi_basis::create_wrapped_quantized_decimal;
+    use crate::basis::create_wrapped_quantized_decimal;
 
     create_wrapped_quantized_decimal!(
         /// For handling amounts of time
@@ -104,9 +104,9 @@ impl<NM: NMFeagiLegacyMemoryTrait> NMFeagiLegacyMemoryDataCorticalProperties<NM>
     #[doc = r" infinite or NaN, or a lifespan is above what `To` counts"]
     pub fn requantize<To: NMFeagiLegacyMemoryTrait>(
         &self,
-    ) -> ::core::result::Result<NMFeagiLegacyMemoryDataCorticalProperties<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError>
+    ) -> ::core::result::Result<NMFeagiLegacyMemoryDataCorticalProperties<To>, crate::basis::quantization::quantizable::DataValueQuantizationError>
     {
-        use ::feagi_basis::quantization::quantizable::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
+        use crate::basis::quantization::quantizable::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
         Ok(NMFeagiLegacyMemoryDataCorticalProperties::new(
             self.temporal_depth,
             requantize_lifespan::<NM, To>(self.initial_lifespan)?,
@@ -127,7 +127,7 @@ impl<NM: NMFeagiLegacyMemoryTrait> NMFeagiLegacyMemoryDataCorticalProperties<NM>
     }
 }
 
-impl<NM: NMFeagiLegacyMemoryTrait> crate::neuron_models::model_basis::model_data::CorticalDataPropertiesSpecification<NM>
+impl<NM: NMFeagiLegacyMemoryTrait> crate::connectome_basis::neuron_models::model_basis::model_data::CorticalDataPropertiesSpecification<NM>
     for NMFeagiLegacyMemoryDataCorticalProperties<NM>
 {
 }
@@ -164,7 +164,7 @@ impl<NM: NMFeagiLegacyMemoryTrait> NMFeagiLegacyMemoryDataCorticalInternal<NM> {
     #[doc = r" infinite or NaN, or a neuron count doesn't fit"]
     pub fn requantize<To: NMFeagiLegacyMemoryTrait>(
         &self,
-    ) -> ::core::result::Result<NMFeagiLegacyMemoryDataCorticalInternal<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError>
+    ) -> ::core::result::Result<NMFeagiLegacyMemoryDataCorticalInternal<To>, crate::basis::quantization::quantizable::DataValueQuantizationError>
     {
         Ok(NMFeagiLegacyMemoryDataCorticalInternal::new(self.counters.requantize()?, self.is_learning_frozen))
     }
@@ -176,7 +176,7 @@ impl<NM: NMFeagiLegacyMemoryTrait> Default for NMFeagiLegacyMemoryDataCorticalIn
     }
 }
 
-impl<NM: NMFeagiLegacyMemoryTrait> crate::neuron_models::model_basis::model_data::CorticalDataInternalSpecification<NM>
+impl<NM: NMFeagiLegacyMemoryTrait> crate::connectome_basis::neuron_models::model_basis::model_data::CorticalDataInternalSpecification<NM>
     for NMFeagiLegacyMemoryDataCorticalInternal<NM>
 {
 }
@@ -203,13 +203,13 @@ impl<NM: NMFeagiLegacyMemoryTrait> NMFeagiLegacyMemoryDataCorticalScratch<NM> {
     #[doc = r" infinite or NaN"]
     pub fn requantize<To: NMFeagiLegacyMemoryTrait>(
         &self,
-    ) -> ::core::result::Result<NMFeagiLegacyMemoryDataCorticalScratch<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError>
+    ) -> ::core::result::Result<NMFeagiLegacyMemoryDataCorticalScratch<To>, crate::basis::quantization::quantizable::DataValueQuantizationError>
     {
         Ok(NMFeagiLegacyMemoryDataCorticalScratch::new())
     }
 }
 
-impl<NM: NMFeagiLegacyMemoryTrait> crate::neuron_models::model_basis::model_data::CorticalDataScratchSpecification<NM>
+impl<NM: NMFeagiLegacyMemoryTrait> crate::connectome_basis::neuron_models::model_basis::model_data::CorticalDataScratchSpecification<NM>
     for NMFeagiLegacyMemoryDataCorticalScratch<NM>
 {
 }
@@ -236,7 +236,7 @@ impl<NM: NMFeagiLegacyMemoryTrait> NMFeagiLegacyMemoryDataCorticalVariance<NM> {
     #[doc = r" infinite or NaN"]
     pub fn requantize<To: NMFeagiLegacyMemoryTrait>(
         &self,
-    ) -> ::core::result::Result<NMFeagiLegacyMemoryDataCorticalVariance<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError>
+    ) -> ::core::result::Result<NMFeagiLegacyMemoryDataCorticalVariance<To>, crate::basis::quantization::quantizable::DataValueQuantizationError>
     {
         Ok(NMFeagiLegacyMemoryDataCorticalVariance::new())
     }
@@ -282,8 +282,8 @@ impl<NM: NMFeagiLegacyMemoryTrait> NMFeagiLegacyMemoryDataNeuronInternal<NM> {
     #[doc = r" infinite or NaN"]
     pub fn requantize<To: NMFeagiLegacyMemoryTrait>(
         &self,
-    ) -> ::core::result::Result<NMFeagiLegacyMemoryDataNeuronInternal<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError> {
-        use ::feagi_basis::quantization::quantizable::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
+    ) -> ::core::result::Result<NMFeagiLegacyMemoryDataNeuronInternal<To>, crate::basis::quantization::quantizable::DataValueQuantizationError> {
+        use crate::basis::quantization::quantizable::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
         Ok(NMFeagiLegacyMemoryDataNeuronInternal::new(
             self.memory.requantize()?,
             QuantizedDecimalTrait::try_to_quantization(self.charge)?,
@@ -305,7 +305,7 @@ impl<NM: NMFeagiLegacyMemoryTrait> Default for NMFeagiLegacyMemoryDataNeuronInte
     }
 }
 
-impl<NM: NMFeagiLegacyMemoryTrait> crate::neuron_models::model_basis::model_data::NeuronDataInternalSpecification<NM>
+impl<NM: NMFeagiLegacyMemoryTrait> crate::connectome_basis::neuron_models::model_basis::model_data::NeuronDataInternalSpecification<NM>
     for NMFeagiLegacyMemoryDataNeuronInternal<NM>
 {
 }
@@ -332,12 +332,12 @@ impl<NM: NMFeagiLegacyMemoryTrait> NMFeagiLegacyMemoryDataNeuronScratch<NM> {
     #[doc = r" infinite or NaN"]
     pub fn requantize<To: NMFeagiLegacyMemoryTrait>(
         &self,
-    ) -> ::core::result::Result<NMFeagiLegacyMemoryDataNeuronScratch<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError> {
+    ) -> ::core::result::Result<NMFeagiLegacyMemoryDataNeuronScratch<To>, crate::basis::quantization::quantizable::DataValueQuantizationError> {
         Ok(NMFeagiLegacyMemoryDataNeuronScratch::new())
     }
 }
 
-impl<NM: NMFeagiLegacyMemoryTrait> crate::neuron_models::model_basis::model_data::NeuronDataScratchSpecification<NM>
+impl<NM: NMFeagiLegacyMemoryTrait> crate::connectome_basis::neuron_models::model_basis::model_data::NeuronDataScratchSpecification<NM>
     for NMFeagiLegacyMemoryDataNeuronScratch<NM>
 {
 }
@@ -363,12 +363,12 @@ impl<NM: NMFeagiLegacyMemoryTrait> NMFeagiLegacyMemoryDataNeuronVariance<NM> {
     #[doc = r" infinite or NaN"]
     pub fn requantize<To: NMFeagiLegacyMemoryTrait>(
         &self,
-    ) -> ::core::result::Result<NMFeagiLegacyMemoryDataNeuronVariance<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError> {
+    ) -> ::core::result::Result<NMFeagiLegacyMemoryDataNeuronVariance<To>, crate::basis::quantization::quantizable::DataValueQuantizationError> {
         Ok(NMFeagiLegacyMemoryDataNeuronVariance::new())
     }
 }
 
-impl<NM: NMFeagiLegacyMemoryTrait> crate::neuron_models::model_basis::model_data::NeuronDataVarianceSpecification<NM>
+impl<NM: NMFeagiLegacyMemoryTrait> crate::connectome_basis::neuron_models::model_basis::model_data::NeuronDataVarianceSpecification<NM>
     for NMFeagiLegacyMemoryDataNeuronVariance<NM>
 {
 }

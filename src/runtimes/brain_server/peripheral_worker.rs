@@ -13,59 +13,59 @@ use super::waiting_input::{Frame, WaitingInput};
 use core::num::NonZeroU32;
 use core::ops::ControlFlow;
 use core::time::Duration;
-use feagi_agent_loop::agent_loop::silence_of;
-use feagi_agent_loop::frames::{
+use crate::feagi_agent_loop::agent_loop::silence_of;
+use crate::feagi_agent_loop::frames::{
     brain_area_bytes, is_newer, place_of, voxel_at, BrainHeader, BrainState, FrameWriter, AREA_HEADER_BYTES, BRAIN_HEADER_BYTES,
     max_data_age_ms, MAX_TIME_BETWEEN_BRAIN_FRAMES_MS, VOXEL_BYTES,
 };
-use feagi_agent_loop::motor_units::{is_in_steps, moves};
-use feagi_agent_loop::keys::{agent_of_sensor_key, all_sensors_key, motor_key, registration_key, state_key};
-use feagi_agent_loop::registration::{
+use crate::feagi_agent_loop::motor_units::{is_in_steps, moves};
+use crate::feagi_agent_loop::keys::{agent_of_sensor_key, all_sensors_key, motor_key, registration_key, state_key};
+use crate::feagi_agent_loop::registration::{
     FeagiAgentIdentifier,
     AcceptedRegistration, AgentRegistrationReply, AgentRegistrationRequest, RegisteredArea, RegistrationRefusal, SizeConflict, SizeConflicts,
     MAX_REGISTRATION_BYTES, MAX_VOXELS_OF_AGENT,
 };
-use feagi_agent_loop::registry::{AgentArea, AgentRegistry, AreaDirection, RegisteredAgent, MAX_AGENTS};
-use feagi_basis::feagi_id::feagi_id::FeagiID;
-use feagi_basis::feagi_info;
-use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiCategoryResponder, FeagiRequestCategory};
-use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
-use feagi_basis::observability::component;
-use feagi_basis::parallelism::feagi_channel::recycling::Recyclable;
-use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{
+use crate::feagi_agent_loop::registry::{AgentArea, AgentRegistry, AreaDirection, RegisteredAgent, MAX_AGENTS};
+use crate::basis::feagi_id::feagi_id::FeagiID;
+use crate::basis::feagi_info;
+use crate::basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiCategoryResponder, FeagiRequestCategory};
+use crate::basis::neurons::CorticalAreaNeuronLocalIndex;
+use crate::basis::observability::component;
+use crate::basis::parallelism::feagi_channel::recycling::Recyclable;
+use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::{
     FeagiRequestResponseChannelsAllocBackend, FeagiRequesterAlloc, FeagiResponderAlloc,
 };
-use feagi_basis::parallelism::feagi_worker::feagi_worker::FeagiWorker;
-use feagi_basis::parallelism::feagi_worker::worker_commands::{FeagiWorkerRequest, FeagiWorkerResponse};
-use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_processor::FeagiWorkerCommandProcessor;
-use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_router::FeagiWorkerCommandRouter;
-use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
-use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::FeagiWorkerSpawnError;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_basis::quantization::quantizable::QuantizedElementBase;
-use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
-use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
-use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutParameters;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_burst::burst_basis::neuron_io::{
+use crate::basis::parallelism::feagi_worker::feagi_worker::FeagiWorker;
+use crate::basis::parallelism::feagi_worker::worker_commands::{FeagiWorkerRequest, FeagiWorkerResponse};
+use crate::basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_processor::FeagiWorkerCommandProcessor;
+use crate::basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_router::FeagiWorkerCommandRouter;
+use crate::basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
+use crate::basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::FeagiWorkerSpawnError;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::basis::quantization::quantizable::QuantizedElementBase;
+use crate::basis::voxels::CorticalAreaVoxelCoordinates;
+use crate::feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use crate::feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutParameters;
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_connectome::connectome_burst::burst_basis::neuron_io::{
     BurstLoopState, BurstOutput, BurstOutputChoice, NeuronSignal, PeripheralNeuronIo, WatchedArea,
 };
-use feagi_genome::basis::cortical_unit::{AreaCoding, CorticalUnitSpawnRequest, Unit, UnitArea, UnitAreaRole};
-use feagi_io_units::{AreaCoder, UnitCoder};
-use feagi_basis::feagi_warn;
-use feagi_genome::genome_worker::genome_server::change_hashes::PartHash;
-use feagi_genome::genome_worker::genome_server::unit_areas::{
+use crate::feagi_genome::basis::cortical_unit::{AreaCoding, CorticalUnitSpawnRequest, Unit, UnitArea, UnitAreaRole};
+use crate::feagi_io_units::{AreaCoder, UnitCoder};
+use crate::basis::feagi_warn;
+use crate::feagi_genome::genome_worker::genome_server::change_hashes::PartHash;
+use crate::feagi_genome::genome_worker::genome_server::unit_areas::{
     is_above_burst_rate, CreationLimits, FoundStimulatedArea, FoundUnitArea, SizeConflict as GenomeSizeConflict, Stimuli, UnitAreasAnswer,
     UnitAreasAnswerKind, UnitAreasError, UnitAreasQuestion, UnitAreasQuestionKind, UnitAreasRequester,
 };
-use feagi_interop::node::feagi_node_id::FeagiNodeID;
-use feagi_interop::transport::zenoh::zenoh_worker_builder::{ZenohStdWorker, ZenohWorkerRequests};
-use feagi_interop::transport::zenoh::zenoh_worker_requests::{
+use crate::feagi_interop::node::feagi_node_id::FeagiNodeID;
+use crate::feagi_interop::transport::zenoh::zenoh_worker_builder::{ZenohStdWorker, ZenohWorkerRequests};
+use crate::feagi_interop::transport::zenoh::zenoh_worker_requests::{
     ZenohIncomingQuery, ZenohNodeChange, ZenohReceiver, ZenohSample, ZenohSender, ZenohWorkerRequestError,
 };
-use feagi_io_units::GivenName;
-use feagi_agent_loop::description::{Description, DescriptionRecord, ReadDescriptionError, UnitDescription, UnreadablePart};
+use crate::feagi_io_units::GivenName;
+use crate::feagi_agent_loop::description::{Description, DescriptionRecord, ReadDescriptionError, UnitDescription, UnreadablePart};
 use std::collections::{BTreeMap, VecDeque};
 use std::time::{Instant, SystemTime};
 

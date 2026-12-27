@@ -2,16 +2,16 @@
 
 use super::slow_genome_manager::Stand;
 use super::*;
-use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
-use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelTransmitter;
-use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
-use feagi_basis::quantization::quantizable::QuantizedElementBase;
-use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
-use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use feagi_connectome::connectome_burst::burst_basis::neuron_io::{BurstLoopState, BurstOutputArea};
-use feagi_genome::basis::cortical_unit::MotorUnit;
-use feagi_genome::genome_worker::genome_server::unit_areas::{Stimuli, UnitAreasAnswer, UnitAreasAnswerKind, UnitAreasQuestionKind};
+use crate::basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
+use crate::basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelTransmitter;
+use crate::basis::neurons::DimensionalCorticalAreaDimensions;
+use crate::basis::quantization::quantizable::QuantizedElementBase;
+use crate::basis::voxels::CorticalAreaVoxelCoordinates;
+use crate::feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use crate::feagi_connectome::connectome_burst::burst_basis::neuron_io::{BurstLoopState, BurstOutputArea};
+use crate::feagi_genome::basis::cortical_unit::MotorUnit;
+use crate::feagi_genome::genome_worker::genome_server::unit_areas::{Stimuli, UnitAreasAnswer, UnitAreasAnswerKind, UnitAreasQuestionKind};
 
 const DEPTH_OF_MOTOR: u32 = 9;
 

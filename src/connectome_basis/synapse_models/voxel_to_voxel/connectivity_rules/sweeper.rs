@@ -1,12 +1,12 @@
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use crate::neuron_layout::voxel::NeuronLayoutVoxel;
-use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::basis::{every_voxel, only, voxel_count};
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::{
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::basis::{every_voxel, only, voxel_count};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{
     block_synapses, checked_pair_count, voxel_size_and_density, ConnectedBlock, ConnectivityRuleMapper, ConnectivityRuleMapperEnum,
     ConnectivityRuleMapperInitError, VoxelToVoxelGeneratedSynapseMapping,
 };
-use crate::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, SynapseCount};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, SynapseCount};
 
 /// Voxel to voxel rule connecting each voxel to the next position in the destination (X, then Y, then Z); the last has none.
 /// A position past the end of an axis counts as at its end. No user parameters.

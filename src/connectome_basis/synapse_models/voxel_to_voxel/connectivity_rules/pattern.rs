@@ -1,12 +1,12 @@
 use alloc::vec::Vec;
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::basis::positions_below;
-use crate::neuron_layout::voxel::NeuronLayoutVoxel;
-use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::{block_synapses, checked_pair_count, voxel_size_and_density, ConnectedBlock, ConnectivityRuleMapperInitError, ConnectivityRuleMapper, ConnectivityRuleMapperEnum, VoxelToVoxelGeneratedSynapseMapping, ConnectivityRuleMapperInitParameters};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::basis::positions_below;
+use crate::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{block_synapses, checked_pair_count, voxel_size_and_density, ConnectedBlock, ConnectivityRuleMapperInitError, ConnectivityRuleMapper, ConnectivityRuleMapperEnum, VoxelToVoxelGeneratedSynapseMapping, ConnectivityRuleMapperInitParameters};
 use core::ops::Range;
 use serde::{Deserialize, Serialize};
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use crate::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, SynapseCount};
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, SynapseCount};
 
 /// What a pattern says about one axis; on the source side only `Number` and `NumberRange` narrow. Positions outside an area are left out.
 /// Saved by position in this list, so only ever append to it!

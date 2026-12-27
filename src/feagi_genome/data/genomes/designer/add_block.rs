@@ -3,30 +3,30 @@
 use super::mapping_edit::{NewMappingKind, NewMappingRule};
 use super::modulators::{most_lists, reward_driver_among, LeftOut};
 use super::{EditModulatorError, GenomeConnectomeEditError, GenomeDesigner, InsertParts, LoadGenomeError};
-use crate::basis::brain_region::BrainRegionID;
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleIdentifier, ConnectivityRuleMappingContainerEnum};
-use crate::basis::modulator::ModulatorID;
-use crate::data::containers::modulator::ModulatorContainer;
-use crate::data::genomes::addition::{prepare_addition, AdditionError, AdditionReport, AdditionRequest, RunningArea, RunningGenome};
-use crate::data::genomes::storage::sealed::GenesisDensityGeneratorOnly;
-use crate::data::genomes::storage::GenomeStorageLite;
-use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
-use feagi_basis::quantization::quantizable::QuantizedDecimalTrait;
-use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
-use feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantEnum;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisGeneratorTag;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
+use crate::feagi_genome::basis::brain_region::BrainRegionID;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleIdentifier, ConnectivityRuleMappingContainerEnum};
+use crate::feagi_genome::basis::modulator::ModulatorID;
+use crate::feagi_genome::data::containers::modulator::ModulatorContainer;
+use crate::feagi_genome::data::genomes::addition::{prepare_addition, AdditionError, AdditionReport, AdditionRequest, RunningArea, RunningGenome};
+use crate::feagi_genome::data::genomes::storage::sealed::GenesisDensityGeneratorOnly;
+use crate::feagi_genome::data::genomes::storage::GenomeStorageLite;
+use crate::basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
+use crate::basis::quantization::quantizable::QuantizedDecimalTrait;
+use crate::feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use crate::feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantEnum;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisGeneratorTag;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
 use std::collections::HashMap;
 
 /// Why a block was not added. Only `Partly`, or a damaged engine, leaves something changed
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum AddBlockError<FIQ: FeagiIndexQuantization> {
+pub(in crate::feagi_genome) enum AddBlockError<FIQ: FeagiIndexQuantization> {
     #[error(transparent)]
     Block(#[from] AdditionError),
     #[error(transparent)]
@@ -57,7 +57,7 @@ struct AddedParts {
 }
 
 /// The stored synapses of a rule made again for two layouts, by another rule or size. None if the rule can't make them
-pub(crate) fn remake_synapses<FIQ: FeagiIndexQuantization>(
+pub(in crate::feagi_genome) fn remake_synapses<FIQ: FeagiIndexQuantization>(
     source: &CorticalLayoutContextEnum<FIQ>,
     destination: &CorticalLayoutContextEnum<FIQ>,
     rule_id: ConnectivityRuleIdentifier,
@@ -91,7 +91,7 @@ pub(crate) fn remake_synapses<FIQ: FeagiIndexQuantization>(
 
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// Adds the block in a new region, then resumes. All is checked first; what was added before an engine refusal is taken out again
-    pub(crate) async fn add_block(&mut self, block: GenomeStorageLite<FIQ>, request: &AdditionRequest) -> Result<AdditionReport, AddBlockError<FIQ>> {
+    pub(in crate::feagi_genome) async fn add_block(&mut self, block: GenomeStorageLite<FIQ>, request: &AdditionRequest) -> Result<AdditionReport, AddBlockError<FIQ>> {
         if self.is_engine_damaged {
             return Err(GenomeConnectomeEditError::EngineDamaged.into());
         }

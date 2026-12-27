@@ -3,19 +3,19 @@
 
 use super::board::{Board, BoardRegion};
 use super::{BoardRuleError, DeleteCorticalAreasError, GenomeDesigner, NamedViolation, RegionPortsEdit};
-use crate::basis::brain_region::BrainRegionID;
-use crate::basis::brain_region_ports::{PortSignal, PortSignalSource, RegionPorts};
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::basis::cortical_area::CorticalAllowedRegions;
-use crate::basis::modulator::ModulatorID;
-use crate::data::containers::brain_region::BrainRegionContainer;
-use crate::data::containers::{GenomeObjectCoordinate2D, GenomeObjectCoordinate3D, GenomeObjectMetadata, GenomeObjectPositioning};
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_genome::basis::brain_region::BrainRegionID;
+use crate::feagi_genome::basis::brain_region_ports::{PortSignal, PortSignalSource, RegionPorts};
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::feagi_genome::basis::cortical_area::CorticalAllowedRegions;
+use crate::feagi_genome::basis::modulator::ModulatorID;
+use crate::feagi_genome::data::containers::brain_region::BrainRegionContainer;
+use crate::feagi_genome::data::containers::{GenomeObjectCoordinate2D, GenomeObjectCoordinate3D, GenomeObjectMetadata, GenomeObjectPositioning};
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use std::collections::HashMap;
 
 /// Why a brain region could not be made, changed or deleted. Each is found before anything is changed
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum EditBrainRegionError {
+pub(in crate::feagi_genome) enum EditBrainRegionError {
     #[error("Brain region {0} does not exist")]
     RegionNotFound(BrainRegionID),
     #[error("There is a brain region of ID {0} already")]
@@ -34,7 +34,7 @@ pub(crate) enum EditBrainRegionError {
 
 /// What moving members did to ports
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct MoveReport {
+pub(in crate::feagi_genome) struct MoveReport {
     /// Ports that were dropped or marked, in plain words
     pub notices: Vec<String>,
     /// The violations of the board rule there still are. All of them were there before the move
@@ -43,14 +43,14 @@ pub(crate) struct MoveReport {
 
 /// Something that is in a brain region
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum RegionMember {
+pub(in crate::feagi_genome) enum RegionMember {
     Region(BrainRegionID),
     Area(CorticalIdentifier),
 }
 
 /// Where a member of a brain region goes. What is None stays as it is
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct MemberRelocation {
+pub(in crate::feagi_genome) struct MemberRelocation {
     pub parent: Option<BrainRegionID>,
     pub position_2d: Option<GenomeObjectCoordinate2D>,
     pub position_3d: Option<GenomeObjectCoordinate3D>,
@@ -59,7 +59,7 @@ pub(crate) struct MemberRelocation {
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// Makes a brain region under `parent`, and moves `members` into it. `ports` are those asked for the new region: a listed area
     /// that is no port of it is dropped, as is a signal type of an area that is not a listed member. All or nothing
-    pub(crate) fn create_brain_region(
+    pub(in crate::feagi_genome) fn create_brain_region(
         &mut self,
         id: BrainRegionID,
         metadata: GenomeObjectMetadata,
@@ -142,7 +142,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// Moves regions and cortical areas to other regions, to other positions, or both. All are checked first, as they are once all moved
-    pub(crate) fn relocate_members(&mut self, relocations: &HashMap<RegionMember, MemberRelocation>) -> Result<MoveReport, EditBrainRegionError> {
+    pub(in crate::feagi_genome) fn relocate_members(&mut self, relocations: &HashMap<RegionMember, MemberRelocation>) -> Result<MoveReport, EditBrainRegionError> {
         let result = self.relocate_members_edit(relocations);
         self.refresh_ports();
         result.map(|notices| self.move_report(notices))
@@ -206,7 +206,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// Deletes a brain region. What was in it goes to the region it was in
-    pub(crate) fn delete_brain_region(&mut self, id: &BrainRegionID) -> Result<MoveReport, EditBrainRegionError> {
+    pub(in crate::feagi_genome) fn delete_brain_region(&mut self, id: &BrainRegionID) -> Result<MoveReport, EditBrainRegionError> {
         let result = self.delete_brain_region_edit(id);
         self.refresh_ports();
         result.map(|notices| self.move_report(notices))
@@ -259,7 +259,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// Deletes a region with all regions and areas in it; if areas can't be deleted the regions stay.
     /// A modulator goes with the driver area it made; the result names those that watched other areas.
-    pub(crate) async fn delete_brain_region_and_members(
+    pub(in crate::feagi_genome) async fn delete_brain_region_and_members(
         &mut self,
         id: &BrainRegionID,
     ) -> Result<Vec<ModulatorID>, DeleteBrainRegionAndMembersError<FIQ>> {
@@ -406,7 +406,7 @@ fn member_order(member: &RegionMember) -> (bool, String) {
 
 /// Why a brain region could not be deleted with its members
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum DeleteBrainRegionAndMembersError<FIQ: FeagiIndexQuantization> {
+pub(in crate::feagi_genome) enum DeleteBrainRegionAndMembersError<FIQ: FeagiIndexQuantization> {
     #[error(transparent)]
     Region(#[from] EditBrainRegionError),
     #[error(transparent)]

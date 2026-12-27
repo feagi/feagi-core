@@ -1,21 +1,21 @@
 //! Cutting one brain region, with all it needs, out of a stored genome
 
-use crate::basis::brain_region::BrainRegionID;
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::basis::cortical_mapping::learned_mapping::{CorticalMappingLearnedMapping, CorticalMappingLearnedMappingIdentifier};
-use crate::basis::cortical_mapping::memory_input::{CorticalMappingMemoryInput, CorticalMappingMemoryInputIdentifier};
-use crate::basis::cortical_mapping::voxel_to_voxel::container::CorticalMappingVoxelToVoxelContainer;
-use crate::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelIdentifier;
-use crate::basis::modulator::ModulatorID;
-use crate::data::containers::brain_region::{BrainRegionContainer, BrainRegionHierarchyContextInner};
-use crate::data::containers::cortical_area::CorticalAreaContainer;
-use crate::data::containers::modulator::ModulatorContainer;
-use crate::data::containers::GenomeObjectMetadata;
-use crate::data::genomes::genome_builder::BrainRegionIDBuilder;
-use crate::data::genomes::storage::{GenomeStorage, GenomeStorageLite};
-use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisGeneratorTag;
+use crate::feagi_genome::basis::brain_region::BrainRegionID;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::feagi_genome::basis::cortical_mapping::learned_mapping::{CorticalMappingLearnedMapping, CorticalMappingLearnedMappingIdentifier};
+use crate::feagi_genome::basis::cortical_mapping::memory_input::{CorticalMappingMemoryInput, CorticalMappingMemoryInputIdentifier};
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::container::CorticalMappingVoxelToVoxelContainer;
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelIdentifier;
+use crate::feagi_genome::basis::modulator::ModulatorID;
+use crate::feagi_genome::data::containers::brain_region::{BrainRegionContainer, BrainRegionHierarchyContextInner};
+use crate::feagi_genome::data::containers::cortical_area::CorticalAreaContainer;
+use crate::feagi_genome::data::containers::modulator::ModulatorContainer;
+use crate::feagi_genome::data::containers::GenomeObjectMetadata;
+use crate::feagi_genome::data::genomes::genome_builder::BrainRegionIDBuilder;
+use crate::feagi_genome::data::genomes::storage::{GenomeStorage, GenomeStorageLite};
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisGeneratorTag;
 use std::collections::{HashMap, HashSet};
 
 type Areas<FIQ> = HashMap<CorticalIdentifier, CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>>;
@@ -204,28 +204,28 @@ fn place_outside_drivers<FIQ: FeagiIndexQuantization>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::basis::brain_region_ports::{PortSignal, PortSignalSource, RegionPorts};
-    use crate::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
-    use crate::basis::cortical_area::CorticalSubType;
-    use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{
+    use crate::feagi_genome::basis::brain_region_ports::{PortSignal, PortSignalSource, RegionPorts};
+    use crate::feagi_genome::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
+    use crate::feagi_genome::basis::cortical_area::CorticalSubType;
+    use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{
         add_innate_connectivity_rules, ConnectivityRuleIdentifier, ConnectivityRuleMappingContainerEnum,
     };
-    use crate::data::genomes::genome_builder::tests::{add_interconnect, add_memory_area, builder_with_region, id_of, memory_generator, meta, Fiq};
-    use crate::data::genomes::genome_builder::GenomeBuilder;
-    use crate::data::genomes::storage::GenomeStorageLiteOrFull;
-    use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
-    use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
-    use feagi_connectome::connectome_basis::modulation::{ModulatorKind, ModulatorSettings, ModulatorStrength, ModulatorTiming};
-    use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
-    use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_voxel::{
+    use crate::feagi_genome::data::genomes::genome_builder::tests::{add_interconnect, add_memory_area, builder_with_region, id_of, memory_generator, meta, Fiq};
+    use crate::feagi_genome::data::genomes::genome_builder::GenomeBuilder;
+    use crate::feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
+    use crate::basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
+    use crate::basis::neurons::DimensionalCorticalAreaDimensions;
+    use crate::feagi_connectome::connectome_basis::modulation::{ModulatorKind, ModulatorSettings, ModulatorStrength, ModulatorTiming};
+    use crate::feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+    use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+    use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_voxel::{
         ConnectivityRuleAllToVoxelParameters, ConnectivityRuleMapperAllToVoxel,
     };
-    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
-    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
-    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
-    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
+    use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+    use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
+    use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
+    use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
+    use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
 
     /// A builder whose `inside` region holds two areas, with one area in `outside`
     struct Scene {
@@ -316,7 +316,7 @@ mod tests {
             .unwrap();
         let c = add_interconnect(&mut builder, nested, "C", 4, [1, 1, 1], [0, 0, 0]);
         let parameters =
-            ConnectivityRuleAllToVoxelParameters(feagi_basis::voxels::CorticalAreaVoxelCoordinates::new_from_usizes_unchecked([0, 0, 0]));
+            ConnectivityRuleAllToVoxelParameters(crate::basis::voxels::CorticalAreaVoxelCoordinates::new_from_usizes_unchecked([0, 0, 0]));
         let unused = builder
             .add_connectivity_rule_with_typed_parameters::<ConnectivityRuleMapperAllToVoxel<Fiq>>(meta("Unused"), parameters, None)
             .unwrap();

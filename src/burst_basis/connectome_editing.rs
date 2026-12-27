@@ -3,20 +3,20 @@
 //! adding / removing cortical areas (these types of edits are considered "reshaping" and require
 //! the flag for this to be enabled and requires alloc).
 
-use crate::memory_inspection::{
+use crate::burst_basis::memory_inspection::{
     ConnectomeEditQueryMemories, ConnectomeEditQueryMemory, ConnectomeEditQueryMemoryLinks, ConnectomeEditQueryMemoryNeurons,
     ConnectomeEditResultantQueryMemories, ConnectomeEditResultantQueryMemory, ConnectomeEditResultantQueryMemoryLinks,
     ConnectomeEditResultantQueryMemoryNeurons,
 };
-use crate::metrics::BurstEngineMetrics;
-use connectome_basis::neuron_models::model_basis::payload_tag::NMCorticalPropertiesTag;
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::neuron_models::neuron_models::NMEnum;
+use crate::burst_basis::metrics::BurstEngineMetrics;
+use crate::connectome_basis::neuron_models::model_basis::payload_tag::NMCorticalPropertiesTag;
+use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::neuron_models::neuron_models::NMEnum;
 use core::time::Duration;
 #[cfg(feature = "allow-reshape-edits")]
-use crate::connectome_reshaping::{ConnectomeReshapeError, ConnectomeReshapeStepEnum, ConnectomeReshapeStepResultantEnum, ConnectomeReshapingAllocator};
+use crate::burst_basis::connectome_reshaping::{ConnectomeReshapeError, ConnectomeReshapeStepEnum, ConnectomeReshapeStepResultantEnum, ConnectomeReshapingAllocator};
 
 macro_rules! create_step_and_result_enums {
     {
@@ -405,9 +405,9 @@ pub struct ConnectomeEditResultantAreaReset<FIQ: FeagiIndexQuantization> {
 /// Edits that require memory reallocation
 #[cfg(feature = "allow-reshape-edits")]
 pub mod reshape {
-    use connectome_basis::quantization_levels::FeagiIndexQuantization;
-    use crate::connectome_editing::{ConnectomeEditEnum, ConnectomeEditResultant, ConnectomeEditResultantEnum, ConnectomeEditStep};
-    use crate::connectome_reshaping::{ConnectomeReshapeStepEnum, ConnectomeReshapeStepResultantEnum};
+    use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+    use crate::burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditResultant, ConnectomeEditResultantEnum, ConnectomeEditStep};
+    use crate::burst_basis::connectome_reshaping::{ConnectomeReshapeStepEnum, ConnectomeReshapeStepResultantEnum};
 
     impl<FIQ: FeagiIndexQuantization> ConnectomeEditStep<FIQ> for ConnectomeReshapeStepEnum<FIQ> {
         type Resultant = ConnectomeReshapeStepResultantEnum<FIQ>;

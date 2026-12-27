@@ -1,18 +1,18 @@
 //! The maths of this engine against the maths it replaces, which is kept here and nowhere else, bit for bit on random inputs
 
 use super::*;
-use crate::modulator_dynamics::{ModulationLevels, ModulatorSignal};
-use crate::synapse_cpu_parallel_dynamics::CPUParallelSynapseDynamics;
-use connectome_basis::modulation::{ModulatorIndex, ModulatorKind, ModulatorListIndex};
-use connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
+use crate::burst_cpu::modulator_dynamics::{ModulationLevels, ModulatorSignal};
+use crate::burst_cpu::synapse_cpu_parallel_dynamics::CPUParallelSynapseDynamics;
+use crate::connectome_basis::modulation::{ModulatorIndex, ModulatorKind, ModulatorListIndex};
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
     PlasticityMode, SMV2VPlasticDataAxonBundleInternal, SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticQuantDefinition,
 };
-use connectome_basis::synapse_models::voxel_to_voxel::AxonBundleLocalSynapseIndex;
-use feagi_basis::neurons::CorticalAreaNeuronPotential;
-use feagi_basis::prelude::QuantizedDecimalTrait;
-use feagi_basis::BurstIndex;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::AxonBundleLocalSynapseIndex;
+use crate::basis::neurons::CorticalAreaNeuronPotential;
+use crate::basis::prelude::QuantizedDecimalTrait;
+use crate::basis::BurstIndex;
 
 type SM = SMV2VPlasticFloat32Definition;
 type Dynamics = CPUParallelSynapseDynamics<FeagiIndexQuantizationStandard, SMV2VPlasticQuantDefinition>;

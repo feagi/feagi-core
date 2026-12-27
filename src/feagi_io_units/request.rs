@@ -1,12 +1,12 @@
 //! Asking for all areas of one unit, and checking the request.
 
-use crate::coders::gaze::is_deep_columns;
-use crate::coders::unit::columns_needed;
-use crate::coding::{Frames, Placement};
-use crate::definition::{AllowedFrames, AreaNameRule, CoderRule, OwnPlace};
-use crate::given_name::GivenName;
-use crate::placement::area_positions;
-use crate::unit_area::{Unit, UnitArea, UnitAreaRole};
+use crate::feagi_io_units::coders::gaze::is_deep_columns;
+use crate::feagi_io_units::coders::unit::columns_needed;
+use crate::feagi_io_units::coding::{Frames, Placement};
+use crate::feagi_io_units::definition::{AllowedFrames, AreaNameRule, CoderRule, OwnPlace};
+use crate::feagi_io_units::given_name::GivenName;
+use crate::feagi_io_units::placement::area_positions;
+use crate::feagi_io_units::unit_area::{Unit, UnitArea, UnitAreaRole};
 use core::fmt;
 use core::num::NonZeroU16;
 use serde::{Deserialize, Serialize};
@@ -339,20 +339,20 @@ impl CheckedUnit {
         self.unit
     }
 
-    pub(crate) const fn channels(&self) -> NonZeroU16 {
+    pub(in crate::feagi_io_units) const fn channels(&self) -> NonZeroU16 {
         self.channels
     }
 
-    pub(crate) const fn frames(&self) -> Frames {
+    pub(in crate::feagi_io_units) const fn frames(&self) -> Frames {
         self.frames
     }
 
-    pub(crate) const fn placement(&self) -> Placement {
+    pub(in crate::feagi_io_units) const fn placement(&self) -> Placement {
         self.placement
     }
 
     /// The size of one channel of an area, or zeros when the unit has no such area.
-    pub(crate) fn channel_size(&self, area: usize) -> [u32; 3] {
+    pub(in crate::feagi_io_units) fn channel_size(&self, area: usize) -> [u32; 3] {
         self.sizes.get(area).copied().unwrap_or_default()
     }
 

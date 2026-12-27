@@ -1,7 +1,7 @@
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use feagi_basis::feagi_id::feagi_id;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SynaptogenesisTag;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::basis::feagi_id::feagi_id;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SynaptogenesisTag;
 use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "alloc")]
@@ -24,13 +24,13 @@ feagi_id! {
 
 #[cfg(feature = "std")]
 pub mod container {
-    use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::ConnectivityRuleIdentifier;
-    use crate::basis::cortical_mapping::voxel_to_voxel::MappingEntryID;
-    use crate::basis::modulator::ModulatorID;
-    use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
-    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SynaptogenesisTag;
+    use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::ConnectivityRuleIdentifier;
+    use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::MappingEntryID;
+    use crate::feagi_genome::basis::modulator::ModulatorID;
+    use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+    use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+    use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
+    use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SynaptogenesisTag;
     use serde::{Deserialize, Serialize};
     use std::collections::HashMap;
 
@@ -52,11 +52,11 @@ pub mod container {
             &self.mappings
         }
 
-        pub(crate) fn get_mappings_mut(&mut self) -> &mut HashMap<MappingEntryID, CorticalMappingEntryContainer<FIQ, SYN>> {
+        pub(in crate::feagi_genome) fn get_mappings_mut(&mut self) -> &mut HashMap<MappingEntryID, CorticalMappingEntryContainer<FIQ, SYN>> {
             &mut self.mappings
         }
 
-        pub(crate) fn into_mappings(self) -> HashMap<MappingEntryID, CorticalMappingEntryContainer<FIQ, SYN>> {
+        pub(in crate::feagi_genome) fn into_mappings(self) -> HashMap<MappingEntryID, CorticalMappingEntryContainer<FIQ, SYN>> {
             self.mappings
         }
 
@@ -68,12 +68,12 @@ pub mod container {
             self.mappings.is_empty()
         }
 
-        pub(crate) fn new_empty() -> Self {
+        pub(in crate::feagi_genome) fn new_empty() -> Self {
             Self { mappings: HashMap::new() }
         }
 
         /// Converts the synaptogenesis of every mapping entry, keeping their IDs and connectivity rules
-        pub(crate) fn convert_synaptogenesis<To: SynaptogenesisTag<FIQ>>(
+        pub(in crate::feagi_genome) fn convert_synaptogenesis<To: SynaptogenesisTag<FIQ>>(
             self,
             convert: impl Fn(SMV2VData<SYN>) -> SMV2VData<To>,
         ) -> CorticalMappingVoxelToVoxelContainer<FIQ, To> {
@@ -161,11 +161,11 @@ pub mod container {
             &self.modulators
         }
 
-        pub(crate) fn set_modulators(&mut self, modulators: Vec<ModulatorID>) {
+        pub(in crate::feagi_genome) fn set_modulators(&mut self, modulators: Vec<ModulatorID>) {
             self.modulators = modulators;
         }
 
-        pub(crate) fn into_synapse_model_parameters(self) -> SMV2VData<SYN> {
+        pub(in crate::feagi_genome) fn into_synapse_model_parameters(self) -> SMV2VData<SYN> {
             self.synapse_model_parameters
         }
     }

@@ -4,11 +4,11 @@
 use super::combined_tests::{add_memory, edit};
 use super::kept_charges_tests::{burst, input};
 use super::plastic_synapses_tests::{add_area, add_area_with, fire, new_engine, run_burst, Fiq};
-use burst_basis::connectome_reshaping::ConnectomeReshapeStepMemoryReplayAdd;
-use burst_basis::neuron_io::{BurstEngineNeuronIo, NeuronSignal};
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
-use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::burst_basis::connectome_reshaping::ConnectomeReshapeStepMemoryReplayAdd;
+use crate::burst_basis::neuron_io::{BurstEngineNeuronIo, NeuronSignal};
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
+use crate::basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -92,7 +92,7 @@ fn play_with(recorded: &Recorded, way: Way) -> Vec<(usize, f32)> {
 }
 
 fn recordings() -> Vec<Recorded> {
-    serde_json::from_str(include_str!("../../../tests/data/twins-that-hold-charge.json")).unwrap()
+    serde_json::from_str(include_str!("../../../../crates/feagi-connectome/connectome-burst/burst-cpu/tests/data/twins-that-hold-charge.json")).unwrap()
 }
 
 /// What the engine does otherwise than the previous one, which sets a replay beside the neuron: the charge and the input stay, a neuron

@@ -5,11 +5,11 @@
 //! Whether the body may move at a time is worked out from that time when asked, so a program that stands still runs out
 //! of the permission by itself
 
-use crate::frames::is_newer;
+use crate::feagi_agent_loop::frames::is_newer;
 use core::sync::atomic::{AtomicBool, Ordering};
 use core::time::Duration;
 
-use crate::frames::BURSTS_AFTER_PAUSE;
+use crate::feagi_agent_loop::frames::BURSTS_AFTER_PAUSE;
 
 /// How many send times are remembered
 const SENT_REMEMBERED: usize = 16;
@@ -290,7 +290,7 @@ mod tests {
     /// arrives, says so after 100 ms and then every 100 ms, and bursts at once when it ends. Gives how long the body
     /// could move from `cut`, the time from which nothing reaches FEAGI, or if it ever stopped
     fn run(period: u64, motor_every: u64, phase: u64, pause: (u64, u64), cut: u64, late: u64) -> Option<u64> {
-        let limit = ms(u64::from(crate::frames::max_data_age_ms(period as u32 * 1000)).min(450));
+        let limit = ms(u64::from(crate::feagi_agent_loop::frames::max_data_age_ms(period as u32 * 1000)).min(450));
         let (mut motion, mut received, mut used) = (Motion::new(), 0, 0);
         let (mut sent, mut since_resume, mut says, mut bursts) = (0, 0, 0, 0u32);
         let mut next_burst = period;

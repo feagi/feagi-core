@@ -1,18 +1,18 @@
-use crate::neuron_model_dynamics::{add_signals, CPUParallelNeuronDynamics, NeuronCPUAreaState, NeuronCPUParallelDynamics};
-use crate::shared_structs::NeuronRandom;
-use crate::modulator_dynamics::ModulatorList;
-use burst_basis::neuron_io::NeuronSignal;
-use connectome_basis::neuron_layout::NeuronLayoutOf;
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::spike_train::SpikeTrain;
-use connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantKind;
-use connectome_basis::neuron_models::neuron_models::exclusive_death::NMExclusiveDeathTrait;
-use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
-use feagi_basis::BurstDelta;
-use connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_16::NMExclusiveDeathQuantFloat16;
-use connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_bfloat_16::NMExclusiveDeathQuantBFloat16;
-use connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_32::NMExclusiveDeathQuantFloat32;
-use connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_64::NMExclusiveDeathQuantFloat64;
+use crate::burst_cpu::neuron_model_dynamics::{add_signals, CPUParallelNeuronDynamics, NeuronCPUAreaState, NeuronCPUParallelDynamics};
+use crate::burst_cpu::shared_structs::NeuronRandom;
+use crate::burst_cpu::modulator_dynamics::ModulatorList;
+use crate::burst_basis::neuron_io::NeuronSignal;
+use crate::connectome_basis::neuron_layout::NeuronLayoutOf;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::spike_train::SpikeTrain;
+use crate::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantKind;
+use crate::connectome_basis::neuron_models::neuron_models::exclusive_death::NMExclusiveDeathTrait;
+use crate::basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
+use crate::basis::BurstDelta;
+use crate::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_16::NMExclusiveDeathQuantFloat16;
+use crate::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_bfloat_16::NMExclusiveDeathQuantBFloat16;
+use crate::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_32::NMExclusiveDeathQuantFloat32;
+use crate::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_64::NMExclusiveDeathQuantFloat64;
 
 impl NeuronCPUAreaState for NMExclusiveDeathQuantFloat16 {
     type AreaState = ();

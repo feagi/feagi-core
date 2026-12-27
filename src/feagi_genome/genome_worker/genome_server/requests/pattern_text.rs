@@ -1,12 +1,12 @@
 //! Pattern rule JSON and old genome format (also used by the migrator): each axis a number or text like `"?+1"` or `"1..98"`.
 //! JSON only, as postcard can't tell a number from a text.
 
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::pattern::{
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::pattern::{
     ConnectivityRulePatternPair, ConnectivityRulePatternParameters, PatternElementValue,
 };
 use serde::{Deserialize, Serialize};
-use crate::basis::cortical_mapping::MappingEnd;
-use crate::genome_worker::genome_server::requests::unread::Unread;
+use crate::feagi_genome::basis::cortical_mapping::MappingEnd;
+use crate::feagi_genome::genome_worker::genome_server::requests::unread::Unread;
 
 /// The pairs of patterns of a rule: `[[source x, y, z], [destination x, y, z]]` each
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

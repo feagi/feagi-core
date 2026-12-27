@@ -1,15 +1,15 @@
 //! Putting areas to rest while the brain runs: ordinary areas lose what they hold, memory areas their memories
 
 use super::*;
-use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{ConnectomeEditAreaReset, ConnectomeEditResultantAreaReset};
-use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
+use crate::feagi_genome::basis::cortical_area::processing::memory::CSTProcessingMemory;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::feagi_connectome::connectome_burst::burst_basis::connectome_editing::{ConnectomeEditAreaReset, ConnectomeEditResultantAreaReset};
+use crate::feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
     ConnectomeReshapeResultantMemoriesForget, ConnectomeReshapeStepMemoriesForget, ConnectomeReshapeStepResultantEnum,
 };
 
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum AreaResetError<FIQ: FeagiIndexQuantization> {
+pub(in crate::feagi_genome) enum AreaResetError<FIQ: FeagiIndexQuantization> {
     #[error("Cortical area of ID {0} does not exist")]
     CorticalAreaNotFound(CorticalIdentifier),
     #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
@@ -21,7 +21,7 @@ pub(crate) enum AreaResetError<FIQ: FeagiIndexQuantization> {
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// Resets the areas in one pause, and gives for each how many neurons were put to rest, or memories forgotten. All areas are looked up
     /// first. If a step fails after that, the areas already reset stay reset, and the log names them and the rest
-    pub(crate) async fn reset_areas(&mut self, areas: &[CorticalIdentifier]) -> Result<Vec<u64>, AreaResetError<FIQ>> {
+    pub(in crate::feagi_genome) async fn reset_areas(&mut self, areas: &[CorticalIdentifier]) -> Result<Vec<u64>, AreaResetError<FIQ>> {
         if self.is_engine_damaged {
             return Err(AreaResetError::EngineDamaged);
         }

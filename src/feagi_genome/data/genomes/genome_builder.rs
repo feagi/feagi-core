@@ -1,65 +1,65 @@
-use crate::basis::brain_region::{BrainRegionAncestryID, BrainRegionID};
-use crate::basis::brain_region_ports::RegionPorts;
-use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
-use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInnerEncoder;
-use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierParseError};
-use crate::basis::cortical_area::foundation::power::CSTFoundationPower;
-use crate::basis::cortical_area::motor::unit_area::CSTMotorUnitArea;
-use crate::basis::cortical_area::sensor::unit_area::CSTSensorUnitArea;
-use crate::basis::cortical_area::processing::memory::{prepare_new_memory_area, CSTProcessingMemory, MemoryAreaProblem};
-use crate::basis::cortical_area::{
+use crate::feagi_genome::basis::brain_region::{BrainRegionAncestryID, BrainRegionID};
+use crate::feagi_genome::basis::brain_region_ports::RegionPorts;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInnerEncoder;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierParseError};
+use crate::feagi_genome::basis::cortical_area::foundation::power::CSTFoundationPower;
+use crate::feagi_genome::basis::cortical_area::motor::unit_area::CSTMotorUnitArea;
+use crate::feagi_genome::basis::cortical_area::sensor::unit_area::CSTSensorUnitArea;
+use crate::feagi_genome::basis::cortical_area::processing::memory::{prepare_new_memory_area, CSTProcessingMemory, MemoryAreaProblem};
+use crate::feagi_genome::basis::cortical_area::{
     CSTNeurogenesisTag, CorticalAllowedRegions, CorticalSubType, CorticalSubTypeLayoutDefault, CorticalTypedEnum, CorticalTypedSpawningRequest, CorticalTypedStorageOrGenerator,
 };
-use crate::basis::cortical_unit::{new_area, AreaCoding, CorticalUnitSpawnRequest, CorticalUnitSpawnResponse, RequestError, Unit, UnitArea, UnitAreaRole, MAX_AREAS};
-use crate::basis::cortical_mapping::learned_mapping::{CorticalMappingLearnedMapping, CorticalMappingLearnedMappingIdentifier};
-use crate::basis::cortical_mapping::memory_input::{CorticalMappingMemoryInput, CorticalMappingMemoryInputIdentifier};
-use crate::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
-use crate::basis::modulator::ModulatorID;
-use crate::data::containers::modulator::{acts_on_mappings, check_modulator_list, ModulatorContainer, ModulatorListError};
+use crate::feagi_genome::basis::cortical_unit::{new_area, AreaCoding, CorticalUnitSpawnRequest, CorticalUnitSpawnResponse, RequestError, Unit, UnitArea, UnitAreaRole, MAX_AREAS};
+use crate::feagi_genome::basis::cortical_mapping::learned_mapping::{CorticalMappingLearnedMapping, CorticalMappingLearnedMappingIdentifier};
+use crate::feagi_genome::basis::cortical_mapping::memory_input::{CorticalMappingMemoryInput, CorticalMappingMemoryInputIdentifier};
+use crate::feagi_genome::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
+use crate::feagi_genome::basis::modulator::ModulatorID;
+use crate::feagi_genome::data::containers::modulator::{acts_on_mappings, check_modulator_list, ModulatorContainer, ModulatorListError};
 use core::num::NonZeroU32;
-use feagi_connectome::connectome_basis::modulation::{ModulatorKind, ModulatorSettings};
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::{feagi_legacy, feagi_legacy_memory};
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{plastic_generator_parameters, SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticPropertiesError};
-use feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::replay::MOST_REPLAY_TWINS;
-use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{
+use crate::feagi_connectome::connectome_basis::modulation::{ModulatorKind, ModulatorSettings};
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::{feagi_legacy, feagi_legacy_memory};
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{plastic_generator_parameters, SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticPropertiesError};
+use crate::feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::replay::MOST_REPLAY_TWINS;
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{
     add_innate_connectivity_rules, ConnectivityRuleMapperUserDefined, ConnectivityRuleMappingContainerEnum,
 };
-use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleIdentifier, UserDefinedConnectivityRuleID};
-use crate::data::containers::brain_region::{
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleIdentifier, UserDefinedConnectivityRuleID};
+use crate::feagi_genome::data::containers::brain_region::{
     BrainRegionContainer, BrainRegionContainerUniversal, BrainRegionHierarchyContextInner, BrainRegionHierarchyContextRoot,
 };
-use crate::data::containers::cortical_area::CorticalAreaContainer;
-use crate::data::containers::{GenomeObjectCoordinate3D, GenomeObjectMetadata, GenomeObjectPositioning};
-use crate::data::genomes::storage::sealed::{GenesisDensity, GenesisDensityGeneratorOnly, GenesisDensityStorageOrGenerator};
-use crate::data::genomes::port_refresh::{self, AreaToRefresh, RegionToRefresh};
-use crate::data::genomes::storage::GenomeStorage;
-use feagi_basis::collections::spatial::integer_signed::SignedIntegerSpatial;
-use feagi_basis::target_frequency::TargetFrequency;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMCorticalPropertiesTag, NMNeurogenesisStorageOrGeneratorTag};
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_genome::data::containers::cortical_area::CorticalAreaContainer;
+use crate::feagi_genome::data::containers::{GenomeObjectCoordinate3D, GenomeObjectMetadata, GenomeObjectPositioning};
+use crate::feagi_genome::data::genomes::storage::sealed::{GenesisDensity, GenesisDensityGeneratorOnly, GenesisDensityStorageOrGenerator};
+use crate::feagi_genome::data::genomes::port_refresh::{self, AreaToRefresh, RegionToRefresh};
+use crate::feagi_genome::data::genomes::storage::GenomeStorage;
+use crate::basis::collections::spatial::integer_signed::SignedIntegerSpatial;
+use crate::basis::target_frequency::TargetFrequency;
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMCorticalPropertiesTag, NMNeurogenesisStorageOrGeneratorTag};
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use std::collections::{HashMap, HashSet};
-use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::single_voxel_map::{ConnectivityRuleMapperSingleVoxelMap, ConnectivityRuleSingleVoxelMapParameters};
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{LeakRegulationError, LeakRegulationSettings};
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMEnum;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
-use feagi_basis::prelude::QuantizedDecimalTrait;
-use feagi_basis::neurons::CorticalAreaNeuronPotential;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag;
-use crate::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
-use crate::basis::cortical_mapping::voxel_to_voxel::{CorticalMappingVoxelToVoxelIdentifier, MappingEntryID};
-use crate::basis::cortical_mapping::voxel_to_voxel::container::{CorticalMappingEntryContainer, CorticalMappingVoxelToVoxelContainer};
+use crate::basis::voxels::CorticalAreaVoxelCoordinates;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::single_voxel_map::{ConnectivityRuleMapperSingleVoxelMap, ConnectivityRuleSingleVoxelMapParameters};
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{LeakRegulationError, LeakRegulationSettings};
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::NMEnum;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
+use crate::basis::prelude::QuantizedDecimalTrait;
+use crate::basis::neurons::CorticalAreaNeuronPotential;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag;
+use crate::feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::{CorticalMappingVoxelToVoxelIdentifier, MappingEntryID};
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::container::{CorticalMappingEntryContainer, CorticalMappingVoxelToVoxelContainer};
 
 /// This struct builds genomes. Useful for defining standard launch genomes in code
 /// or as an endpoint for a genome migration tool. Start here
@@ -364,7 +364,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
 
     /// Adds an area with or without the facts of a unit area. The one way in for areas of a given ID,
     /// including those read from a file, except for the area a modulator made to be its driver
-    pub(crate) fn add_area(
+    pub(in crate::feagi_genome) fn add_area(
         &mut self,
         metadata: GenomeObjectMetadata,
         positioning: GenomeObjectPositioning,
@@ -937,7 +937,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
 
     //region Internal
     
-    pub(crate) fn export_as_storage_genome<Density: GenesisDensity>(self) -> GenomeStorage<FIQ, Density> {
+    pub(in crate::feagi_genome) fn export_as_storage_genome<Density: GenesisDensity>(self) -> GenomeStorage<FIQ, Density> {
         let mut cortical_areas = HashMap::new();
         for (cortical_id, area) in self.cortical_areas {
             let mut container = CorticalAreaContainer::new(
@@ -1173,7 +1173,7 @@ pub enum GenomeBuilderError {
 }
 
 /// The kinds of modulators an area can list, which its neuron model says
-pub(crate) fn modulator_kinds_of_area(id: &CorticalIdentifier, properties: &NMEnum<NMCorticalPropertiesTag>) -> &'static [ModulatorKind] {
+pub(in crate::feagi_genome) fn modulator_kinds_of_area(id: &CorticalIdentifier, properties: &NMEnum<NMCorticalPropertiesTag>) -> &'static [ModulatorKind] {
     if CSTProcessingMemory::owns_cortical_identifier(id) {
         return feagi_legacy_memory::MODULATOR_KINDS;
     }
@@ -1208,7 +1208,7 @@ fn is_plain_modulator_driver<FIQ: FeagiIndexQuantization>(neurogenesis: &Cortica
 }
 
 /// Whether a neuron with these properties has no rest, limit or pause, which for the driver of a modulator belong to the modulator
-pub(crate) fn has_no_timing_of_its_own(properties: &NMEnum<NMCorticalPropertiesTag>) -> bool {
+pub(in crate::feagi_genome) fn has_no_timing_of_its_own(properties: &NMEnum<NMCorticalPropertiesTag>) -> bool {
     let NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(properties)) = properties else { return false };
     let properties = &properties.cortical_properties;
     properties.consecutive_fire_count_max == 0 && properties.snooze_period.quant_to_f32() == 0.0 && properties.refractory_period.quant_to_f32() == 0.0
@@ -1219,7 +1219,7 @@ fn unit_area_place_taken(unit_area: &UnitArea) -> GenomeBuilderError {
 }
 
 /// If two layouts are of the same kind and size
-pub(crate) fn is_same_layout<FIQ: FeagiIndexQuantization>(first: &CorticalLayoutContextEnum<FIQ>, second: &CorticalLayoutContextEnum<FIQ>) -> bool {
+pub(in crate::feagi_genome) fn is_same_layout<FIQ: FeagiIndexQuantization>(first: &CorticalLayoutContextEnum<FIQ>, second: &CorticalLayoutContextEnum<FIQ>) -> bool {
     match (first, second) {
         (CorticalLayoutContextEnum::Linear(first), CorticalLayoutContextEnum::Linear(second)) => first == second,
         (CorticalLayoutContextEnum::Voxel(first), CorticalLayoutContextEnum::Voxel(second)) => first == second,
@@ -1283,6 +1283,6 @@ impl BrainRegionIDBuilder {
 }
 
 #[cfg(test)]
-pub(crate) mod tests;
+pub(in crate::feagi_genome) mod tests;
 #[cfg(test)]
 mod modulator_tests;

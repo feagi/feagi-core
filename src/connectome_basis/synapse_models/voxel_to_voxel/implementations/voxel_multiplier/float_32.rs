@@ -1,9 +1,9 @@
-use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
-use crate::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{SMV2VMultiplierDataAxonBundleProperties, SMV2VMultiplierDefinition, SMV2VMultiplierQuantDefinition, SMV2VMultiplierQuantEnum, V2VMultiplier};
-use crate::synapse_models::voxel_to_voxel::payload_tag::SMV2VDataTag;
-use crate::synapse_models::voxel_to_voxel::synaptogenesis::generator::{VoxelToVoxelSynaptogenesisGenerator, VoxelToVoxelSynaptogenesisGeneratorParameters};
-use crate::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{SMV2VMultiplierDataAxonBundleProperties, SMV2VMultiplierDefinition, SMV2VMultiplierQuantDefinition, SMV2VMultiplierQuantEnum, V2VMultiplier};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMV2VDataTag;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::{VoxelToVoxelSynaptogenesisGenerator, VoxelToVoxelSynaptogenesisGeneratorParameters};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
 
 #[derive(Clone, Copy, PartialEq, Debug, Eq, Hash, ::serde::Serialize, ::serde::Deserialize)]
 pub struct SMV2VMultiplierFloat32Definition;

@@ -1,8 +1,8 @@
 //! Which of the two ID layouts a genome uses, decided from all its sensor and motor IDs together.
 
-use crate::io_ids::{IdLayout, unit_from_code};
+use crate::migrator_legacy_v7::io_ids::{IdLayout, unit_from_code};
 use core::fmt;
-use feagi_io_units::Unit;
+use crate::feagi_io_units::Unit;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The length of an old ID
@@ -169,7 +169,7 @@ fn missing_areas(ids: &[[u8; ID_BYTES]], layout: IdLayout) -> Option<usize> {
 /// Whether this area of the unit ever had this coding. The speed and position areas of a servo were
 /// signed once, and its first area could be incremental. Units not named here say nothing by their coding
 fn area_can_have(unit: Option<Unit>, area: u8, coding: u8, incremental: bool) -> bool {
-    use feagi_io_units::{MotorUnit, SensorUnit};
+    use crate::feagi_io_units::{MotorUnit, SensorUnit};
     match unit {
         Some(Unit::Motor(MotorUnit::PositionalServo)) => {
             let either_sign = coding == UNSIGNED_PERCENTAGE || coding == SIGNED_PERCENTAGE;

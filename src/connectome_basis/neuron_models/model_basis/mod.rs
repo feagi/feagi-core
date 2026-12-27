@@ -1,9 +1,9 @@
-use crate::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisByGenerator;
-use crate::neuron_layout::NeuronLayoutTag;
-use crate::quantization_levels::FeagiIndexQuantization;
-use crate::quantization_levels::MembranePotentialQuantization;
-use crate::neuron_models::neuron_models::{NMEnum, NeuronModelEnumConversionError};
-use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
+use crate::connectome_basis::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisByGenerator;
+use crate::connectome_basis::neuron_layout::NeuronLayoutTag;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::quantization_levels::MembranePotentialQuantization;
+use crate::connectome_basis::neuron_models::neuron_models::{NMEnum, NeuronModelEnumConversionError};
+use crate::basis::neurons::CorticalAreaNeuronLocalIndex;
 use model_data::{
     CorticalDataInternalSpecification, CorticalDataPropertiesSpecification, CorticalDataScratchSpecification, CorticalDataVarianceSpecification,
     NeuronDataInternalSpecification, NeuronDataScratchSpecification, NeuronDataVarianceSpecification,
@@ -138,7 +138,7 @@ pub trait NeuronModel: MembranePotentialQuantization {
 }
 
 pub mod wrapped_indexing {
-    use feagi_basis::create_wrapped_quantized_unsigned_integer;
+    use crate::basis::create_wrapped_quantized_unsigned_integer;
 
     create_wrapped_quantized_unsigned_integer!(
         /// Represents the index of a cortical area within a burst engine

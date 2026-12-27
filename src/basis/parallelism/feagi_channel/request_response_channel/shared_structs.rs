@@ -1,11 +1,11 @@
-use crate::parallelism::feagi_channel::recycling::Recyclable;
+use crate::basis::parallelism::feagi_channel::recycling::Recyclable;
 
 /// Contents of one request channel slot
 pub struct RequestSlot<Request, ReplySender> {
-    pub(crate) sequence: u32,
-    pub(crate) request: Request,
+    pub(in crate::basis) sequence: u32,
+    pub(in crate::basis) request: Request,
     /// `None` when the slot is recycled, or once the responder has taken it
-    pub(crate) reply_sender: Option<ReplySender>,
+    pub(in crate::basis) reply_sender: Option<ReplySender>,
 }
 
 impl<Request: Recyclable, ReplySender> Recyclable for RequestSlot<Request, ReplySender> {
@@ -32,9 +32,9 @@ pub enum ReplyStatus {
 
 /// Contents of one reply channel slot
 pub struct ReplySlot<Response> {
-    pub(crate) sequence: u32,
-    pub(crate) status: ReplyStatus,
-    pub(crate) response: Response,
+    pub(in crate::basis) sequence: u32,
+    pub(in crate::basis) status: ReplyStatus,
+    pub(in crate::basis) response: Response,
 }
 
 impl<Response: Recyclable> Recyclable for ReplySlot<Response> {

@@ -1,4 +1,4 @@
-use feagi_basis::feagi_id::feagi_id;
+use crate::basis::feagi_id::feagi_id;
 
 pub const NUMBER_OF_BYTES_NODE_ID: usize = 8;
 

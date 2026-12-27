@@ -1,14 +1,14 @@
 //! The firing phase, right after neuron dynamics: visualization, spike trains and area activity, in groups of 32 neurons of one area.
 //! Spike trains are kept only for areas that asked, in whole words of 32 bursts, as far back as the longest ask.
 
-use crate::shared_structs::PerNeuronUbiquitousFlags;
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex};
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::spike_train::{SpikeTrain, BURSTS_PER_WORD as WORD_BURSTS};
-use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
-use feagi_basis::create_wrapped_quantized_unsigned_integer;
-use feagi_basis::prelude::{QuantizedElementBase, QuantizedUnsignedIntegerTrait};
-use feagi_basis::quantization::quantizable::QuantizedUnsignedIntegerUnwrappedTrait;
+use crate::burst_cpu::shared_structs::PerNeuronUbiquitousFlags;
+use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex};
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::spike_train::{SpikeTrain, BURSTS_PER_WORD as WORD_BURSTS};
+use crate::basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
+use crate::basis::create_wrapped_quantized_unsigned_integer;
+use crate::basis::prelude::{QuantizedElementBase, QuantizedUnsignedIntegerTrait};
+use crate::basis::quantization::quantizable::QuantizedUnsignedIntegerUnwrappedTrait;
 use rayon::iter::{IndexedParallelIterator, IntoParallelRefIterator, ParallelIterator};
 use rayon::slice::{ParallelSlice, ParallelSliceMut};
 
@@ -424,7 +424,7 @@ impl<'a> AreaFires<'a> {
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod tests {
     use super::*;
-    use connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
+    use crate::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
 
     type FIQ = FeagiIndexQuantizationLegacy;
 

@@ -1,48 +1,48 @@
 //! Converts old areas by their id. All settings of custom areas are written out, as the cores' defaults differ.
 
-use crate::constants::*;
-use crate::skip_reason::SkipReason;
-use crate::input::{AreaV7, Lenient, read, read_text};
-use crate::io_ids::{IdLayout, LegacyIdError, unit_area_from_id};
-use feagi_genome::basis::cortical_area::motor::unit_area::CSTMotorUnitArea;
-use feagi_genome::basis::cortical_area::sensor::unit_area::CSTSensorUnitArea;
-use feagi_io_units::{UnitArea, UnitAreaRole};
-use crate::leak::{ConvertedLeak, convert_leak};
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::LeakRegulationSettings;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use crate::migrator_legacy_v7::constants::*;
+use crate::migrator_legacy_v7::skip_reason::SkipReason;
+use crate::migrator_legacy_v7::input::{AreaV7, Lenient, read, read_text};
+use crate::migrator_legacy_v7::io_ids::{IdLayout, LegacyIdError, unit_area_from_id};
+use crate::feagi_genome::basis::cortical_area::motor::unit_area::CSTMotorUnitArea;
+use crate::feagi_genome::basis::cortical_area::sensor::unit_area::CSTSensorUnitArea;
+use crate::feagi_io_units::{UnitArea, UnitAreaRole};
+use crate::migrator_legacy_v7::leak::{ConvertedLeak, convert_leak};
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::LeakRegulationSettings;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use core::num::{NonZeroU16, NonZeroU32};
-use feagi_basis::neurons::CorticalAreaNeuronCount;
-use feagi_connectome::connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::NMFeagiLegacyMemoryDataCorticalVariance;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::{wrapped as memory_wrapped, NMFeagiLegacyMemoryDataCorticalProperties, NMFeagiLegacyMemoryTrait};
-use feagi_genome::basis::cortical_area::CorticalSubType;
-use feagi_genome::basis::cortical_area::processing::memory::{CSTProcessingMemory, MEMORIES_OF_AN_UNCAPPED_AREA};
-use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
-use feagi_basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait;
+use crate::basis::neurons::CorticalAreaNeuronCount;
+use crate::feagi_connectome::connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::NMFeagiLegacyMemoryDataCorticalVariance;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::{wrapped as memory_wrapped, NMFeagiLegacyMemoryDataCorticalProperties, NMFeagiLegacyMemoryTrait};
+use crate::feagi_genome::basis::cortical_area::CorticalSubType;
+use crate::feagi_genome::basis::cortical_area::processing::memory::{CSTProcessingMemory, MEMORIES_OF_AN_UNCAPPED_AREA};
+use crate::basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
+use crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
-use feagi_basis::collections::spatial::integer_signed::SignedIntegerSpatial;
-use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
-use feagi_basis::neurons::{CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
-use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::{
+use crate::basis::collections::spatial::integer_signed::SignedIntegerSpatial;
+use crate::basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
+use crate::basis::neurons::{CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
+use crate::feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::{
     NMExclusivePowerDataCorticalInternal, NMExclusivePowerDataCorticalProperties, NMExclusivePowerDataCorticalVariance,
     NMExclusivePowerDataNeuronInternal,
 };
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::{
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::{
     NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyDataCorticalVariance, NMFeagiLegacyDataNeuronInternal,
 };
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
 use feagi_evolutionary::units::excitability_fraction;
-use feagi_genome::basis::cortical_area::foundation::power::CSTFoundationPower;
-use feagi_genome::basis::cortical_area::foundation::signal::{CSTFoundationSignal, CoreSignal};
-use feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
-use feagi_genome::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
-use feagi_genome::basis::cortical_area::{CorticalSubTypeNM, CorticalTypedStorageOrGenerator};
-use feagi_genome::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
+use crate::feagi_genome::basis::cortical_area::foundation::power::CSTFoundationPower;
+use crate::feagi_genome::basis::cortical_area::foundation::signal::{CSTFoundationSignal, CoreSignal};
+use crate::feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
+use crate::feagi_genome::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
+use crate::feagi_genome::basis::cortical_area::{CorticalSubTypeNM, CorticalTypedStorageOrGenerator};
+use crate::feagi_genome::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
 use serde::Serialize;
 
 //region Kind

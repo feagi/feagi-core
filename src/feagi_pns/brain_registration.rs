@@ -1,11 +1,11 @@
 //! Brain side of registration. Routes registration queries arriving on the program's zenoh worker to
 //! a callback, without a worker of its own
 
-use crate::registration::{registration_key, AgentRegistrationReply, AgentRegistrationRequest};
-use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelReceiver;
-use feagi_interop::node::feagi_node_id::FeagiNodeID;
-use feagi_interop::transport::zenoh::zenoh_worker_builder::{ZenohStdWorker, ZenohWorkerRequests};
-use feagi_interop::transport::zenoh::zenoh_worker_requests::{ZenohIncomingQuery, ZenohReceiver, ZenohWorkerRequestError};
+use crate::feagi_pns::registration::{registration_key, AgentRegistrationReply, AgentRegistrationRequest};
+use crate::basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelReceiver;
+use crate::feagi_interop::node::feagi_node_id::FeagiNodeID;
+use crate::feagi_interop::transport::zenoh::zenoh_worker_builder::{ZenohStdWorker, ZenohWorkerRequests};
+use crate::feagi_interop::transport::zenoh::zenoh_worker_requests::{ZenohIncomingQuery, ZenohReceiver, ZenohWorkerRequestError};
 
 pub struct BrainRegistrationRouter {
     queries: ZenohReceiver<ZenohIncomingQuery>,

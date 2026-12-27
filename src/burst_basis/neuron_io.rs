@@ -1,17 +1,17 @@
 //! Input into neurons from outside of the brain, such as from sensors, and the firing of chosen cortical areas
 //! back out, such as to motors. What the neurons stand for is known by whatever is on the other end, not here
 
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
+use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::basis::neurons::CorticalAreaNeuronLocalIndex;
 #[cfg(feature = "alloc")]
 use alloc::vec::Vec;
 #[cfg(feature = "alloc")]
-use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelBuilder;
+use crate::basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelBuilder;
 #[cfg(feature = "alloc")]
-use feagi_basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
+use crate::basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
 #[cfg(feature = "alloc")]
-use feagi_basis::parallelism::feagi_channel::recycling::Recyclable;
+use crate::basis::parallelism::feagi_channel::recycling::Recyclable;
 
 /// A neuron of a cortical area, and the potential it gets
 #[derive(Debug, PartialEq)]

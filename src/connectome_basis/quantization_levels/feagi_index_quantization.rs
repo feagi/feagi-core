@@ -1,7 +1,7 @@
 use core::hash::Hash;
 use serde::{Deserialize, Serialize};
-use feagi_basis::prelude::{QuantizedUnsignedIntegerTrait, QuantizedUnsignedIntegerUnwrappedTrait};
-use feagi_basis::feagi_basis_proc_common::enum_leveled_builder;
+use crate::basis::prelude::{QuantizedUnsignedIntegerTrait, QuantizedUnsignedIntegerUnwrappedTrait};
+use crate::basis::feagi_basis_proc_common::enum_leveled_builder;
 
 /// The quantization level that is for structures that must be of the same quantization across
 /// all burst engines in the Neural Processing Unit

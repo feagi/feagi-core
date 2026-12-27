@@ -3,22 +3,22 @@
 use super::modulators::LeftOut;
 use super::BoardRuleError;
 use super::*;
-use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
-use crate::basis::cortical_area::CorticalSubType;
-use crate::data::containers::modulator::ModulatorListError;
-use crate::data::containers::modulator::acts_on_mappings;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
+use crate::feagi_genome::basis::cortical_area::processing::memory::CSTProcessingMemory;
+use crate::feagi_genome::basis::cortical_area::CorticalSubType;
+use crate::feagi_genome::data::containers::modulator::ModulatorListError;
+use crate::feagi_genome::data::containers::modulator::acts_on_mappings;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
     plastic_generator_parameters, SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticPropertiesError, SMV2VPlasticQuantEnum,
 };
-use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
+use crate::feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
     ConnectomeReshapeStepLearnedMappingRemove, ConnectomeReshapeStepLearnedMappingSettingsReplace,
 };
 
 /// Why a learned mapping could not be made or changed. None of these changed anything, except that `Connectome` may be a connectome that
 /// failed on the way
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum SetLearnedMappingError<FIQ: FeagiIndexQuantization> {
+pub(in crate::feagi_genome) enum SetLearnedMappingError<FIQ: FeagiIndexQuantization> {
     #[error("Cortical area of ID {0} does not exist")]
     CorticalAreaNotFound(CorticalIdentifier),
     #[error(transparent)]
@@ -39,14 +39,14 @@ pub(crate) enum SetLearnedMappingError<FIQ: FeagiIndexQuantization> {
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
-    pub(crate) fn learned_mapping(&self, source: CorticalIdentifier, destination: CorticalIdentifier) -> Option<&CorticalMappingLearnedMapping> {
+    pub(in crate::feagi_genome) fn learned_mapping(&self, source: CorticalIdentifier, destination: CorticalIdentifier) -> Option<&CorticalMappingLearnedMapping> {
         self.learned_mappings
             .get(&CorticalMappingLearnedMappingIdentifier { source, destination })
     }
 
     /// Creates a learned mapping (default limit, `is_associative` set) or updates its settings, keeping links, limit and freeze; equal is a no-op.
     /// Pauses and resumes the connectome.
-    pub(crate) async fn set_learned_mapping(
+    pub(in crate::feagi_genome) async fn set_learned_mapping(
         &mut self,
         source: CorticalIdentifier,
         destination: CorticalIdentifier,
@@ -148,7 +148,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// Removes a learned mapping with every link it made. A pair without one is left as it is. The connectome is paused for the edit, and
     /// resumed at the end
-    pub(crate) async fn remove_learned_mapping(
+    pub(in crate::feagi_genome) async fn remove_learned_mapping(
         &mut self,
         source: CorticalIdentifier,
         destination: CorticalIdentifier,

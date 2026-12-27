@@ -18,7 +18,7 @@ pub trait FeagiMessagePath: 'static {
     /// Every element of the path in order, starting with the category's base path. The same
     /// path as `FULL_MESSAGE_PATH`, as a slice that can be walked without knowing its types
     /// (documentation, such as open-api)
-    const PATH_ELEMENTS: &'static [crate::feagi_message::feagi_message_description::FeagiMessagePathElementDescription];
+    const PATH_ELEMENTS: &'static [crate::basis::feagi_message::feagi_message_description::FeagiMessagePathElementDescription];
 
     /// The flat tuple representation of the path once configurables are applied: &'static str
     /// for static path components and configurable values, and `MessagePathSlotElement` for the
@@ -49,7 +49,7 @@ pub fn write_wildcard_message_path<Path: FeagiMessagePath, W: core::fmt::Write>(
     configurables: &Path::Configurables,
     out: &mut W,
 ) -> core::fmt::Result {
-    use crate::feagi_message::feagi_message_description::FeagiMessagePathElementDescription;
+    use crate::basis::feagi_message::feagi_message_description::FeagiMessagePathElementDescription;
     use configurables::FeagiMessagePathConfigurables;
 
     for (index, element) in Path::PATH_ELEMENTS.iter().enumerate() {
@@ -148,7 +148,7 @@ pub mod parameters {
     /// a parameter.
     pub trait FeagiMessagePathParameterElement: core::str::FromStr + core::fmt::Debug + serde::Serialize + serde::de::DeserializeOwned {
         /// How this parameter is described in documentation (open-api)
-        const KIND: crate::feagi_message::feagi_message_description::FeagiFieldKind;
+        const KIND: crate::basis::feagi_message::feagi_message_description::FeagiFieldKind;
 
         /// Writes this parameter as its path segment. What is written must parse back into the
         /// same value through `FromStr`
@@ -160,8 +160,8 @@ pub mod parameters {
         ($kind:ident: $($element_type:ty),*) => {
             $(
                 impl FeagiMessagePathParameterElement for $element_type {
-                    const KIND: crate::feagi_message::feagi_message_description::FeagiFieldKind =
-                        crate::feagi_message::feagi_message_description::FeagiFieldKind::$kind;
+                    const KIND: crate::basis::feagi_message::feagi_message_description::FeagiFieldKind =
+                        crate::basis::feagi_message::feagi_message_description::FeagiFieldKind::$kind;
 
                     fn write_path_segment<W: core::fmt::Write>(&self, out: &mut W) -> core::fmt::Result {
                         write!(out, "{self}")
@@ -178,8 +178,8 @@ pub mod parameters {
 
     #[cfg(feature = "alloc")]
     impl FeagiMessagePathParameterElement for String {
-        const KIND: crate::feagi_message::feagi_message_description::FeagiFieldKind =
-            crate::feagi_message::feagi_message_description::FeagiFieldKind::String;
+        const KIND: crate::basis::feagi_message::feagi_message_description::FeagiFieldKind =
+            crate::basis::feagi_message::feagi_message_description::FeagiFieldKind::String;
 
         fn write_path_segment<W: core::fmt::Write>(&self, out: &mut W) -> core::fmt::Result {
             out.write_str(self.as_str())

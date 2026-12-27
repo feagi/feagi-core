@@ -2,7 +2,7 @@
 //! fire ledger and sampler configuration of the neural processing loop.
 //! Converted from the old `burst_engine` endpoints (reference only).
 
-use feagi_basis::feagi_basis_proc_common::define_request_message_category;
+use crate::basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;
 
 /// Action for the burst engine control message.

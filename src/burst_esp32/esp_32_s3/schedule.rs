@@ -1,7 +1,7 @@
 //! When the bursts of the burst loop come, by the clock of Embassy
 
 use embassy_time::{Duration, Instant, Timer};
-use feagi_basis::target_frequency::TargetFrequency;
+use crate::basis::target_frequency::TargetFrequency;
 
 pub(super) struct BurstSchedule {
     when_next_burst: Instant,

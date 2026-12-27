@@ -6,21 +6,21 @@ pub mod feagi_simple;
 pub mod feagi_legacy;
 pub mod feagi_legacy_memory;
 
-use crate::neuron_models::model_basis::neurogenesis::NeurogenesisMethod;
+use crate::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisMethod;
 #[cfg(feature = "alloc")]
-use crate::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
-use crate::neuron_layout::{CorticalLayoutContextEnum, NeuronLayoutEnum, NeuronLayoutParameters};
-use crate::neuron_models::model_basis::NeuronModel;
-use crate::neuron_models::model_basis::payload_tag::NMPayloadTag;
+use crate::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
+use crate::connectome_basis::neuron_layout::{CorticalLayoutContextEnum, NeuronLayoutEnum, NeuronLayoutParameters};
+use crate::connectome_basis::neuron_models::model_basis::NeuronModel;
+use crate::connectome_basis::neuron_models::model_basis::payload_tag::NMPayloadTag;
 #[cfg(feature = "alloc")]
-use crate::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag};
+use crate::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag, NMNeurogenesisStorageTag};
 use exclusive_death::quantizations::{NMExclusiveDeathQuantEnum, NMExclusiveDeathQuantKind};
 use exclusive_power::quantizations::{NMExclusivePowerQuantEnum, NMExclusivePowerQuantKind};
 use feagi_advanced::quantizations::{NMFeagiAdvancedQuantEnum, NMFeagiAdvancedQuantKind};
 use feagi_simple::quantizations::{NMFeagiSimpleQuantEnum, NMFeagiSimpleQuantKind};
 use feagi_legacy_memory::quantizations::{NMFeagiLegacyMemoryQuantEnum, NMFeagiLegacyMemoryQuantKind};
-use crate::neuron_models::neuron_models::feagi_legacy::quantizations::{NMFeagiLegacyQuantEnum, NMFeagiLegacyQuantKind};
-use crate::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::{NMFeagiLegacyQuantEnum, NMFeagiLegacyQuantKind};
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
 
 
 /// Describes the neuron model, with a nested enum then describing the quantization

@@ -5,11 +5,11 @@ pub mod data;
 pub mod neurogenesis;
 pub mod quantizations;
 
-use crate::neuron_models::neuron_models::feagi_simple::quantizations::NMFeagiSimpleQuantKind;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::NMFeagiSimpleQuantKind;
 
 pub use data::*;
-use crate::neuron_layout::voxel::NeuronLayoutTagVoxel;
-use crate::neuron_models::model_basis::NeuronModel;
+use crate::connectome_basis::neuron_layout::voxel::NeuronLayoutTagVoxel;
+use crate::connectome_basis::neuron_models::model_basis::NeuronModel;
 
 /// Quantization For the Feagi Simple type
 pub trait NMFeagiSimpleTrait:
@@ -26,5 +26,5 @@ pub trait NMFeagiSimpleTrait:
 >
 {
     #[doc = " For handling timing"]
-    type Period: ::feagi_basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait;
+    type Period: crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait;
 }

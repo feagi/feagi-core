@@ -1,11 +1,11 @@
 //! What an edit of a cortical area accepts: the list programs draw their settings from, and the limits the edit checks. Both come from here,
 //! so that a program that follows the list is never refused for a value
 
-use crate::genome_worker::genome_server::requests::categories::prelude::*;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
 use core::ops::RangeInclusive;
-use feagi_basis::quantization::quantizable::{QuantizedDecimalTrait, QuantizedDecimalUnwrappedTrait};
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::NMFeagiLegacyMemoryTrait;
+use crate::basis::quantization::quantizable::{QuantizedDecimalTrait, QuantizedDecimalUnwrappedTrait};
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::NMFeagiLegacyMemoryTrait;
 
 /// The limits of a part of a whole. Not a percentage
 const FRACTION: RangeInclusive<f64> = 0.0..=1.0;

@@ -13,25 +13,25 @@ impl ZenohConfigurationBuilder {
         Self {building_config: Default::default()}
     }
 
-    #[cfg(feature = "transport_ws")]
+    #[cfg(feature = "zenoh_ws")]
     pub fn set_ws_server_bind(&mut self, socket: SocketAddr) {
         self.building_config.ws_server_bind = Some(socket)
     }
 
-    #[cfg(feature = "transport_ws")]
+    #[cfg(feature = "zenoh_ws")]
     pub fn set_ws_client_target(&mut self, socket: SocketAddr) {
         self.building_config.ws_client_target = Some(socket)
     }
 
     /// Where small boards connect. Nothing protects this link, so bind to this computer only unless the user opens it
-    #[cfg(feature = "transport_udp")]
+    #[cfg(feature = "zenoh_udp")]
     pub fn set_udp_server_bind(&mut self, socket: SocketAddr) {
         self.building_config.udp_server_bind = Some(socket)
     }
 
     /// Large payloads go through shared memory to nodes of this computer that allow it too. Off by default on Linux:
     /// a receiver whose limit for locked memory is under Zenoh's pool loses them without an error (Zenoh issue 2788)
-    #[cfg(feature = "shared_memory")]
+    #[cfg(feature = "zenoh_shm")]
     pub fn set_shared_memory(&mut self, allow_shm: bool) {
         self.building_config.enable_memory_sharing = allow_shm;
     }
@@ -40,7 +40,7 @@ impl ZenohConfigurationBuilder {
     pub fn build(self) -> Result<ZenohConfiguration, ZenohConfigurationError> {
         let config = &self.building_config;
         let nothing_enabled = config.ws_server_bind.is_none() && config.ws_client_target.is_none();
-        #[cfg(feature = "transport_udp")]
+        #[cfg(feature = "zenoh_udp")]
         let nothing_enabled = nothing_enabled && config.udp_server_bind.is_none();
         if nothing_enabled {
             return Err(ZenohConfigurationError::NothingEnabled);
@@ -65,9 +65,9 @@ pub struct ZenohConfiguration {
     /// error later
     ws_server_bind: Option<SocketAddr>,
     ws_client_target: Option<SocketAddr>,
-    #[cfg(feature = "shared_memory")]
+    #[cfg(feature = "zenoh_shm")]
     enable_memory_sharing: bool,
-    #[cfg(feature = "transport_udp")]
+    #[cfg(feature = "zenoh_udp")]
     udp_server_bind: Option<SocketAddr>,
     own_keys: Option<(&'static str, &'static str)>,
 }
@@ -77,9 +77,9 @@ impl Default for ZenohConfiguration {
         Self {
             ws_server_bind: None,
             ws_client_target: None,
-            #[cfg(feature = "shared_memory")]
+            #[cfg(feature = "zenoh_shm")]
             enable_memory_sharing: cfg!(not(target_os = "linux")),
-            #[cfg(feature = "transport_udp")]
+            #[cfg(feature = "zenoh_udp")]
             udp_server_bind: None,
             own_keys: None,
         }
@@ -98,7 +98,7 @@ impl ZenohConfiguration {
     }
 
     /// The socket a UDP server listens on, if enabled
-    #[cfg(feature = "transport_udp")]
+    #[cfg(feature = "zenoh_udp")]
     pub fn udp_server_bind(&self) -> Option<SocketAddr> {
         self.udp_server_bind
     }
@@ -115,7 +115,7 @@ impl ZenohConfiguration {
     }
 
     /// Whether large payloads may go through shared memory
-    #[cfg(feature = "shared_memory")]
+    #[cfg(feature = "zenoh_shm")]
     pub fn shared_memory(&self) -> bool {
         self.enable_memory_sharing
     }
@@ -127,7 +127,7 @@ impl ZenohConfiguration {
 /// As there is a std and no-std zenoh crate that use different config structs, this trait unifies
 /// the usage of our Zenoh Configuration to become the type of struct the zenoh crate enabled
 /// expects
-pub(crate) trait ZenohConfigurationBackend {
+pub(in crate::feagi_interop) trait ZenohConfigurationBackend {
     /// The type of config /  struct the version of the zenoh crate enabled expects
     type BackendType;
     /// Why the backend could not express the configuration

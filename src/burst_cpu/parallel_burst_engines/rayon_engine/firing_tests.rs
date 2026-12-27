@@ -5,9 +5,9 @@ use super::combined_tests::add_memory;
 use super::connectome::RayonVisualizedAreaKind;
 use super::firing::NEURONS_PER_GROUP;
 use super::plastic_synapses_tests::{add_area, new_engine, Area, Engine, Fiq};
-use connectome_basis::spike_train::SpikeTrain;
-use connectome_basis::visualization::BurstVisualizationData;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::connectome_basis::spike_train::SpikeTrain;
+use crate::connectome_basis::visualization::BurstVisualizationData;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
 use std::collections::VecDeque;
 
 /// Sizes around the edges of bytes and of groups
@@ -223,7 +223,7 @@ fn spike_trains_hold_what_fired_on_any_number_of_threads() {
 /// The longest window learning has, 1,024 words, filled to its end: each bit passes every word edge once
 #[test]
 fn the_longest_spike_train_carries_bits_through_all_its_words() {
-    let bursts = usize::from(connectome_basis::synapse_models::plasticity::PlasticityWindow::MAX_BURSTS);
+    let bursts = usize::from(crate::connectome_basis::synapse_models::plasticity::PlasticityWindow::MAX_BURSTS);
     let mut engine = new_engine();
     let area = add_area(&mut engine, 2, 1.0);
     engine.rayon_data.firing.keep_spike_trains(area, 2, bursts);

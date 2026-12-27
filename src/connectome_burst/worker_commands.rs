@@ -1,10 +1,10 @@
-use burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditResultantEnum};
-use burst_basis::multi_engine::{EngineIndexingType};
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_basis::parallelism::feagi_channel::recycling::Recyclable;
+use crate::burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditResultantEnum};
+use crate::burst_basis::multi_engine::{EngineIndexingType};
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::basis::parallelism::feagi_channel::recycling::Recyclable;
 #[cfg(feature = "alloc")]
-use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{FeagiRequesterAlloc, FeagiResponderAlloc};
-use feagi_basis::target_frequency::TargetFrequency;
+use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::{FeagiRequesterAlloc, FeagiResponderAlloc};
+use crate::basis::target_frequency::TargetFrequency;
 
 
 

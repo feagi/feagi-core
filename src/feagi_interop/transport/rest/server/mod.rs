@@ -7,7 +7,10 @@ pub mod error;
 pub mod server_basis;
 pub mod web_page_access;
 
-#[cfg(feature = "open_api_endpoint")]
+#[cfg(feature = "rest_open_api")]
 pub mod open_api_builder;
 #[cfg(feature = "std")]
 pub mod server_std;
+
+#[cfg(feature = "rest_open_api")]
+pub(crate) use open_api_builder::feagi_open_api_json;

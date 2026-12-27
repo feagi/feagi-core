@@ -23,7 +23,7 @@ path = "src/main.rs"
 [features]
 # Runs against a live FEAGI over the network. Off by default, so that building datasets, encoders
 # and metrics needs no network code.
-remote-runtime = ["feagi-core/std", "dep:heapless"]
+remote-runtime = ["feagi-core/zenoh", "dep:heapless"]
 
 [dependencies]
 serde = { workspace = true, features = ["std", "derive"] }

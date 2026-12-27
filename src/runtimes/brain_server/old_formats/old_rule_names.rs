@@ -1,18 +1,18 @@
 //! The names the old core had for the connectivity rules that are built in now. The genome knows only the current ones, so a call
 //! that names a rule gets the current name here, unless the genome has a rule of that very name
 
-use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
-use feagi_basis::feagi_message::request::feagi_request_message_category::FeagiCategoryRequester;
-use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::projector::ConnectivityRuleMapperProjector;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapper;
-use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
-use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{
+use crate::basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
+use crate::basis::feagi_message::request::feagi_request_message_category::FeagiCategoryRequester;
+use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::projector::ConnectivityRuleMapperProjector;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapper;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{
     CorticalAreaIdOnly, CreateCorticalAreaPropertiesFeagiRequestMessage,
 };
-use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
     CorticalMappingRequestCategory, CorticalMappingRequests, CorticalMappingResponses, MappingRule, MorphologyRequestCategory, MorphologyRequests, MorphologyResponses, ReadInfoFeagiRequestMessage, ReadInfoFeagiRequestMessageError,
 };
 

@@ -3,7 +3,7 @@
 //!
 //! Converted (for reference only) from the old `cortical_area` REST endpoints.
 
-use feagi_basis::feagi_basis_proc_common::define_request_message_category;
+use crate::basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;
 
 /// An x/y/z triple keyed by axis name (signed, used for positions)

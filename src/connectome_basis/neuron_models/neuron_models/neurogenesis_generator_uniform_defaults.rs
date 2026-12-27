@@ -2,13 +2,13 @@
 //! neuron model may use it as its `NeuronModel::NeurogenesisByGenerator`. Cortical types fill in
 //! their own defaults. This is a very common generator
 
-use crate::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisByGenerator;
-use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
-use crate::neuron_models::model_basis::model_data::{NeuronModelEditableCorticalProperties, NeuronModelUniversalCorticalProperties};
-use crate::neuron_models::model_basis::neurogenesis::NeurogenesisMethod;
-use crate::neuron_layout::{CorticalLayoutContextOf, NeuronLayoutOf};
-use crate::neuron_models::model_basis::NeuronModel;
-use crate::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::neuron_models::model_basis::neurogenesis::by_generator::NeurogenesisByGenerator;
+use crate::basis::neurons::CorticalAreaNeuronLocalIndex;
+use crate::connectome_basis::neuron_models::model_basis::model_data::{NeuronModelEditableCorticalProperties, NeuronModelUniversalCorticalProperties};
+use crate::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisMethod;
+use crate::connectome_basis::neuron_layout::{CorticalLayoutContextOf, NeuronLayoutOf};
+use crate::connectome_basis::neuron_models::model_basis::NeuronModel;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
 
 /// What a `NeurogenesisGeneratorUniformDefault` starts a new area and its neurons with
 #[derive(Clone, Debug, ::serde::Serialize, ::serde::Deserialize)]
@@ -73,7 +73,7 @@ impl<FIQ: FeagiIndexQuantization, NM: NeuronModel> NeurogenesisMethod<FIQ, NM> f
 }
 
 #[cfg(feature = "alloc")]
-use crate::neuron_models::model_basis::neurogenesis::from_storage::NeurogenesisByStorage;
+use crate::connectome_basis::neuron_models::model_basis::neurogenesis::from_storage::NeurogenesisByStorage;
 
 impl<FIQ: FeagiIndexQuantization, NM: NeuronModel> NeurogenesisByGenerator<FIQ, NM> for NeurogenesisGeneratorUniformDefault<FIQ, NM> {
     fn set_editable_cortical_properties(&mut self, properties: NeuronModelEditableCorticalProperties<NM>) {

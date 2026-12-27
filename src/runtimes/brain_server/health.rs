@@ -6,9 +6,9 @@ use crate::runtimes::brain_server::request_system::{AmalgamationPending, ReadHea
 use core::future::poll_fn;
 use core::task::Poll;
 use core::time::Duration;
-use feagi_basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
-use feagi_genome::genome_worker::genome_server::brain_access::BrainAccess;
-use feagi_genome::genome_worker::genome_server::brain_summary::{
+use crate::basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
+use crate::feagi_genome::genome_worker::genome_server::brain_access::BrainAccess;
+use crate::feagi_genome::genome_worker::genome_server::brain_summary::{
     BrainSummary, BrainSummaryQuestion, BrainSummaryRequester, DesignerGenomeState,
 };
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -223,10 +223,10 @@ fn to_i64(number: u64) -> i64 {
 mod tests {
     use super::*;
     use crate::runtimes::brain_server::agent_numbers::create_agent_numbers_channels;
-    use feagi_basis::parallelism::block_on_thread;
-    use feagi_genome::basis::brain_region::BrainRegionID;
-    use feagi_genome::genome_worker::genome_server::brain_summary::{create_brain_summary_channels, BrainNumbers};
-    use feagi_genome::genome_worker::genome_server::change_hashes::ChangeHashes;
+    use crate::basis::parallelism::block_on_thread;
+    use crate::feagi_genome::basis::brain_region::BrainRegionID;
+    use crate::feagi_genome::genome_worker::genome_server::brain_summary::{create_brain_summary_channels, BrainNumbers};
+    use crate::feagi_genome::genome_worker::genome_server::change_hashes::ChangeHashes;
 
     fn summary_with(cortical_areas: u64) -> BrainSummary {
         let brain = BrainNumbers {

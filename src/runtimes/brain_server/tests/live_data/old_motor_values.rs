@@ -2,8 +2,8 @@
 
 use super::genome::{connected_genome, servo};
 use super::*;
-use feagi_genome::basis::cortical_unit::MotorUnit;
-use feagi_agent_loop::agent::FeagiAgent;
+use crate::feagi_genome::basis::cortical_unit::MotorUnit;
+use crate::feagi_agent_loop::agent::FeagiAgent;
 
 /// The units of the body, by their places in the list the agent is made with
 const GRID: usize = 2;

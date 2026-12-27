@@ -2,20 +2,20 @@
 //! come late or never
 
 use super::*;
-use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
-use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
-use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use feagi_connectome::connectome_burst::burst_basis::neuron_io::BurstLoopState;
-use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::{FeagiChannelBuilder, FeagiChannelTransmitter};
-use feagi_basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
-use feagi_connectome::connectome_burst::burst_basis::neuron_io::{create_neuron_io_channels, BurstLoopNeuronIo};
+use crate::basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
+use crate::basis::neurons::DimensionalCorticalAreaDimensions;
+use crate::feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use crate::feagi_connectome::connectome_burst::burst_basis::neuron_io::BurstLoopState;
+use crate::basis::parallelism::feagi_channel::base_channels::base_channels::{FeagiChannelBuilder, FeagiChannelTransmitter};
+use crate::basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
+use crate::feagi_connectome::connectome_burst::burst_basis::neuron_io::{create_neuron_io_channels, BurstLoopNeuronIo};
 use crate::runtimes::brain_server::peripheral_worker::{create_agent_question_channels, start_peripheral_worker, PeripheralWorker};
-use feagi_genome::genome_worker::genome_server::unit_areas::{
+use crate::feagi_genome::genome_worker::genome_server::unit_areas::{
     FoundStimulatedArea, FoundUnitArea, Stimuli, UnitAreasAnswer, UnitAreasAnswerKind, UnitAreasQuestion, UnitAreasQuestionKind, UnitAreasRequester,
 };
-use feagi_interop::node::feagi_role::{FeagiRole, FeagiRoles};
-use feagi_interop::transport::zenoh::zenoh_worker_builder::ZenohStdWorker;
+use crate::feagi_interop::node::feagi_role::{FeagiRole, FeagiRoles};
+use crate::feagi_interop::transport::zenoh::zenoh_worker_builder::ZenohStdWorker;
 
 type Receiver<T> = <FeagiChannelAllocBuilder<T> as FeagiChannelBuilder<T>>::Receiver;
 type Transmitter<T> = <FeagiChannelAllocBuilder<T> as FeagiChannelBuilder<T>>::Transmitter;
@@ -376,7 +376,7 @@ fn motor_values_around_a_standstill(rate: u32) -> Vec<u32> {
     });
     stand.answer_with_areas(&units, f64::from(rate));
     let period = Duration::from_secs(1) / rate;
-    let limit = Duration::from_millis(u64::from(feagi_agent_loop::frames::max_data_age_ms(period.as_micros() as u32)));
+    let limit = Duration::from_millis(u64::from(crate::feagi_agent_loop::frames::max_data_age_ms(period.as_micros() as u32)));
     // The connection has to be up before the first burst
     std::thread::sleep(Duration::from_millis(500));
     let (mut burst, mut next_burst) = (0, Instant::now());
@@ -431,7 +431,7 @@ fn motor_values_with_outputs_waiting(rate: u32, late: Duration) -> Vec<u32> {
     stand.answer_with_areas(&units, f64::from(rate));
     std::thread::sleep(Duration::from_millis(500));
     let period = Duration::from_secs(1) / rate;
-    let limit = Duration::from_millis(u64::from(feagi_agent_loop::frames::max_data_age_ms(period.as_micros() as u32)));
+    let limit = Duration::from_millis(u64::from(crate::feagi_agent_loop::frames::max_data_age_ms(period.as_micros() as u32)));
     let mut send = |burst| {
         let mut output = stand.burst_loop.output.try_send_ref().expect("room");
         output.state = BurstLoopState::Running;

@@ -1,12 +1,12 @@
 //! Input waiting for the burst loop, plain data. Newer sensor values replace; a stimulus or a change is delivered exactly once, so later ones add up here.
 
 use core::num::NonZeroU32;
-use feagi_agent_loop::frames::is_newer;
-use feagi_agent_loop::frames::is_too_old;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_burst::burst_basis::neuron_io::{BurstInput, BurstInputArea, NeuronSignal};
+use crate::feagi_agent_loop::frames::is_newer;
+use crate::feagi_agent_loop::frames::is_too_old;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_connectome::connectome_burst::burst_basis::neuron_io::{BurstInput, BurstInputArea, NeuronSignal};
 
 /// The frame of an agent that values came in: its session and sequence number
 pub(super) type Frame = (NonZeroU32, u32);
@@ -331,9 +331,9 @@ impl<FIQ: FeagiIndexQuantization> WaitingInput<FIQ> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
-    use feagi_basis::parallelism::feagi_channel::recycling::Recyclable;
-    use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
+    use crate::basis::neurons::CorticalAreaNeuronLocalIndex;
+    use crate::basis::parallelism::feagi_channel::recycling::Recyclable;
+    use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
 
     type Fiq = FeagiIndexQuantizationLegacy;
 

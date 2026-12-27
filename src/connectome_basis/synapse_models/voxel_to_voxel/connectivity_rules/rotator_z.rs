@@ -1,12 +1,12 @@
-use crate::neuron_layout::voxel::NeuronLayoutVoxel;
-use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::basis::{every_voxel, only, positions_below};
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::{
+use crate::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::basis::{every_voxel, only, positions_below};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{
     block_synapses, checked_pair_count, voxel_size_and_density, ConnectedBlock, ConnectivityRuleMapper, ConnectivityRuleMapperEnum,
     ConnectivityRuleMapperInitError, VoxelToVoxelGeneratedSynapseMapping,
 };
-use crate::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, SynapseCount};
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, SynapseCount};
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
 
 /// Voxel to voxel rule turning each destination Z layer around its center, -90 to 90 degrees in even steps, stretched to the destination size.
 /// Voxels turned outside are skipped; source Z makes no difference; a 1-voxel axis counts as 2. No user parameters.

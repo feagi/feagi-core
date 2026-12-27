@@ -1,13 +1,13 @@
 //! Morphologies: named connection patterns (vectors, patterns, functions, composite) used by
 //! cortical mappings. Converted from the old `morphology` endpoints.
 
-use crate::basis::error_words::ErrorWords;
-use feagi_basis::feagi_basis_proc_common::define_request_message_category;
-use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError;
+use crate::feagi_genome::basis::error_words::ErrorWords;
+use crate::basis::feagi_basis_proc_common::define_request_message_category;
+use crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError;
 use std::collections::HashMap;
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
-use crate::genome_worker::genome_server::requests::pattern_text::{PatternTextError, PatternTexts};
-use crate::genome_worker::genome_server::requests::unread::{Unread, UnknownKeys};
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
+use crate::feagi_genome::genome_worker::genome_server::requests::pattern_text::{PatternTextError, PatternTexts};
+use crate::feagi_genome::genome_worker::genome_server::requests::unread::{Unread, UnknownKeys};
 
 /// A morphology definition, as listed by `Morphologies`
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -134,7 +134,7 @@ pub enum ReadInfoFeagiRequestMessageError {
     NotImplemented,
 }
 
-impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for ReadInfoFeagiRequestMessageError {
+impl crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for ReadInfoFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
 }
 
@@ -147,7 +147,7 @@ pub enum CreateMorphologyPropertiesFeagiRequestMessageError {
     NotImplemented,
 }
 
-impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for CreateMorphologyPropertiesFeagiRequestMessageError {
+impl crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for CreateMorphologyPropertiesFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
 }
 
@@ -166,7 +166,7 @@ pub enum EditRenameFeagiRequestMessageError {
     NotImplemented,
 }
 
-impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditRenameFeagiRequestMessageError {
+impl crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditRenameFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
 }
 
@@ -183,7 +183,7 @@ pub enum DeleteMorphologyFeagiRequestMessageError {
     NotImplemented,
 }
 
-impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for DeleteMorphologyFeagiRequestMessageError {
+impl crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for DeleteMorphologyFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
 }
 

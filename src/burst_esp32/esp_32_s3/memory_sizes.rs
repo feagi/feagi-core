@@ -3,7 +3,7 @@
 
 use super::connectome::{S3NeuronModel, NEURONS_PER_GROUP};
 use super::neuron_block::NEURONS_PER_BLOCK;
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use serde::{Deserialize, Serialize};
 
 /// How much of each kind a brain has in memory. A kind that this engine doesn't know is refused

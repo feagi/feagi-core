@@ -6,11 +6,11 @@ use super::learned_links_tests::{
     add_memory_with, input_of, links, memories, props, report, tick, try_learned, LinkRow, MemorySpec, MEM, MEM2, ORD, UP, UP2,
 };
 use super::learned_pieces::{pieces_for, LearnedPiece, PieceMap, MOST_PIECES};
-use crate::neuron_model_dynamics::feagi_legacy_memory::learned_link::LearnedLink;
-use crate::neuron_model_dynamics::feagi_legacy_memory::learned_links::{LearnedLinkSource, LearnedLinkStore, LearnedLinkVisit};
-use connectome_basis::synapse_models::plasticity::SynapseLearning;
-use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::PlasticityMode;
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::learned_link::LearnedLink;
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::learned_links::{LearnedLinkSource, LearnedLinkStore, LearnedLinkVisit};
+use crate::connectome_basis::synapse_models::plasticity::SynapseLearning;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::PlasticityMode;
 use half::f16;
 
 //region How many pieces
@@ -551,9 +551,9 @@ fn an_ordinary_destination_resized_across_a_piece_boundary_gets_the_pieces_its_s
 fn a_source_of_many_chunks_has_the_fingerprint_of_the_plain_sum_on_any_number_of_threads() {
     use super::memory::{ByPlace, RayonMemorySource};
     use super::plastic_synapses_tests::Fiq;
-    use crate::neuron_model_dynamics::feagi_legacy_memory::pattern::FiringFingerprint;
-    use crate::shared_structs::PerNeuronUbiquitousFlags;
-    use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+    use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::pattern::FiringFingerprint;
+    use crate::burst_cpu::shared_structs::PerNeuronUbiquitousFlags;
+    use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
 
     // Chunks of 4,096 neurons: a source of several, the last one not full, placed after other neurons and followed by some
     for (before, neurons) in [(0usize, 4_096usize), (10, 4_097), (0, 5 * 4_096 + 123), (77, 9 * 4_096), (3, 1)] {
@@ -570,7 +570,7 @@ fn a_source_of_many_chunks_has_the_fingerprint_of_the_plain_sum_on_any_number_of
         // A neuron of another area next to it fires too, which the source must not see
         flags[before + neurons].set_scratch_is_firing(true);
         let source = RayonMemorySource::<Fiq> {
-            cortical_index: connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex::quant_from_usize_unchecked(0),
+            cortical_index: crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex::quant_from_usize_unchecked(0),
             engine_neurons: before..before + neurons,
             memory: None,
         };

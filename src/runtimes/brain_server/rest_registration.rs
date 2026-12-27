@@ -8,21 +8,21 @@ use super::request_agents::{
     AgentRegistrationRequestCategory, AgentRegistrationRequests, AgentRegistrationResponses, CreateDeviceRegistrationsFeagiRequestMessageResponse,
     CreateRegisterFeagiRequestMessageResponse, CreatedArea, RegisterAgentError, RegistrationSizeConflict,
 };
-use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiCategoryResponder, FeagiRequestCategory};
-use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_genome::basis::cortical_unit::CorticalUnitSpawnRequest;
-use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{
+use crate::basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiCategoryResponder, FeagiRequestCategory};
+use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_genome::basis::cortical_unit::CorticalUnitSpawnRequest;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{
     CorticalAreaRequestCategory, ReadCorticalIdNameMappingFeagiRequestMessage,
 };
-use feagi_genome::genome_worker::genome_server::unit_areas::{
+use crate::feagi_genome::genome_worker::genome_server::unit_areas::{
     is_above_burst_rate, CreationLimits, UnitAreasAnswer, UnitAreasAsker, UnitAreasError, UnitAreasQuestion, UnitAreasQuestionKind,
 };
-use feagi_agent_loop::description::WriteDescriptionError;
-use feagi_agent_loop::registration::{
+use crate::feagi_agent_loop::description::WriteDescriptionError;
+use crate::feagi_agent_loop::registration::{
     check_units, is_motor_rate, RegistrationRefusal, UnitsError, MAX_AREAS_OF_AGENT, MAX_VOXELS_OF_AGENT,
 };
-use feagi_io_units::GivenName;
+use crate::feagi_io_units::GivenName;
 
 /// The longest ID of an agent that registers over REST
 const MAX_AGENT_ID_BYTES: usize = 128;

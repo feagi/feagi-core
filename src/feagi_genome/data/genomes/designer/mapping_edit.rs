@@ -2,46 +2,46 @@
 
 use super::modulators::LeftOut;
 use super::{BoardRuleError, ConnectivityRulesDesignerContext, CorticalMappingDesignerContext, GenomeConnectomeEditError, GenomeDesigner};
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::basis::cortical_mapping::learned_mapping::CorticalMappingLearnedMappingIdentifier;
-use crate::basis::cortical_mapping::memory_input::CorticalMappingMemoryInputIdentifier;
-use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleIdentifier, ConnectivityRuleMappingContainerEnum};
-use crate::basis::cortical_mapping::voxel_to_voxel::container::{CorticalMappingEntryContainer, CorticalMappingVoxelToVoxelContainer};
-use crate::basis::cortical_mapping::voxel_to_voxel::{CorticalMappingVoxelToVoxelIdentifier, MappingEntryID};
-use crate::basis::modulator::ModulatorID;
-use crate::data::containers::modulator::ModulatorListError;
-use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
-use crate::data::containers::modulator::acts_on_mappings;
-use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
-use feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperInitError;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{SMV2VMultiplierDataAxonBundleProperties, SMV2VMultiplierQuantEnum, V2VMultiplier};
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::feagi_genome::basis::cortical_mapping::learned_mapping::CorticalMappingLearnedMappingIdentifier;
+use crate::feagi_genome::basis::cortical_mapping::memory_input::CorticalMappingMemoryInputIdentifier;
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleIdentifier, ConnectivityRuleMappingContainerEnum};
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::container::{CorticalMappingEntryContainer, CorticalMappingVoxelToVoxelContainer};
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::{CorticalMappingVoxelToVoxelIdentifier, MappingEntryID};
+use crate::feagi_genome::basis::modulator::ModulatorID;
+use crate::feagi_genome::data::containers::modulator::ModulatorListError;
+use crate::basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
+use crate::feagi_genome::data::containers::modulator::acts_on_mappings;
+use crate::feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use crate::feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperInitError;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{SMV2VMultiplierDataAxonBundleProperties, SMV2VMultiplierQuantEnum, V2VMultiplier};
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
     plastic_generator_parameters, PlasticityMode, SMV2VPlasticDataAxonBundleInternal, SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticPropertiesError,
     SMV2VPlasticQuantEnum,
 };
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::{SMVoxelToVoxelSynaptogenesisGeneratorTag, SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag};
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::{VoxelToVoxelSynaptogenesisGenerator, VoxelToVoxelSynaptogenesisGeneratorParameters};
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::{SMVoxelToVoxelSynaptogenesisGeneratorTag, SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag};
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::{VoxelToVoxelSynaptogenesisGenerator, VoxelToVoxelSynaptogenesisGeneratorParameters};
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
 use std::collections::HashMap;
-use feagi_basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
-use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{AxonBundleRemovalRefusal, ConnectomeEditCheckAxonBundleRemoval, ConnectomeEditResultantEnum};
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisPropertiesTag;
-use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
+use crate::basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
+use crate::feagi_connectome::connectome_burst::burst_basis::connectome_editing::{AxonBundleRemovalRefusal, ConnectomeEditCheckAxonBundleRemoval, ConnectomeEditResultantEnum};
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisPropertiesTag;
+use crate::feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
     ConnectomeReshapeStepAxonBundlePlasticityReplace, ConnectomeReshapeStepAxonBundleRemove, ConnectomeReshapeStepResultantEnum,
 };
 
 /// Why a mapping could not be deleted. Each, except `Connectome`, is found before anything is changed
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum DeleteMappingError<FIQ: FeagiIndexQuantization> {
+pub(in crate::feagi_genome) enum DeleteMappingError<FIQ: FeagiIndexQuantization> {
     #[error("Cortical area of ID {0} does not exist")]
     CorticalAreaNotFound(CorticalIdentifier),
     /// The playback goes with the memory input it plays back
@@ -70,7 +70,7 @@ impl<FIQ: FeagiIndexQuantization> From<GenomeConnectomeEditError<FIQ>> for Delet
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// Deletes the mapping from one area to another, with every synapse of it, or the memory input with its twin and the learned mapping with its links. A pair that has no mapping is left as it is. Everything is
     /// checked first, so a refusal changes nothing. The connectome is paused for the edit, and resumed at the end
-    pub(crate) async fn delete_mapping(
+    pub(in crate::feagi_genome) async fn delete_mapping(
         &mut self,
         source: CorticalIdentifier,
         destination: CorticalIdentifier,
@@ -214,7 +214,7 @@ type AddedEntries<FIQ> = Vec<(NewMappingRule, EngineAxonBundleIndex<<FIQ as Feag
 
 /// What a requested rule does to the signal: it multiplies it by a fixed number, or it learns the weights
 #[derive(Clone, Debug)]
-pub(crate) enum NewMappingKind {
+pub(in crate::feagi_genome) enum NewMappingKind {
     /// The synapses pass on the signal multiplied by this number, which may be below 0
     Fixed { multiplier: f32 },
     /// The synapses have weights of their own that change by these settings. Mode `Off` learns nothing, and keeps the weights
@@ -224,7 +224,7 @@ pub(crate) enum NewMappingKind {
 /// One rule of the mapping that replaces another: which connectivity rule, what it does to the signal, after how many bursts it arrives, and
 /// which modulators act on it
 #[derive(Clone, Debug)]
-pub(crate) struct NewMappingRule {
+pub(in crate::feagi_genome) struct NewMappingRule {
     pub rule: ConnectivityRuleIdentifier,
     pub kind: NewMappingKind,
     pub delay: SynapticDelay,
@@ -234,7 +234,7 @@ pub(crate) struct NewMappingRule {
 
 impl NewMappingRule {
     /// A rule that multiplies by a fixed number, without modulators
-    pub(crate) fn fixed(rule: ConnectivityRuleIdentifier, multiplier: f32, delay: SynapticDelay) -> Self {
+    pub(in crate::feagi_genome) fn fixed(rule: ConnectivityRuleIdentifier, multiplier: f32, delay: SynapticDelay) -> Self {
         Self { rule, kind: NewMappingKind::Fixed { multiplier }, delay, modulators: Vec::new() }
     }
 
@@ -257,7 +257,7 @@ fn signed_start_weight(properties: &SMV2VPlasticDataAxonBundleProperties) -> f32
 
 /// How a replaced mapping was applied
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum MappingApplied {
+pub(in crate::feagi_genome) enum MappingApplied {
     /// Nothing changed, or only plasticity settings and modulators were set where the synapses stand. Learned weights stay
     InPlace,
     /// Axon bundles were added or removed
@@ -267,7 +267,7 @@ pub(crate) enum MappingApplied {
 /// Why a mapping could not be replaced. Each, except `AddRefused`, `Connectome` and `EngineDamaged`, is found before anything is changed.
 /// After `AddRefused` the old mapping is untouched too, and after a refused plasticity step the steps before it are undone
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum ReplaceMappingError<FIQ: FeagiIndexQuantization> {
+pub(in crate::feagi_genome) enum ReplaceMappingError<FIQ: FeagiIndexQuantization> {
     #[error("Cortical area of ID {0} does not exist")]
     CorticalAreaNotFound(CorticalIdentifier),
     /// A memory input, the playback of a twin and a learned mapping take no rules of a mapping, and the playback can't be deleted
@@ -383,7 +383,7 @@ fn stored_rule<FIQ: FeagiIndexQuantization>(
     container: &CorticalMappingEntryContainer<FIQ, SMVoxelToVoxelSynaptogenesisGeneratorTag<FIQ>>,
     context: &CorticalMappingDesignerContext<FIQ>,
 ) -> Option<StoredRule<FIQ>> {
-    use feagi_basis::quantization::quantizable::QuantizedDecimalTrait;
+    use crate::basis::quantization::quantizable::QuantizedDecimalTrait;
     let kind = match container.synapse_model_parameters() {
         SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(generator)) => StoredKind::Fixed { multiplier: generator.axon_bundle_properties().multiplier.quant_to_f32() },
         SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(generator)) => StoredKind::Plastic {
@@ -505,20 +505,20 @@ struct PlasticityChange<FIQ: FeagiIndexQuantization> {
 
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// How many synapses the mapping from one area to another has, the learned ones included. 0 if they have none
-    pub(crate) fn mapping_synapse_count(&self, source: CorticalIdentifier, destination: CorticalIdentifier) -> u64 {
+    pub(in crate::feagi_genome) fn mapping_synapse_count(&self, source: CorticalIdentifier, destination: CorticalIdentifier) -> u64 {
         let learned = CorticalMappingLearnedMappingIdentifier { source, destination };
         let learned = self.learned_mappings.contains_key(&learned).then(|| self.learned_counts.get(&learned)).flatten();
         self.wired_synapse_count(source, destination) + learned.map_or(0, |&(count, _)| count.quant_to_u64_unchecked())
     }
 
     /// The synapses of the learned mapping of a pair and its synapse limit. None if the pair has none
-    pub(crate) fn learned_synapse_counts(&self, source: CorticalIdentifier, destination: CorticalIdentifier) -> Option<(FIQ::SynapseIndexCountQuant, FIQ::SynapseIndexCountQuant)> {
+    pub(in crate::feagi_genome) fn learned_synapse_counts(&self, source: CorticalIdentifier, destination: CorticalIdentifier) -> Option<(FIQ::SynapseIndexCountQuant, FIQ::SynapseIndexCountQuant)> {
         let learned = CorticalMappingLearnedMappingIdentifier { source, destination };
         self.learned_mappings.contains_key(&learned).then(|| self.learned_counts.get(&learned)).flatten().copied()
     }
 
     /// If an area is an end of a learned mapping, so that its counts grow while the brain learns
-    pub(crate) fn has_learned_synapses(&self, id: CorticalIdentifier) -> bool {
+    pub(in crate::feagi_genome) fn has_learned_synapses(&self, id: CorticalIdentifier) -> bool {
         self.learned_mappings.keys().any(|pair| pair.source == id || pair.destination == id)
     }
 
@@ -536,7 +536,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// How many synapses all mappings together have
-    pub(crate) fn total_synapse_count(&self) -> u64 {
+    pub(in crate::feagi_genome) fn total_synapse_count(&self) -> u64 {
         let wired: u64 = self.mappings_voxel_to_voxel.keys().map(|pair| self.wired_synapse_count(pair.source, pair.destination)).sum();
         let learned = self.learned_counts.iter().filter(|(pair, _)| self.learned_mappings.contains_key(*pair));
         wired + learned.map(|(_, &(count, _))| count.quant_to_u64_unchecked()).sum::<u64>()
@@ -552,7 +552,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// The settings of the stored rule of the mapping that has this connectivity rule and learns or is switched off. If several do, the one
     /// with the highest axon bundle index. None if the pair has none. What a left out number of a rule that learns is kept from
-    pub(crate) fn stored_plasticity_of_rule(
+    pub(in crate::feagi_genome) fn stored_plasticity_of_rule(
         &self,
         source: CorticalIdentifier,
         destination: CorticalIdentifier,
@@ -576,7 +576,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// Replaces a mapping's rules; all checked first, no rules removes it. Changes of only plasticity or modulators keep what was learned, else it
     /// is lost; new bundles go in before old ones go, so a refusal keeps the old mapping.
-    pub(crate) async fn replace_mapping(
+    pub(in crate::feagi_genome) async fn replace_mapping(
         &mut self,
         source: CorticalIdentifier,
         destination: CorticalIdentifier,
@@ -666,7 +666,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// Redefines a user connectivity rule (kind and ID may change) and rebuilds its mappings in one pause, losing what they learned.
     /// A refusal changes nothing.
-    pub(crate) async fn redefine_connectivity_rule(
+    pub(in crate::feagi_genome) async fn redefine_connectivity_rule(
         &mut self,
         old_id: ConnectivityRuleIdentifier,
         new_id: ConnectivityRuleIdentifier,

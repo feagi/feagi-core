@@ -1,7 +1,7 @@
-use crate::neuron_layout::NeuronLayoutTag;
-use crate::neuron_models::model_basis::NeuronModel;
-use crate::quantization_levels::FeagiIndexQuantization;
-use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
+use crate::connectome_basis::neuron_layout::NeuronLayoutTag;
+use crate::connectome_basis::neuron_models::model_basis::NeuronModel;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::basis::neurons::CorticalAreaNeuronLocalIndex;
 
 /// Shared static generator for initing scratch and variance data defaults
 pub trait NeurogenesisScratchVarianceDefaults<FIQ, NM>: Clone + core::fmt::Debug + Send + Sync

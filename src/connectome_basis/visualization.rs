@@ -2,11 +2,11 @@
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "alloc")]
-use feagi_basis::collections::bit_packed_bool::par_data::BitBatchParDataVector;
-use feagi_basis::create_wrapped_quantized_unsigned_integer;
+use crate::basis::collections::bit_packed_bool::par_data::BitBatchParDataVector;
+use crate::basis::create_wrapped_quantized_unsigned_integer;
 #[cfg(feature = "alloc")]
-use feagi_basis::parallelism::feagi_channel::recycling::Recyclable;
-use crate::quantization_levels::FeagiIndexQuantization;
+use crate::basis::parallelism::feagi_channel::recycling::Recyclable;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
 
 pub const VISUALIZATION_VERSION: u8 = 0;
 

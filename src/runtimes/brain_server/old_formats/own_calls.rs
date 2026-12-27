@@ -7,12 +7,12 @@ use core::future::{pending, poll_fn, Future};
 use core::pin::{pin, Pin};
 use core::task::Poll;
 
-use feagi_basis::feagi_message::request::feagi_request_descriptor::FeagiMessageEnum;
-use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiCategoryResponder, FeagiRequestCategory};
-use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
-use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{CorticalMappingRequestCategory, MorphologyRequestCategory};
-use feagi_genome::genome_worker::genome_server::requests::category_structs::GenomeManagerRequesters;
-use feagi_interop::transport::rest::server::server_basis::RestRefusals;
+use crate::basis::feagi_message::request::feagi_request_descriptor::FeagiMessageEnum;
+use crate::basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiCategoryResponder, FeagiRequestCategory};
+use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::{CorticalMappingRequestCategory, MorphologyRequestCategory};
+use crate::feagi_genome::genome_worker::genome_server::requests::category_structs::GenomeManagerRequesters;
+use crate::feagi_interop::transport::rest::server::server_basis::RestRefusals;
 
 use super::area_edits::{answer, CorticalAreas, OldAreaEditRequestCategory, OldAreaEditRequests};
 use super::old_rule_names::{answer_mapping, answer_rule, Mappings, Rules};

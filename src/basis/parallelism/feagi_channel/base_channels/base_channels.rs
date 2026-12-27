@@ -1,5 +1,5 @@
-use crate::parallelism::feagi_channel::base_channels::base_errors::{FeagiChannelReceiveError, FeagiChannelTransmitError};
-use crate::parallelism::feagi_channel::recycling::Recyclable;
+use crate::basis::parallelism::feagi_channel::base_channels::base_errors::{FeagiChannelReceiveError, FeagiChannelTransmitError};
+use crate::basis::parallelism::feagi_channel::recycling::Recyclable;
 use core::ops::DerefMut;
 // NOTE: These traits are implemented directly on thingbuf's channel halves. They exist so code
 // can be generic over heap allocated and static channels, which thingbuf has no common trait for

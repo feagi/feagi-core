@@ -1,6 +1,6 @@
 //! A link a memory area makes while a brain runs. The engine keeps the links of each source in a list
-use connectome_basis::synapse_models::plasticity::SynapseLearning;
-use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedElementBase, QuantizedUnsignedIntegerTrait};
+use crate::connectome_basis::synapse_models::plasticity::SynapseLearning;
+use crate::basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedElementBase, QuantizedUnsignedIntegerTrait};
 use serde::{Deserialize, Serialize};
 
 /// A link made while the brain runs: `N` counts neurons, `S` synapses, and `W` is the weight. 20 bytes with 32 bit indexes and `f32`

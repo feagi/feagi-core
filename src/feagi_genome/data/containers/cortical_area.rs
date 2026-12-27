@@ -1,18 +1,18 @@
-use crate::basis::brain_region::BrainRegionID;
-use crate::basis::cortical_area::{CSTNeurogenesisTag, CorticalTypedEnum};
-use crate::basis::modulator::ModulatorID;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::{NMEnum, NMNeurogenesisTagType};
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
-use feagi_basis::prelude::QuantizedDecimalTrait;
-use crate::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::LeakRegulationSettings;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
-use feagi_io_units::UnitArea;
-use crate::data::containers::GenomeObjectCoordinate3D;
+use crate::feagi_genome::basis::brain_region::BrainRegionID;
+use crate::feagi_genome::basis::cortical_area::{CSTNeurogenesisTag, CorticalTypedEnum};
+use crate::feagi_genome::basis::modulator::ModulatorID;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::{NMEnum, NMNeurogenesisTagType};
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
+use crate::basis::prelude::QuantizedDecimalTrait;
+use crate::feagi_genome::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::LeakRegulationSettings;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
+use crate::feagi_io_units::UnitArea;
+use crate::feagi_genome::data::containers::GenomeObjectCoordinate3D;
 
 /// A cortical area as held by a genome. `NeurogenesisTag` selects what form of neurogenesis it
 /// holds: the generator, the storage, or either
@@ -21,19 +21,19 @@ where
     FIQ: FeagiIndexQuantization,
     NeurogenesisTag: NMNeurogenesisTagType<FIQ>,
 {
-    pub(crate) metadata: GenomeObjectMetadata,
-    pub(crate) positioning: GenomeObjectPositioning,
-    pub(crate) parent_region: BrainRegionID,
-    pub(crate) neurogenesis: CorticalTypedEnum<CSTNeurogenesisTag<NeurogenesisTag>>,
+    pub(in crate::feagi_genome) metadata: GenomeObjectMetadata,
+    pub(in crate::feagi_genome) positioning: GenomeObjectPositioning,
+    pub(in crate::feagi_genome) parent_region: BrainRegionID,
+    pub(in crate::feagi_genome) neurogenesis: CorticalTypedEnum<CSTNeurogenesisTag<NeurogenesisTag>>,
     /// What a sensor or motor area is for. None for any other area
-    pub(crate) unit_area: Option<UnitArea>,
+    pub(in crate::feagi_genome) unit_area: Option<UnitArea>,
     /// The modulators that act on it, in the order their effects are combined
-    pub(crate) modulators: Vec<ModulatorID>,
+    pub(in crate::feagi_genome) modulators: Vec<ModulatorID>,
     /// Whether visualizers draw it
-    pub(crate) visible: bool,
+    pub(in crate::feagi_genome) visible: bool,
     /// Free text of whoever made it, kept and given back. None for none
-    pub(crate) sub_group: Option<String>,
-    pub(crate) _p: core::marker::PhantomData<FIQ>,
+    pub(in crate::feagi_genome) sub_group: Option<String>,
+    pub(in crate::feagi_genome) _p: core::marker::PhantomData<FIQ>,
 }
 
 impl<FIQ, NeurogenesisTag> CorticalAreaContainer<FIQ, NeurogenesisTag>
@@ -78,7 +78,7 @@ where
 
     /// The twin that replays what a memory area saw here: same settings and layout, named `<name>_twin`, a quarter width to the right.
     /// None for an area without voxels.
-    pub(crate) fn new_replay_twin(
+    pub(in crate::feagi_genome) fn new_replay_twin(
         &self,
         root_region: BrainRegionID,
         memory_region: BrainRegionID,

@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use crate::registration::FeagiAgentIdentifier;
+use crate::feagi_interop::registration::FeagiAgentIdentifier;
 
 /// The request that si sent for an agent to register to a brain server
 #[derive(Clone, Debug, PartialEq, Hash, Serialize, Deserialize)]

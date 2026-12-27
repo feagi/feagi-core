@@ -1,5 +1,5 @@
 use super::*;
-use connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
 
 #[test]
 fn keeps_learned_forms_read_outs_never_pause_bursting() {

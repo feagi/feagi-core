@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use feagi_basis::feagi_basis_proc_common::define_request_message_category;
+use crate::basis::feagi_basis_proc_common::define_request_message_category;
 
 /// ID and name of one cortical area
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]

@@ -1,7 +1,7 @@
-use crate::neuron_models::model_basis::neurogenesis::NeurogenesisMethod;
-use crate::neuron_layout::NeuronLayoutError;
-use crate::neuron_models::model_basis::NeuronModel;
-use crate::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisMethod;
+use crate::connectome_basis::neuron_layout::NeuronLayoutError;
+use crate::connectome_basis::neuron_models::model_basis::NeuronModel;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
 
 /// Checks a precursor before it can be spawned. Implemented on zero sized structs, typically one per
 /// cortical type

@@ -1,13 +1,12 @@
 //! Tests of the brain server that need the inner crates. The others are in `tests/`
 
-#[path = "../../../../tests/common/ports.rs"]
-mod ports;
+use crate::test_ports as ports;
 
 /// The brain of a genome file, with each area named instead of identified, as the builder rolls the IDs of areas anew
 #[cfg(feature = "std")]
 fn brain_by_area_names(file: &[u8]) -> serde_json::Value {
-    use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
-    use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
+    use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
+    use crate::feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 
     let GenomeStorageLiteOrFull::Lite(genome) = GenomeStorageLiteOrFull::<FeagiIndexQuantizationLegacy>::from_file_bytes(file).unwrap() else {
         panic!("a genome file holds a lite genome");

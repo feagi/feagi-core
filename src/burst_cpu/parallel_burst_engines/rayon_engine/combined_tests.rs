@@ -4,48 +4,48 @@ use super::plastic_synapses_tests::{
     burst_index_before_end,
     add_area, add_area_with, add_cortical_area, add_mapping, add_plastic_mapping, all_to_all, fire, layout, new_engine, run_burst, Area, Engine, Fiq,
 };
-use burst_basis::burst_engine::BurstEngine;
-use burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditQueryMetrics, ConnectomeEditResultantEnum, ConnectomeEditTimeBudget};
-use burst_basis::connectome_reshaping::{
+use crate::burst_basis::burst_engine::BurstEngine;
+use crate::burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditQueryMetrics, ConnectomeEditResultantEnum, ConnectomeEditTimeBudget};
+use crate::burst_basis::connectome_reshaping::{
     ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepMemoryReplayAdd,
     ConnectomeReshapeStepModulationReplace, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd, ModulatorPlacement,
 };
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::wrapped as memory_wrapped;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::wrapped as memory_wrapped;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
     LeakHomeostatSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
 };
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use super::leak_regulation_tests::{leak_edit, neuron_state};
-use crate::neuron_model_dynamics::feagi_legacy::leak_regulation::{homeostat_burst, leak_charge, leak_homeostat, new_leak_state, step_leak_homeostat};
-use connectome_basis::modulation::{
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy::leak_regulation::{homeostat_burst, leak_charge, leak_homeostat, new_leak_state, step_leak_homeostat};
+use crate::connectome_basis::modulation::{
     ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorStrength, ModulatorTiming,
 };
-use crate::modulator_dynamics::ModulatedStrength;
-use connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
-use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
-use connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineNeuronIndex;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::{
+use crate::burst_cpu::modulator_dynamics::ModulatedStrength;
+use crate::connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
+use crate::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
+use crate::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
+use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineNeuronIndex;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::{
     NMFeagiLegacyMemoryDataCorticalInternal, NMFeagiLegacyMemoryDataCorticalProperties, NMFeagiLegacyMemoryDataCorticalVariance,
     NMFeagiLegacyMemoryDataNeuronInternal,
 };
-use connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
-use connectome_basis::neuron_models::neuron_models::NMEnum;
-use connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow};
-use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{PlasticityMode, SMV2VPlasticDataAxonBundleProperties};
-use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
-use connectome_basis::synapse_models::voxel_to_voxel::{EngineAxonBundleIndex, SynapseV2VModelDefinition};
+use crate::connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
+use crate::connectome_basis::neuron_models::neuron_models::NMEnum;
+use crate::connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{PlasticityMode, SMV2VPlasticDataAxonBundleProperties};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::{EngineAxonBundleIndex, SynapseV2VModelDefinition};
 use core::num::{NonZeroU16, NonZeroU32};
 use core::time::Duration;
-use feagi_basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronPotential};
-use feagi_basis::parallelism::block_on_thread;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronPotential};
+use crate::basis::parallelism::block_on_thread;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
 
 type Bundle = EngineAxonBundleIndex<u32>;
 
@@ -75,8 +75,8 @@ pub(super) fn connect(engine: &mut Engine, (source, sources): (Area, usize), (de
 pub(super) fn connect_data(
     sources: usize,
     destinations: usize,
-) -> connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData<
-    connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<Fiq>,
+) -> crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData<
+    crate::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<Fiq>,
 > {
     let synaptogenesis =
         SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(all_to_all(sources, destinations)).into_storage_or_generator_enum();

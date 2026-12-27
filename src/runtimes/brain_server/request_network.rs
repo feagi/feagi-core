@@ -1,7 +1,7 @@
 //! Network: where programs reach this FEAGI Core
 
-use feagi_basis::feagi_basis_proc_common::define_request_message_category;
-use feagi_interop::transport::zenoh::zenoh_reached_at::ZenohReachedAt;
+use crate::basis::feagi_basis_proc_common::define_request_message_category;
+use crate::feagi_interop::transport::zenoh::zenoh_reached_at::ZenohReachedAt;
 
 /// Where others reach one of the servers, as the program that started the brain server knows it
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]

@@ -5,27 +5,27 @@ use super::connectome::RayonConnectome;
 use super::firing::NEURONS_PER_GROUP;
 use super::memory_limit::bytes_per_spike_train;
 use super::plastic_synapses_tests::{add_area_with, area_neurogenesis_with, new_engine, run_burst, Engine};
-use crate::neuron_model_dynamics::feagi_legacy::leak_regulation::{
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy::leak_regulation::{
     current_leak, homeostat_burst, leak_homeostat, new_leak_state, step_leak_homeostat, LeakHomeostat,
 };
-use crate::shared_structs::PerNeuronUbiquitousFlags;
-use burst_basis::burst_engine::BurstEngine;
-use burst_basis::connectome_editing::{ConnectomeEditCorticalAreaProperties, ConnectomeEditEnum};
-use burst_basis::connectome_reshaping::ConnectomeReshapeStepCorticalAreaResize;
-use connectome_basis::neuron_models::model_basis::model_data::{NeuronModelEditableCorticalProperties, NeuronModelUniversalCorticalProperties};
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex};
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
+use crate::burst_cpu::shared_structs::PerNeuronUbiquitousFlags;
+use crate::burst_basis::burst_engine::BurstEngine;
+use crate::burst_basis::connectome_editing::{ConnectomeEditCorticalAreaProperties, ConnectomeEditEnum};
+use crate::burst_basis::connectome_reshaping::ConnectomeReshapeStepCorticalAreaResize;
+use crate::connectome_basis::neuron_models::model_basis::model_data::{NeuronModelEditableCorticalProperties, NeuronModelUniversalCorticalProperties};
+use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex};
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
     LeakHomeostatSettings, LeakNeuronState, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
 };
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::NMFeagiLegacyDataCorticalProperties;
-use connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind};
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_basis::neurons::CorticalAreaNeuronPotential;
-use feagi_basis::parallelism::block_on_thread;
-use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::NMFeagiLegacyDataCorticalProperties;
+use crate::connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind};
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::basis::neurons::CorticalAreaNeuronPotential;
+use crate::basis::parallelism::block_on_thread;
+use crate::basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
 
 type Model = NMFeagiLegacyQuantStandard32Bit;
 type LeakState = LeakNeuronState<Model>;

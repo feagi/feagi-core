@@ -1,7 +1,7 @@
-use crate::parallelism::feagi_channel::request_response_channel::FeagiRequestResponseChannelBackend;
-use crate::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::{FeagiWorkerSpawnError, WorkerSpawnerImplementation};
-use crate::parallelism::feagi_worker::feagi_worker::FeagiWorker;
-use crate::parallelism::feagi_worker::worker_internals::feagi_worker_command_processor::FeagiWorkerCommandProcessor;
+use crate::basis::parallelism::feagi_channel::request_response_channel::FeagiRequestResponseChannelBackend;
+use crate::basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::{FeagiWorkerSpawnError, WorkerSpawnerImplementation};
+use crate::basis::parallelism::feagi_worker::feagi_worker::FeagiWorker;
+use crate::basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_processor::FeagiWorkerCommandProcessor;
 
 /// Handles the construction of various 'FeagiWorker' types
 pub trait FeagiWorkerBuilder<Spawner: WorkerSpawnerImplementation> {

@@ -1,10 +1,10 @@
 //! Learned mappings: from a memory area to another area, without links until the engine makes them; no connectivity rule or entries.
 
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::basis::modulator::ModulatorID;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::feagi_genome::basis::modulator::ModulatorID;
 use core::num::NonZeroU32;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticDataAxonBundleProperties;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticDataAxonBundleProperties;
 use serde::{Deserialize, Serialize};
 
 /// Names a learned mapping: the memory area that is its source, and the area its links lead to. A pair has
@@ -19,7 +19,7 @@ impl CorticalMappingLearnedMappingIdentifier {
     /// The bytes the identifier encodes to. Learned mappings are put in order by these, in a file and
     /// when they are loaded into the engine
     #[cfg(feature = "std")]
-    pub(crate) fn sort_key(&self) -> Result<Vec<u8>, postcard::Error> {
+    pub(in crate::feagi_genome) fn sort_key(&self) -> Result<Vec<u8>, postcard::Error> {
         postcard::to_allocvec(self)
     }
 }

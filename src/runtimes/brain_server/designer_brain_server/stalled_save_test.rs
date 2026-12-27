@@ -1,14 +1,13 @@
 //! The REST server stays free while a save stalls. The test stands in for the genome manager and holds back the copy of the
 //! genome that the file worker asks for, until it lets it go
 
-#[path = "../../../../tests/common/ports.rs"]
-mod ports;
+use crate::test_ports as ports;
 
 use super::*;
 use ports::free_address;
-use feagi_basis::parallelism::feagi_signal::signal_traits::FeagiSignalNotifier;
-use feagi_genome::data::genomes::genome_builder::GenomeBuilder;
-use feagi_genome::genome_worker::genome_server::genome_copy::{GenomeCopy, GenomeCopyQuestion};
+use crate::basis::parallelism::feagi_signal::signal_traits::FeagiSignalNotifier;
+use crate::feagi_genome::data::genomes::genome_builder::GenomeBuilder;
+use crate::feagi_genome::genome_worker::genome_server::genome_copy::{GenomeCopy, GenomeCopyQuestion};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::sync::mpsc;
@@ -142,6 +141,6 @@ fn file_requests_leave_connections_free_while_a_save_stalls() {
     std::fs::remove_dir_all(folder).unwrap();
 }
 
-fn essentials() -> feagi_genome::data::genomes::storage::GenomeStorageLite<FIQ> {
+fn essentials() -> crate::feagi_genome::data::genomes::storage::GenomeStorageLite<FIQ> {
     GenomeBuilder::<FIQ>::init_essentials_genome(TargetFrequency::new_from_frequency(100.0).unwrap()).export_as_storage_genome_lite()
 }

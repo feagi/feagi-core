@@ -1,16 +1,16 @@
-use crate::registration::{registration_key, AgentRegistrationReply, AgentRegistrationRequest, AgentRegistrationResponse, CorticalAreaStreamKey, FeagiAgentIdentifier};
+use crate::feagi_pns::registration::{registration_key, AgentRegistrationReply, AgentRegistrationRequest, AgentRegistrationResponse, CorticalAreaStreamKey, FeagiAgentIdentifier};
 use core::time::Duration;
-use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelReceiver;
-use feagi_basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
-use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::{FeagiWorkerBuilder, WorkerStartError};
-use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
-use feagi_genome::basis::cortical_unit::CorticalUnitSpawnRequest;
-use feagi_interop::node::feagi_node_flags::FeagiNodeFlags;
-use feagi_interop::node::feagi_node_id::FeagiNodeID;
-use feagi_interop::node::feagi_role::{FeagiRole, FeagiRoles};
-use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfiguration;
-use feagi_interop::transport::zenoh::zenoh_worker_builder::{FeagiBuildZenohWorkerError, ZenohStdWorker, ZenohWorkerBuilder, ZenohWorkerRequests};
-use feagi_interop::transport::zenoh::zenoh_worker_requests::{ZenohQueryReply, ZenohReceiver, ZenohSample, ZenohWorkerRequestError};
+use crate::basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelReceiver;
+use crate::basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
+use crate::basis::parallelism::feagi_worker::feagi_worker_builder::{FeagiWorkerBuilder, WorkerStartError};
+use crate::basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
+use crate::feagi_genome::basis::cortical_unit::CorticalUnitSpawnRequest;
+use crate::feagi_interop::node::feagi_node_flags::FeagiNodeFlags;
+use crate::feagi_interop::node::feagi_node_id::FeagiNodeID;
+use crate::feagi_interop::node::feagi_role::{FeagiRole, FeagiRoles};
+use crate::feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfiguration;
+use crate::feagi_interop::transport::zenoh::zenoh_worker_builder::{FeagiBuildZenohWorkerError, ZenohStdWorker, ZenohWorkerBuilder, ZenohWorkerRequests};
+use crate::feagi_interop::transport::zenoh::zenoh_worker_requests::{ZenohQueryReply, ZenohReceiver, ZenohSample, ZenohWorkerRequestError};
 
 const DISCOVERY_CAPACITY: usize = 64;
 const REPLY_CAPACITY: usize = 4;

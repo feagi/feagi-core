@@ -1,39 +1,39 @@
 //! Gives an area with nothing attached new neurons. It keeps its index, its settings and its place in the area tables
 
-use crate::parallel_burst_engines::rayon_engine::allocator::{CorticalAreaDetails, RayonConnectomeAllocator};
-use crate::parallel_burst_engines::rayon_engine::connectome::{
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::allocator::{CorticalAreaDetails, RayonConnectomeAllocator};
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::connectome::{
     with_neurogenesis, with_neuron_model, RayonConnectome, RayonNeuronModel, RayonPhase3Visualization, RayonSynapseModel,
     RayonTableAxonBundleElement, RayonVisualizedAreaKind,
 };
-use crate::parallel_burst_engines::rayon_engine::firing::RayonFiring;
-use crate::parallel_burst_engines::rayon_engine::mapping_allocator::{fits, number_neurons};
-use crate::parallel_burst_engines::rayon_engine::memory_limit::{bytes_per_neuron, bytes_per_spike_train, Estimate};
-use burst_basis::connectome_reshaping::{
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::firing::RayonFiring;
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::mapping_allocator::{fits, number_neurons};
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::memory_limit::{bytes_per_neuron, bytes_per_spike_train, Estimate};
+use crate::burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeResultantCorticalAreaResize, ConnectomeReshapeResultantVisualizationMoved, ConnectomeReshapeStep,
     ConnectomeReshapeStepCorticalAreaResize, ConnectomeReshapeStepHandler,
 };
-use burst_basis::connectome_reshaping::{
+use crate::burst_basis::connectome_reshaping::{
     ConnectomeReshapeResultantAxonBundleReadOut, ConnectomeReshapeResultantCorticalAreaReadOut, ConnectomeReshapeStepAxonBundleReadOut,
     ConnectomeReshapeStepCorticalAreaReadOut,
 };
-use connectome_basis::neuron_models::model_basis::payload_tag::{NMInternalDataTag, NeuronModelInternalData};
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::NeuronModelCorticalQuantIndex;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{SMV2VMultiplierQuantDefinition, SMV2VMultiplierQuantEnum};
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{SMV2VPlasticQuantDefinition, SMV2VPlasticQuantEnum};
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::{SMV2VData, SMV2VDefinition};
-use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::storage::{VoxelToVoxelInternalData, VoxelToVoxelSynapseInternalStorage};
-use connectome_basis::synapse_models::voxel_to_voxel::SynapseModelSynapseQuantIndex;
+use crate::connectome_basis::neuron_models::model_basis::payload_tag::{NMInternalDataTag, NeuronModelInternalData};
+use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::NeuronModelCorticalQuantIndex;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{SMV2VMultiplierQuantDefinition, SMV2VMultiplierQuantEnum};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{SMV2VPlasticQuantDefinition, SMV2VPlasticQuantEnum};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::{SMV2VData, SMV2VDefinition};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::storage::{VoxelToVoxelInternalData, VoxelToVoxelSynapseInternalStorage};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::SynapseModelSynapseQuantIndex;
 use core::ops::Range;
-use connectome_basis::neuron_layout::{NeuronLayoutOf, NeuronLayoutParameters};
-use connectome_basis::neuron_models::model_basis::neurogenesis::{NeurogenesisMethod, NeurogenesisStorageOrGenerator};
-use connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisStorageOrGeneratorTag;
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, NeuronModelNeuronQuantIndex};
-use connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind};
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::visualization::NeuronVisualizationVoxelByteIndex;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::connectome_basis::neuron_layout::{NeuronLayoutOf, NeuronLayoutParameters};
+use crate::connectome_basis::neuron_models::model_basis::neurogenesis::{NeurogenesisMethod, NeurogenesisStorageOrGenerator};
+use crate::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisStorageOrGeneratorTag;
+use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, NeuronModelNeuronQuantIndex};
+use crate::connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind};
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::visualization::NeuronVisualizationVoxelByteIndex;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
 
 type Area<FIQ> = EngineCorticalIndex<<FIQ as FeagiIndexQuantization>::CorticalAreaIndexCountQuant>;
 type Neurogenesis<FIQ> = NMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>;

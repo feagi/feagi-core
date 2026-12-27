@@ -1,14 +1,14 @@
 //! The old core's projector where f32 rounding makes it differ from the new one; such connections become lists of pairs.
 
-use crate::skip_reason::SkipReason;
-use crate::areas::make_layout;
-use crate::constants::{Fiq, MAX_LISTED_PAIRS};
-use crate::rules::Ends;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
-use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutParameters;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapper;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::projector::ConnectivityRuleMapperProjector;
+use crate::migrator_legacy_v7::skip_reason::SkipReason;
+use crate::migrator_legacy_v7::areas::make_layout;
+use crate::migrator_legacy_v7::constants::{Fiq, MAX_LISTED_PAIRS};
+use crate::migrator_legacy_v7::rules::Ends;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::basis::voxels::CorticalAreaVoxelCoordinates;
+use crate::feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutParameters;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapper;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::projector::ConnectivityRuleMapperProjector;
 
 /// The old core's sorted neuron pairs, if unlike the new projector's. `from_axis` names each destination axis's source axis.
 /// The destination MUST have one neuron per voxel.

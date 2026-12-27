@@ -1,20 +1,20 @@
 pub mod inner;
 
-use crate::basis::cortical_area::cortical_identifiers::inner::{CorticalIdentifierInner, CorticalIdentifierInnerEncoder, CorticalIdentifierInnerParseError};
-use crate::basis::cortical_area::foundation::{CorticalIdentifierFoundation, CORTICAL_TYPE_FOUNDATION_ID_BYTE};
-use crate::basis::cortical_area::processing::{CorticalIdentifierProcessing, CORTICAL_TYPE_PROCESSING_ID_BYTE};
-use crate::basis::cortical_area::sensor::{CorticalIdentifierSensor, CORTICAL_TYPE_SENSOR_ID_BYTE};
-use crate::basis::cortical_area::motor::{CorticalIdentifierMotor, CORTICAL_TYPE_MOTOR_ID_BYTE};
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::inner::{CorticalIdentifierInner, CorticalIdentifierInnerEncoder, CorticalIdentifierInnerParseError};
+use crate::feagi_genome::basis::cortical_area::foundation::{CorticalIdentifierFoundation, CORTICAL_TYPE_FOUNDATION_ID_BYTE};
+use crate::feagi_genome::basis::cortical_area::processing::{CorticalIdentifierProcessing, CORTICAL_TYPE_PROCESSING_ID_BYTE};
+use crate::feagi_genome::basis::cortical_area::sensor::{CorticalIdentifierSensor, CORTICAL_TYPE_SENSOR_ID_BYTE};
+use crate::feagi_genome::basis::cortical_area::motor::{CorticalIdentifierMotor, CORTICAL_TYPE_MOTOR_ID_BYTE};
 use base64::engine::general_purpose::URL_SAFE as BASE64_URL_SAFE;
 use base64::Engine;
-use feagi_basis::feagi_id::base_64::FeagiIDBase64Error;
-use feagi_basis::feagi_message::feagi_message_description::FeagiFieldKind;
-use feagi_basis::feagi_message::feagi_message_path::configurables::FeagiMessagePathStaticElement;
-use feagi_basis::feagi_message::feagi_message_path::parameters::FeagiMessagePathParameterElement;
+use crate::basis::feagi_id::base_64::FeagiIDBase64Error;
+use crate::basis::feagi_message::feagi_message_description::FeagiFieldKind;
+use crate::basis::feagi_message::feagi_message_path::configurables::FeagiMessagePathStaticElement;
+use crate::basis::feagi_message::feagi_message_path::parameters::FeagiMessagePathParameterElement;
 use serde::{Deserialize, Serialize};
 use std::fmt::Debug;
-use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNG;
-use crate::basis::cortical_area::CorticalSubType;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNG;
+use crate::feagi_genome::basis::cortical_area::CorticalSubType;
 // TODO manual byte serialization / deserialization to enforce 8 byte limits, note that serde
 // ignores #[repr(C, u8)] overrides! So when bringing this down to 8 bytes we must do so manually
 

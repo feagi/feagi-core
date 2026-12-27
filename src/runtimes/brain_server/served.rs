@@ -8,4 +8,4 @@ pub(super) use super::old_formats::{
 #[cfg(not(feature = "old-formats"))]
 pub(super) use super::rest_forms::{create_old_calls, old_call_configurables, CurrentForms as Forms, OldCallRequesters, OldCallsWork};
 #[cfg(not(feature = "old-formats"))]
-pub(super) use feagi_genome::genome_worker::genome_server::requests::categories::genome_upload::GenomeFileUploads as Uploads;
+pub(super) use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_upload::GenomeFileUploads as Uploads;

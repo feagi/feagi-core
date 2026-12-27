@@ -1,10 +1,10 @@
 //! The nested version 7 genome as typed structs; unknown keys are only counted and reported, never read.
 
-use crate::constants::OLD_MAX_SEED;
-use crate::leak::RateLeakBlock;
-use feagi_genome::basis::brain_region_ports::PortKind;
-use feagi_genome::genome_worker::genome_server::requests::pattern_text::PatternTextElement;
-use feagi_io_units::{Frames, Placement};
+use crate::migrator_legacy_v7::constants::OLD_MAX_SEED;
+use crate::migrator_legacy_v7::leak::RateLeakBlock;
+use crate::feagi_genome::basis::brain_region_ports::PortKind;
+use crate::feagi_genome::genome_worker::genome_server::requests::pattern_text::PatternTextElement;
+use crate::feagi_io_units::{Frames, Placement};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 use std::collections::BTreeMap;
@@ -386,11 +386,11 @@ impl MorphologyV7 {
             return Some((kind, false));
         }
         let inferred = match &self.parameters {
-            None => crate::constants::OLD_TYPE_FUNCTIONS,
-            Some(parameters) if parameters.vectors.is_some() => crate::constants::OLD_TYPE_VECTORS,
-            Some(parameters) if parameters.patterns.is_some() => crate::constants::OLD_TYPE_PATTERNS,
-            Some(parameters) if parameters.other.contains_key("src_seed") => crate::constants::OLD_TYPE_COMPOSITE,
-            Some(parameters) if parameters.other.is_empty() || parameters.other.contains_key("function") => crate::constants::OLD_TYPE_FUNCTIONS,
+            None => crate::migrator_legacy_v7::constants::OLD_TYPE_FUNCTIONS,
+            Some(parameters) if parameters.vectors.is_some() => crate::migrator_legacy_v7::constants::OLD_TYPE_VECTORS,
+            Some(parameters) if parameters.patterns.is_some() => crate::migrator_legacy_v7::constants::OLD_TYPE_PATTERNS,
+            Some(parameters) if parameters.other.contains_key("src_seed") => crate::migrator_legacy_v7::constants::OLD_TYPE_COMPOSITE,
+            Some(parameters) if parameters.other.is_empty() || parameters.other.contains_key("function") => crate::migrator_legacy_v7::constants::OLD_TYPE_FUNCTIONS,
             Some(_) => return None,
         };
         Some((inferred, true))

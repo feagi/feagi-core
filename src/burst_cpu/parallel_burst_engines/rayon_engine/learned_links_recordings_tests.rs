@@ -7,21 +7,21 @@ use super::learned_links_tests::{
     ORD, UP, UP2,
 };
 use super::plastic_synapses_tests::{add_cortical_area, add_mapping, area_neurogenesis_with, layout};
-use burst_basis::connectome_reshaping::{ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd};
-use connectome_basis::modulation::ModulatorKind;
-use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::known_list::{
+use crate::burst_basis::connectome_reshaping::{ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd};
+use crate::connectome_basis::modulation::ModulatorKind;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::known_list::{
     ConnectivityRuleKnownListParameters, ConnectivityRuleMapperKnownList,
 };
-use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapper;
-use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::PlasticityMode;
-use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
-use connectome_basis::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
-use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
-use feagi_basis::neurons::CorticalAreaNeuronPotential;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapper;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::PlasticityMode;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
+use crate::basis::neurons::CorticalAreaNeuronLocalIndex;
+use crate::basis::neurons::CorticalAreaNeuronPotential;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -556,7 +556,7 @@ fn is_last_fire_of_a_memory_that_goes(difference: &Difference, all: &[Difference
 //endregion
 
 fn recordings() -> Recordings {
-    serde_json::from_str(include_str!("../../../../../connectome-basis/tests/memory_traces/memory_links.json")).unwrap()
+    serde_json::from_str(include_str!("../../../../crates/feagi-connectome/connectome-basis/tests/memory_traces/memory_links.json")).unwrap()
 }
 
 /// For each rig: how many differences there are. All are of the known kind above, and the other rigs have none

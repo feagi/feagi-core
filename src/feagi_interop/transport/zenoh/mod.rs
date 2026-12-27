@@ -1,8 +1,8 @@
-#[cfg(feature = "std")]
+#[cfg(feature = "zenoh")]
 pub mod zenoh_worker_builder;
-#[cfg(feature = "std")]
+#[cfg(feature = "zenoh")]
 pub mod zenoh_worker_requests;
-#[cfg(feature = "std")]
+#[cfg(feature = "zenoh")]
 pub mod zenoh_published_stream;
 pub mod zenoh_std;
 pub mod zenoh_configuration;

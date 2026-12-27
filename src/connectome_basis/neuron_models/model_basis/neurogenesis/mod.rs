@@ -5,14 +5,14 @@ pub mod by_generator;
 pub mod scratch_variance_defaults;
 pub mod validation;
 
-use crate::neuron_models::model_basis::model_data::{NeuronModelEditableCorticalProperties, NeuronModelUniversalCorticalProperties};
+use crate::connectome_basis::neuron_models::model_basis::model_data::{NeuronModelEditableCorticalProperties, NeuronModelUniversalCorticalProperties};
 #[cfg(feature = "alloc")]
-use crate::neuron_models::model_basis::neurogenesis::from_storage::NeurogenesisByStorage;
-use crate::neuron_models::model_basis::neurogenesis::validation::NeurogenesisValidationError;
-use crate::neuron_layout::{CorticalLayoutContextOf, NeuronLayoutOf, NeuronLayoutParameters};
-use crate::neuron_models::model_basis::NeuronModel;
-use crate::quantization_levels::FeagiIndexQuantization;
-use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
+use crate::connectome_basis::neuron_models::model_basis::neurogenesis::from_storage::NeurogenesisByStorage;
+use crate::connectome_basis::neuron_models::model_basis::neurogenesis::validation::NeurogenesisValidationError;
+use crate::connectome_basis::neuron_layout::{CorticalLayoutContextOf, NeuronLayoutOf, NeuronLayoutParameters};
+use crate::connectome_basis::neuron_models::model_basis::NeuronModel;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::basis::neurons::CorticalAreaNeuronLocalIndex;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 

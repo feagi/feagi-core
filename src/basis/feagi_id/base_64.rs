@@ -1,4 +1,4 @@
-use crate::feagi_id::feagi_id::{FeagiID, HasBase64};
+use crate::basis::feagi_id::feagi_id::{FeagiID, HasBase64};
 use base64::Engine;
 use thiserror::Error;
 
@@ -16,8 +16,8 @@ use thiserror::Error;
 pub unsafe trait FeagiIDBase64<const ID_BYTE_COUNT: usize, const BASE_64_BYTE_COUNT: usize>:
 FeagiID<BASE_64_BYTE_COUNT, DeserializationError = FeagiIDBase64Error<<Self::Original as FeagiID<ID_BYTE_COUNT>>::DeserializationError>>
 + core::str::FromStr + for<'a> TryFrom<&'a str> + core::convert::AsRef<str> + core::fmt::Display
-+ crate::feagi_message::feagi_message_path::parameters::FeagiMessagePathParameterElement
-+ crate::feagi_message::feagi_message_path::configurables::FeagiMessagePathStaticElement
++ crate::basis::feagi_message::feagi_message_path::parameters::FeagiMessagePathParameterElement
++ crate::basis::feagi_message::feagi_message_path::configurables::FeagiMessagePathStaticElement
 {
 
     /// Fails when the two length consts disagree.

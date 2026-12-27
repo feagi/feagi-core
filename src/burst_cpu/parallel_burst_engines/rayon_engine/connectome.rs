@@ -1,61 +1,61 @@
-use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUAreaState, NeuronCPUParallelDynamics};
-use crate::parallel_burst_engines::rayon_engine::firing::{NeuronGroupIndex, RayonFiring};
-use crate::parallel_burst_engines::rayon_engine::delayed_inputs::{DelayedInputsIndex, RayonDelayedInputs};
-use crate::synapse_cpu_parallel_dynamics::{CPUParallelSynapseDynamics, SynapseCPUBundleState, SynapseCPUParallelDynamics};
-use crate::synapse_cpu_parallel_dynamics::plasticity::{
+use crate::burst_cpu::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUAreaState, NeuronCPUParallelDynamics};
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::firing::{NeuronGroupIndex, RayonFiring};
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::delayed_inputs::{DelayedInputsIndex, RayonDelayedInputs};
+use crate::burst_cpu::synapse_cpu_parallel_dynamics::{CPUParallelSynapseDynamics, SynapseCPUBundleState, SynapseCPUParallelDynamics};
+use crate::burst_cpu::synapse_cpu_parallel_dynamics::plasticity::{
     AssociativePairs, AxonBundleLearningInputs, BurstLearning, BurstSignal, LearningSynapseCPUParallelDynamics, PairRule, PlainPairs, Punished, Rewarded,
     TracesOnly,
 };
 use super::measurements::BurstMeasurements;
-use crate::shared_structs::{CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, NeuronInputSlotIndex, NeuronInputSlots, NeuronRandom, PerNeuronUbiquitousFlags, SeededRandom};
-use burst_basis::connectome_editing::EngineConnectomeData;
+use crate::burst_cpu::shared_structs::{CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, NeuronInputSlotIndex, NeuronInputSlots, NeuronRandom, PerNeuronUbiquitousFlags, SeededRandom};
+use crate::burst_basis::connectome_editing::EngineConnectomeData;
 use super::kept_charges::AreasWithCharges;
 use super::modulation::{scale_output, RayonModulation};
-use connectome_basis::modulation::ModulatorListIndex;
-use crate::modulator_dynamics::{ModulatedStrength, ModulatorList};
-use connectome_basis::neuron_layout::{NeuronLayoutEnum, NeuronLayoutOf, NeuronLayoutParameters};
-use connectome_basis::spike_train::SpikeTrain;
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex, NeuronModelCorticalQuantIndex, NeuronModelNeuronQuantIndex};
-use connectome_basis::neuron_models::model_basis::NeuronModel;
-use connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_bfloat_16::NMExclusiveDeathQuantBFloat16;
-use connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantKind;
-use connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_16::NMExclusiveDeathQuantFloat16;
-use connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_32::NMExclusiveDeathQuantFloat32;
-use connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_64::NMExclusiveDeathQuantFloat64;
-use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_bfloat_16::NMExclusivePowerQuantBFloat16;
-use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_16::NMExclusivePowerQuantFloat16;
-use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
-use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_64::NMExclusivePowerQuantFloat64;
-use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantKind;
-use connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::quant_standard_32_bit::NMFeagiAdvancedQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::NMFeagiAdvancedQuantKind;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantKind;
-use connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::NMFeagiSimpleQuantKind;
-use connectome_basis::neuron_models::neuron_models::NMKind;
-use connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
-use connectome_basis::visualization::{
+use crate::connectome_basis::modulation::ModulatorListIndex;
+use crate::burst_cpu::modulator_dynamics::{ModulatedStrength, ModulatorList};
+use crate::connectome_basis::neuron_layout::{NeuronLayoutEnum, NeuronLayoutOf, NeuronLayoutParameters};
+use crate::connectome_basis::spike_train::SpikeTrain;
+use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex, NeuronModelCorticalQuantIndex, NeuronModelNeuronQuantIndex};
+use crate::connectome_basis::neuron_models::model_basis::NeuronModel;
+use crate::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_bfloat_16::NMExclusiveDeathQuantBFloat16;
+use crate::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantKind;
+use crate::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_16::NMExclusiveDeathQuantFloat16;
+use crate::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_32::NMExclusiveDeathQuantFloat32;
+use crate::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_64::NMExclusiveDeathQuantFloat64;
+use crate::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_bfloat_16::NMExclusivePowerQuantBFloat16;
+use crate::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_16::NMExclusivePowerQuantFloat16;
+use crate::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
+use crate::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_64::NMExclusivePowerQuantFloat64;
+use crate::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantKind;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::quant_standard_32_bit::NMFeagiAdvancedQuantStandard32Bit;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::NMFeagiAdvancedQuantKind;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantKind;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::NMFeagiSimpleQuantKind;
+use crate::connectome_basis::neuron_models::neuron_models::NMKind;
+use crate::connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
+use crate::connectome_basis::visualization::{
     BurstVisualizationData, NeuronVisualizationVoxelBitIndex, NeuronVisualizationVoxelByteIndex, VisualizationStructureChangeCounter, VoxelBitPacked,
     VISUALIZATION_VERSION,
 };
-use feagi_basis::collections::bit_packed_bool::par_data::BitBatchParDataVector;
-use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
-use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
-use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedElementBase, QuantizedUnsignedIntegerTrait};
-use feagi_basis::quantization::quantizable::DecimalQuantizationLevel;
-use feagi_basis::{BurstDelta, BurstIndex};
-use crate::parallel_burst_engines::rayon_engine::memory::RayonMemoryAreas;
-use crate::parallel_burst_engines::rayon_engine::learned_links::RayonLearnedMappings;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind;
+use crate::basis::collections::bit_packed_bool::par_data::BitBatchParDataVector;
+use crate::basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
+use crate::basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
+use crate::basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedElementBase, QuantizedUnsignedIntegerTrait};
+use crate::basis::quantization::quantizable::DecimalQuantizationLevel;
+use crate::basis::{BurstDelta, BurstIndex};
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::memory::RayonMemoryAreas;
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::learned_links::RayonLearnedMappings;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind;
 use rayon::iter::{IndexedParallelIterator, ParallelIterator};
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantDefinition;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{SMV2VPlasticQuantDefinition};
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VDefinition;
-use connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, AxonBundleLocalSynapseIndex, EngineAxonBundleIndex, EngineSynapseIndex, SynapseModelAxonBundleQuantIndex, SynapseModelSynapseQuantIndex, SynapseV2VModelDefinition};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantDefinition;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{SMV2VPlasticQuantDefinition};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VDefinition;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, AxonBundleLocalSynapseIndex, EngineAxonBundleIndex, EngineSynapseIndex, SynapseModelAxonBundleQuantIndex, SynapseModelSynapseQuantIndex, SynapseV2VModelDefinition};
 use half::{bf16, f16};
 // TODO Macroize all this
 
@@ -1617,52 +1617,52 @@ macro_rules! impl_rayon_neuron_model {
 macro_rules! with_neuron_model {
     ($kind:expr, $NM:ident => $body:expr, _ => $unsupported:expr) => {
         match $kind {
-            ::connectome_basis::neuron_models::neuron_models::NMKind::ExclusiveDeath(::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantKind::Float16(_)) => {
-                type $NM = ::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_16::NMExclusiveDeathQuantFloat16;
+            crate::connectome_basis::neuron_models::neuron_models::NMKind::ExclusiveDeath(crate::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantKind::Float16(_)) => {
+                type $NM = crate::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_16::NMExclusiveDeathQuantFloat16;
                 $body
             }
-            ::connectome_basis::neuron_models::neuron_models::NMKind::ExclusiveDeath(::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantKind::BFloat16(_)) => {
-                type $NM = ::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_bfloat_16::NMExclusiveDeathQuantBFloat16;
+            crate::connectome_basis::neuron_models::neuron_models::NMKind::ExclusiveDeath(crate::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantKind::BFloat16(_)) => {
+                type $NM = crate::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_bfloat_16::NMExclusiveDeathQuantBFloat16;
                 $body
             }
-            ::connectome_basis::neuron_models::neuron_models::NMKind::ExclusiveDeath(::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantKind::Float32(_)) => {
-                type $NM = ::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_32::NMExclusiveDeathQuantFloat32;
+            crate::connectome_basis::neuron_models::neuron_models::NMKind::ExclusiveDeath(crate::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantKind::Float32(_)) => {
+                type $NM = crate::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_32::NMExclusiveDeathQuantFloat32;
                 $body
             }
-            ::connectome_basis::neuron_models::neuron_models::NMKind::ExclusiveDeath(::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantKind::Float64(_)) => {
-                type $NM = ::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_64::NMExclusiveDeathQuantFloat64;
+            crate::connectome_basis::neuron_models::neuron_models::NMKind::ExclusiveDeath(crate::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantKind::Float64(_)) => {
+                type $NM = crate::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_64::NMExclusiveDeathQuantFloat64;
                 $body
             }
-            ::connectome_basis::neuron_models::neuron_models::NMKind::ExclusivePower(::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantKind::Float16(_)) => {
-                type $NM = ::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_16::NMExclusivePowerQuantFloat16;
+            crate::connectome_basis::neuron_models::neuron_models::NMKind::ExclusivePower(crate::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantKind::Float16(_)) => {
+                type $NM = crate::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_16::NMExclusivePowerQuantFloat16;
                 $body
             }
-            ::connectome_basis::neuron_models::neuron_models::NMKind::ExclusivePower(::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantKind::BFloat16(_)) => {
-                type $NM = ::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_bfloat_16::NMExclusivePowerQuantBFloat16;
+            crate::connectome_basis::neuron_models::neuron_models::NMKind::ExclusivePower(crate::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantKind::BFloat16(_)) => {
+                type $NM = crate::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_bfloat_16::NMExclusivePowerQuantBFloat16;
                 $body
             }
-            ::connectome_basis::neuron_models::neuron_models::NMKind::ExclusivePower(::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantKind::Float32(_)) => {
-                type $NM = ::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
+            crate::connectome_basis::neuron_models::neuron_models::NMKind::ExclusivePower(crate::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantKind::Float32(_)) => {
+                type $NM = crate::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
                 $body
             }
-            ::connectome_basis::neuron_models::neuron_models::NMKind::ExclusivePower(::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantKind::Float64(_)) => {
-                type $NM = ::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_64::NMExclusivePowerQuantFloat64;
+            crate::connectome_basis::neuron_models::neuron_models::NMKind::ExclusivePower(crate::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantKind::Float64(_)) => {
+                type $NM = crate::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_64::NMExclusivePowerQuantFloat64;
                 $body
             }
-            ::connectome_basis::neuron_models::neuron_models::NMKind::FeagiAdvanced(::connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::NMFeagiAdvancedQuantKind::Standard32Bit(_)) => {
-                type $NM = ::connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::quant_standard_32_bit::NMFeagiAdvancedQuantStandard32Bit;
+            crate::connectome_basis::neuron_models::neuron_models::NMKind::FeagiAdvanced(crate::connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::NMFeagiAdvancedQuantKind::Standard32Bit(_)) => {
+                type $NM = crate::connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::quant_standard_32_bit::NMFeagiAdvancedQuantStandard32Bit;
                 $body
             }
-            ::connectome_basis::neuron_models::neuron_models::NMKind::FeagiSimple(::connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::NMFeagiSimpleQuantKind::Standard32Bit(_)) => {
-                type $NM = ::connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
+            crate::connectome_basis::neuron_models::neuron_models::NMKind::FeagiSimple(crate::connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::NMFeagiSimpleQuantKind::Standard32Bit(_)) => {
+                type $NM = crate::connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
                 $body
             }
-            ::connectome_basis::neuron_models::neuron_models::NMKind::FeagiLegacy(::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantKind::Standard32Bit(_)) => {
-                type $NM = ::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+            crate::connectome_basis::neuron_models::neuron_models::NMKind::FeagiLegacy(crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantKind::Standard32Bit(_)) => {
+                type $NM = crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
                 $body
             }
-            ::connectome_basis::neuron_models::neuron_models::NMKind::FeagiLegacyMemory(::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind::Standard32Bit(_)) => {
-                type $NM = ::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+            crate::connectome_basis::neuron_models::neuron_models::NMKind::FeagiLegacyMemory(crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind::Standard32Bit(_)) => {
+                type $NM = crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
                 $body
             }
         }
@@ -1675,52 +1675,52 @@ pub(super) use with_neuron_model;
 macro_rules! with_neurogenesis {
     ($neurogenesis:expr, $inner:ident, $NM:ident => $body:expr) => {
         match $neurogenesis {
-            ::connectome_basis::neuron_models::neuron_models::NMEnum::ExclusiveDeath(::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantEnum::Float16($inner)) => {
-                type $NM = ::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_16::NMExclusiveDeathQuantFloat16;
+            crate::connectome_basis::neuron_models::neuron_models::NMEnum::ExclusiveDeath(crate::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantEnum::Float16($inner)) => {
+                type $NM = crate::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_16::NMExclusiveDeathQuantFloat16;
                 $body
             }
-            ::connectome_basis::neuron_models::neuron_models::NMEnum::ExclusiveDeath(::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantEnum::BFloat16($inner)) => {
-                type $NM = ::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_bfloat_16::NMExclusiveDeathQuantBFloat16;
+            crate::connectome_basis::neuron_models::neuron_models::NMEnum::ExclusiveDeath(crate::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantEnum::BFloat16($inner)) => {
+                type $NM = crate::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_bfloat_16::NMExclusiveDeathQuantBFloat16;
                 $body
             }
-            ::connectome_basis::neuron_models::neuron_models::NMEnum::ExclusiveDeath(::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantEnum::Float32($inner)) => {
-                type $NM = ::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_32::NMExclusiveDeathQuantFloat32;
+            crate::connectome_basis::neuron_models::neuron_models::NMEnum::ExclusiveDeath(crate::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantEnum::Float32($inner)) => {
+                type $NM = crate::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_32::NMExclusiveDeathQuantFloat32;
                 $body
             }
-            ::connectome_basis::neuron_models::neuron_models::NMEnum::ExclusiveDeath(::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantEnum::Float64($inner)) => {
-                type $NM = ::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_64::NMExclusiveDeathQuantFloat64;
+            crate::connectome_basis::neuron_models::neuron_models::NMEnum::ExclusiveDeath(crate::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantEnum::Float64($inner)) => {
+                type $NM = crate::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::quant_float_64::NMExclusiveDeathQuantFloat64;
                 $body
             }
-            ::connectome_basis::neuron_models::neuron_models::NMEnum::ExclusivePower(::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum::Float16($inner)) => {
-                type $NM = ::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_16::NMExclusivePowerQuantFloat16;
+            crate::connectome_basis::neuron_models::neuron_models::NMEnum::ExclusivePower(crate::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum::Float16($inner)) => {
+                type $NM = crate::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_16::NMExclusivePowerQuantFloat16;
                 $body
             }
-            ::connectome_basis::neuron_models::neuron_models::NMEnum::ExclusivePower(::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum::BFloat16($inner)) => {
-                type $NM = ::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_bfloat_16::NMExclusivePowerQuantBFloat16;
+            crate::connectome_basis::neuron_models::neuron_models::NMEnum::ExclusivePower(crate::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum::BFloat16($inner)) => {
+                type $NM = crate::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_bfloat_16::NMExclusivePowerQuantBFloat16;
                 $body
             }
-            ::connectome_basis::neuron_models::neuron_models::NMEnum::ExclusivePower(::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum::Float32($inner)) => {
-                type $NM = ::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
+            crate::connectome_basis::neuron_models::neuron_models::NMEnum::ExclusivePower(crate::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum::Float32($inner)) => {
+                type $NM = crate::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
                 $body
             }
-            ::connectome_basis::neuron_models::neuron_models::NMEnum::ExclusivePower(::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum::Float64($inner)) => {
-                type $NM = ::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_64::NMExclusivePowerQuantFloat64;
+            crate::connectome_basis::neuron_models::neuron_models::NMEnum::ExclusivePower(crate::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum::Float64($inner)) => {
+                type $NM = crate::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_64::NMExclusivePowerQuantFloat64;
                 $body
             }
-            ::connectome_basis::neuron_models::neuron_models::NMEnum::FeagiSimple(::connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::NMFeagiSimpleQuantEnum::Standard32Bit($inner)) => {
-                type $NM = ::connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
+            crate::connectome_basis::neuron_models::neuron_models::NMEnum::FeagiSimple(crate::connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::NMFeagiSimpleQuantEnum::Standard32Bit($inner)) => {
+                type $NM = crate::connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
                 $body
             }
-            ::connectome_basis::neuron_models::neuron_models::NMEnum::FeagiAdvanced(::connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::NMFeagiAdvancedQuantEnum::Standard32Bit($inner)) => {
-                type $NM = ::connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::quant_standard_32_bit::NMFeagiAdvancedQuantStandard32Bit;
+            crate::connectome_basis::neuron_models::neuron_models::NMEnum::FeagiAdvanced(crate::connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::NMFeagiAdvancedQuantEnum::Standard32Bit($inner)) => {
+                type $NM = crate::connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::quant_standard_32_bit::NMFeagiAdvancedQuantStandard32Bit;
                 $body
             }
-            ::connectome_basis::neuron_models::neuron_models::NMEnum::FeagiLegacy(::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum::Standard32Bit($inner)) => {
-                type $NM = ::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+            crate::connectome_basis::neuron_models::neuron_models::NMEnum::FeagiLegacy(crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum::Standard32Bit($inner)) => {
+                type $NM = crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
                 $body
             }
-            ::connectome_basis::neuron_models::neuron_models::NMEnum::FeagiLegacyMemory(::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum::Standard32Bit($inner)) => {
-                type $NM = ::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+            crate::connectome_basis::neuron_models::neuron_models::NMEnum::FeagiLegacyMemory(crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum::Standard32Bit($inner)) => {
+                type $NM = crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
                 $body
             }
         }
@@ -1734,12 +1734,12 @@ pub(super) use with_neurogenesis;
 macro_rules! with_synapse_model {
     ($definition:expr, $SM:ident => $body:expr) => {
         match $definition {
-            ::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VDefinition::Multiplier(::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantDefinition::Float32(_)) => {
-                type $SM = ::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
+            crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VDefinition::Multiplier(crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantDefinition::Float32(_)) => {
+                type $SM = crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
                 $body
             }
-            ::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VDefinition::Plastic(::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantDefinition::Float32(_)) => {
-                type $SM = ::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
+            crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VDefinition::Plastic(crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantDefinition::Float32(_)) => {
+                type $SM = crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
                 $body
             }
         }
@@ -1753,14 +1753,14 @@ pub(super) use with_synapse_model;
 macro_rules! with_synaptogenesis {
     ($mapping:expr, $inner:ident, $SM:ident => $body:expr) => {
         match $mapping {
-            ::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData::Multiplier(::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum::Float32($inner)) => {
+            crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData::Multiplier(crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum::Float32($inner)) => {
                 #[allow(dead_code)]
-                type $SM = ::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
+                type $SM = crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
                 $body
             }
-            ::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData::Plastic(::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantEnum::Float32($inner)) => {
+            crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData::Plastic(crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantEnum::Float32($inner)) => {
                 #[allow(dead_code)]
-                type $SM = ::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
+                type $SM = crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
                 $body
             }
         }
@@ -1780,7 +1780,7 @@ impl_rayon_neuron_model!(
     NMExclusivePowerQuantFloat64 => exclusive_power_float_64,
     NMFeagiSimpleQuantStandard32Bit => feagi_simple_32_bit,
     NMFeagiAdvancedQuantStandard32Bit => feagi_advanced_32_bit,
-    NMFeagiLegacyQuantStandard32Bit => feagi_legacy_32_bit [crate::neuron_model_dynamics::feagi_legacy::spike_train_bursts],
+    NMFeagiLegacyQuantStandard32Bit => feagi_legacy_32_bit [crate::burst_cpu::neuron_model_dynamics::feagi_legacy::spike_train_bursts],
     NMFeagiLegacyMemoryQuantStandard32Bit => feagi_legacy_memory_32_bit,
 );
 

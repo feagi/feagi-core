@@ -6,47 +6,47 @@ use super::plastic_synapses_tests::{
     add_area, add_area_with, add_cortical_area, add_mapping, add_plastic_mapping, add_plastic_mapping_by, all_to_all, area_neurogenesis_with, new_engine, run_burst, Area, Engine,
     Fiq, PlasticMapping,
 };
-use burst_basis::burst_engine::BurstEngine;
-use burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditResultantEnum};
-use burst_basis::connectome_reshaping::{
+use crate::burst_basis::burst_engine::BurstEngine;
+use crate::burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditResultantEnum};
+use crate::burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeStepAxonBundleRemove, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaRemove,
     ConnectomeReshapeStepCorticalAreaResize,
     ConnectomeReshapeStepLearnedMappingAdd, ConnectomeReshapeStepLearnedMappingRemove, ConnectomeReshapeStepMemoryInputAdd,
     ConnectomeReshapeStepMemoryInputRemove, ConnectomeReshapeStepMemoryReplayAdd, ConnectomeReshapeStepModulationReplace, ConnectomeReshapeStepResultantEnum,
     ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
 };
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::wrapped as memory_wrapped;
-use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-use connectome_basis::modulation::{
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::wrapped as memory_wrapped;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use crate::connectome_basis::modulation::{
     ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings, ModulatorStrength, ModulatorTiming,
 };
-use burst_basis::connectome_reshaping::ModulatorPlacement;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
+use crate::burst_basis::connectome_reshaping::ModulatorPlacement;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
     LeakHomeostatSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
 };
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantEnum;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantEnum;
 use super::leak_regulation_tests::{leak_edit, neuron_state, state_after_last_burst};
-use connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
-use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
-use connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use crate::neuron_model_dynamics::feagi_legacy_memory::pattern::FiringFingerprint;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
-use crate::neuron_model_dynamics::feagi_legacy_memory::replay::ReplayBlock;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::{
+use crate::connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
+use crate::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
+use crate::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
+use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::pattern::FiringFingerprint;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::replay::ReplayBlock;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::{
     NMFeagiLegacyMemoryDataCorticalInternal, NMFeagiLegacyMemoryDataCorticalProperties, NMFeagiLegacyMemoryDataCorticalVariance,
     NMFeagiLegacyMemoryDataNeuronInternal,
 };
-use connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
-use connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind};
-use connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
-use connectome_basis::visualization::BurstVisualizationData;
+use crate::connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
+use crate::connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
+use crate::connectome_basis::visualization::BurstVisualizationData;
 use core::num::{NonZeroU16, NonZeroU32};
-use feagi_basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronPotential};
-use feagi_basis::parallelism::block_on_thread;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronPotential};
+use crate::basis::parallelism::block_on_thread;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
 
 pub(super) type Bundle = EngineAxonBundleIndex<u32>;
 pub(super) type RemoveError = ConnectomeReshapeError<Fiq>;
@@ -251,7 +251,7 @@ pub(super) fn neurogenesis_of(
     }
 }
 
-pub(super) type Neurogenesis = NMEnum<connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisStorageOrGeneratorTag<Fiq>>;
+pub(super) type Neurogenesis = NMEnum<crate::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisStorageOrGeneratorTag<Fiq>>;
 
 /// The neurons of a memory area of these tests
 pub(super) fn memory_neurogenesis(depth: u16) -> Neurogenesis {
@@ -451,7 +451,7 @@ pub(super) struct AreaState {
     pub(super) neurons: Vec<String>,
     /// How many synapses leave each neuron. Changes when an area it connects to goes
     pub(super) inverse: Vec<String>,
-    pub(super) flags: Vec<crate::shared_structs::PerNeuronUbiquitousFlags>,
+    pub(super) flags: Vec<crate::burst_cpu::shared_structs::PerNeuronUbiquitousFlags>,
     /// The words of each neuron's spike train. None if they are not kept
     pub(super) spike_trains: Option<Vec<Vec<u32>>>,
     /// How many synapses enter each neuron
@@ -829,7 +829,7 @@ impl Brain {
             assert!(listed.insert(index.quant_to_usize()), "no two areas share rings");
             assert!(index.quant_to_usize() < data.delayed_inputs.number_of_areas());
             let (ring, flags, pending, delays, slots_start) =
-                data.delayed_inputs.shape_of(index, feagi_basis::quantization::quantizable::DecimalQuantizationLevel::F32).unwrap();
+                data.delayed_inputs.shape_of(index, crate::basis::quantization::quantizable::DecimalQuantizationLevel::F32).unwrap();
             let neurons = details.occupied_phase_2_engine_neuron_slots.1.quant_to_usize() - details.occupied_phase_2_engine_neuron_slots.0.quant_to_usize();
             assert!(ring >= usize::from(longest.bursts()), "rings as long as the longest delay");
             assert_eq!(flags, neurons * ring, "a place in the ring of every neuron");
@@ -1700,8 +1700,8 @@ fn a_clear_leaves_the_engine_holding_nothing() {
     let held = brain.engine.rayon_data.estimate_held().needed();
     let structure = brain.engine.rayon_data.phase_3_visualization.change_counter().0;
     assert!(held > 0);
-    let clear = burst_basis::connectome_reshaping::ConnectomeReshapeStepClear;
-    feagi_basis::parallelism::block_on_thread(BurstEngine::<Fiq, ()>::run_connectome_edit(&mut brain.engine, clear.into())).unwrap();
+    let clear = crate::burst_basis::connectome_reshaping::ConnectomeReshapeStepClear;
+    crate::basis::parallelism::block_on_thread(BurstEngine::<Fiq, ()>::run_connectome_edit(&mut brain.engine, clear.into())).unwrap();
     assert_eq!(brain.engine.rayon_data.estimate_held().needed(), 0);
     assert_eq!(brain.engine.rayon_data.phase_3_visualization.change_counter().0, structure.wrapping_add(1));
 }

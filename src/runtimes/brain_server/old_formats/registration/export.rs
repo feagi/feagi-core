@@ -7,7 +7,7 @@ use super::format::{
 };
 use super::{motor_key, sensor_key, CENTER_SEGMENT, SEGMENTS};
 use crate::runtimes::brain_server::agent_unit::{AgentChannel, AgentUnit};
-use feagi_genome::basis::cortical_unit::{AreaCoding, Frames, MotorUnit, Placement, RequestError, SensorUnit, Unit};
+use crate::feagi_genome::basis::cortical_unit::{AreaCoding, Frames, MotorUnit, Placement, RequestError, SensorUnit, Unit};
 use serde_json::json;
 
 impl LegacyRegistration {

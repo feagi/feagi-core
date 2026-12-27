@@ -4,24 +4,24 @@
 //! The file worker does everything that takes long. The manager keeps answering, and only swaps the brains: the file worker asks it
 //! to start, then to replace the brain, waits for the manager's signal that the old one is gone, builds, and hands the new one over
 
-use crate::genome_worker::genome_server::requests::categories::genome::AmalgamationPendingSummary;
-use crate::data::genomes::designer::{GenomeConnectomeEditError, GenomeDesigner, LoadGenomeError};
-use crate::data::genomes::file::GenomeFileLoadError;
-use crate::basis::brain_region::BrainRegionID;
-use crate::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
-use crate::genome_worker::genome_server::requests::categories::genome_file::{GenomeLoadError, GenomePart};
-use feagi_basis::feagi_error;
-use feagi_basis::observability::component;
-use feagi_basis::parallelism::feagi_channel::recycling::Recyclable;
-use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome::AmalgamationPendingSummary;
+use crate::feagi_genome::data::genomes::designer::{GenomeConnectomeEditError, GenomeDesigner, LoadGenomeError};
+use crate::feagi_genome::data::genomes::file::GenomeFileLoadError;
+use crate::feagi_genome::basis::brain_region::BrainRegionID;
+use crate::feagi_genome::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_file::{GenomeLoadError, GenomePart};
+use crate::basis::feagi_error;
+use crate::basis::observability::component;
+use crate::basis::parallelism::feagi_channel::recycling::Recyclable;
+use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::{
     FeagiRequestResponseChannelsAllocBackend, FeagiRequesterAlloc, FeagiResponderAlloc,
 };
-use feagi_basis::parallelism::feagi_channel::request_response_channel::FeagiRequestResponseChannelBackend;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditError;
-use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{ConnectomeReshapeError, ConnectomeReshapeStepClear};
-use feagi_connectome::connectome_burst::burst_basis::multi_engine::SingleEngineIndexing;
-use feagi_connectome::connectome_burst::worker_commands::{ConnectomeRequester, NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
+use crate::basis::parallelism::feagi_channel::request_response_channel::FeagiRequestResponseChannelBackend;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditError;
+use crate::feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{ConnectomeReshapeError, ConnectomeReshapeStepClear};
+use crate::feagi_connectome::connectome_burst::burst_basis::multi_engine::SingleEngineIndexing;
+use crate::feagi_connectome::connectome_burst::worker_commands::{ConnectomeRequester, NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
 
 /// Longest genome file that is loaded
 // Bytes of a file, not a quantity of the brain: fixed
@@ -93,14 +93,14 @@ pub enum GenomeSource {
 }
 
 /// A genome that passed the checks
-pub(crate) struct Checked<FIQ: FeagiIndexQuantization> {
+pub(in crate::feagi_genome) struct Checked<FIQ: FeagiIndexQuantization> {
     pub genome: GenomeStorageLiteOrFull<FIQ>,
     pub cortical_areas: u32,
     pub brain_regions: u32,
 }
 
 /// Everything that can be told before the old brain is touched
-pub(crate) fn check<FIQ: FeagiIndexQuantization>(
+pub(in crate::feagi_genome) fn check<FIQ: FeagiIndexQuantization>(
     source: GenomeSource,
     built_ins: &BuiltInGenomes,
 ) -> Result<Checked<FIQ>, GenomeLoadError> {
@@ -146,13 +146,13 @@ fn read_file<FIQ: FeagiIndexQuantization>(bytes: &[u8]) -> Result<GenomeStorageL
 //region Build
 
 /// Drops whatever the engine holds. False if it doesn't answer or refuses
-pub(crate) async fn clear<FIQ: FeagiIndexQuantization>(connectome: &mut ConnectomeRequester<FIQ, SingleEngineIndexing>) -> bool {
+pub(in crate::feagi_genome) async fn clear<FIQ: FeagiIndexQuantization>(connectome: &mut ConnectomeRequester<FIQ, SingleEngineIndexing>) -> bool {
     let request = NeuralProcessingUnitRequest::ConnectomeEdit(SingleEngineIndexing, ConnectomeReshapeStepClear.into());
     matches!(connectome.make_request(request).await, Ok(NeuralProcessingUnitResultant::ConnectomeEdit(_, Ok(_))))
 }
 
 /// Builds the brain in the engine, which the old one must be gone from
-pub(crate) async fn build<FIQ: FeagiIndexQuantization>(
+pub(in crate::feagi_genome) async fn build<FIQ: FeagiIndexQuantization>(
     genome: GenomeStorageLiteOrFull<FIQ>,
     mut connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>,
 ) -> Result<GenomeDesigner<FIQ>, GenomeLoadError> {

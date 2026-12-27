@@ -1,7 +1,7 @@
 //! Morphologies: named connection patterns (vectors, patterns, functions, composite) used by
 //! cortical mappings. Converted from the old `morphology` endpoints.
 
-use feagi_basis::feagi_basis_proc_common::define_request_message_category;
+use crate::basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;
 
 /// A morphology definition, as listed by `Morphologies`

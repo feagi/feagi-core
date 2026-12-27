@@ -1,27 +1,27 @@
 //! The `VoxelPlastic` synapse model: a voxel to voxel model in which every synapse has a weight of its
-//! own, and learns it by the settings in [`crate::synapse_models::plasticity`]
+//! own, and learns it by the settings in [`crate::connectome_basis::synapse_models::plasticity`]
 
 pub mod float_32;
 
-use crate::neuron_layout::voxel::NeuronLayoutVoxel;
-use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::plasticity::{PlasticityRuleError, PlasticityRuleSettings, SynapseLearning};
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleMapperEnum, VoxelToVoxelGeneratedSynapseMapping};
-use crate::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
-use crate::synapse_models::voxel_to_voxel::implementations::SMV2VData;
-use crate::synapse_models::voxel_to_voxel::payload_tag::{
+use crate::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::synapse_models::plasticity::{PlasticityRuleError, PlasticityRuleSettings, SynapseLearning};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleMapperEnum, VoxelToVoxelGeneratedSynapseMapping};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::{
     SMV2VDataTag, SMVoxelToVoxelSynaptogenesisGeneratorParametersTag, SMVoxelToVoxelSynaptogenesisGeneratorTag, SMVoxelToVoxelSynaptogenesisPropertiesTag,
 };
 #[cfg(feature = "alloc")]
-use crate::synapse_models::voxel_to_voxel::payload_tag::{SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag, SMVoxelToVoxelSynaptogenesisStorageTag};
-use crate::synapse_models::voxel_to_voxel::synaptogenesis::generator::{
+use crate::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::{SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag, SMVoxelToVoxelSynaptogenesisStorageTag};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::{
     VoxelToVoxelSynaptogenesisGenerator, VoxelToVoxelSynaptogenesisGeneratorParameters,
 };
-use crate::synapse_models::voxel_to_voxel::synaptogenesis::synapse_functions::VoxelToVoxelSynapseInternalGeneration;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::synapse_functions::VoxelToVoxelSynapseInternalGeneration;
 #[cfg(feature = "alloc")]
-use crate::synapse_models::voxel_to_voxel::synaptogenesis::{VoxelToVoxelSynaptogenesis, VoxelToVoxelSynaptogenesisStorageOrGenerator};
-use crate::synapse_models::voxel_to_voxel::{SynapseV2VModelDefinition, SynapseV2VModelParameter};
-use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedDecimalUnwrappedTrait};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::{VoxelToVoxelSynaptogenesis, VoxelToVoxelSynaptogenesisStorageOrGenerator};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::{SynapseV2VModelDefinition, SynapseV2VModelParameter};
+use crate::basis::prelude::{QuantizedDecimalTrait, QuantizedDecimalUnwrappedTrait};
 
 /// The Plastic V2V synapse passes on what it gets by a weight, which changes with what both of its ends do
 pub trait SMV2VPlasticDefinition:

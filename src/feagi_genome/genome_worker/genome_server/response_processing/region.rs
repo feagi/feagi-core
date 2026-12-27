@@ -1,25 +1,25 @@
 use super::amalgamation::{clone_region, Amalgamations};
-use crate::genome_worker::genome_server::requests::unread::Unread;
+use crate::feagi_genome::genome_worker::genome_server::requests::unread::Unread;
 use super::cortical_area::modulators_without_driver;
 use super::region_recording::{
     change_area_region_and_record, change_parent_and_record, create_and_record, delete_raising_and_record, delete_with_members_and_record, edit_and_record,
     relocate_and_record,
 };
-use crate::genome_worker::genome_server::change_log::ChangeLog;
+use crate::feagi_genome::genome_worker::genome_server::change_log::ChangeLog;
 use super::region_ports::{area_texts, board_violations, encoding_entries, ports_edit, EntryForm};
-use crate::genome_worker::genome_server::requests::categories::prelude::*;
-use feagi_basis::feagi_message::request::feagi_request_message_category::FeagiCategoryResponder;
-use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
+use crate::basis::feagi_message::request::feagi_request_message_category::FeagiCategoryResponder;
+use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 use std::collections::{BTreeMap, HashMap};
 use super::cortical_mapping::find_cortical_id;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use crate::basis::brain_region::BrainRegionID;
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
-use crate::data::containers::brain_region::BrainRegionContainerUniversalMut;
-use crate::data::containers::{GenomeObjectCoordinate2D, GenomeObjectCoordinate3D, GenomeObjectMetadata, GenomeObjectPositioning};
-use crate::data::genomes::designer::{DeleteBrainRegionAndMembersError, DeleteCorticalAreasError, EditBrainRegionError, GenomeDesigner, EditRegionPortsError, MemberRelocation, MoveReport, RegionMember, RegionPortsEdit};
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_genome::basis::brain_region::BrainRegionID;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
+use crate::feagi_genome::data::containers::brain_region::BrainRegionContainerUniversalMut;
+use crate::feagi_genome::data::containers::{GenomeObjectCoordinate2D, GenomeObjectCoordinate3D, GenomeObjectMetadata, GenomeObjectPositioning};
+use crate::feagi_genome::data::genomes::designer::{DeleteBrainRegionAndMembersError, DeleteCorticalAreasError, EditBrainRegionError, GenomeDesigner, EditRegionPortsError, MemberRelocation, MoveReport, RegionMember, RegionPortsEdit};
 
-pub(crate) async fn region_response<FIQ: FeagiIndexQuantization>(
+pub(in crate::feagi_genome) async fn region_response<FIQ: FeagiIndexQuantization>(
     responder: &FeagiCategoryResponder<RegionRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
     graph:  &mut GenomeDesigner<FIQ>,
     amalgamations: &mut Amalgamations<FIQ>,
@@ -152,7 +152,7 @@ fn of_delete(error: EditRegionError) -> EditRegionError {
 }
 
 /// Every brain region by its ID, with what it holds
-pub(crate) fn region_entries<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>) -> HashMap<String, RegionMembersEntry> {
+pub(in crate::feagi_genome) fn region_entries<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>) -> HashMap<String, RegionMembersEntry> {
     // Worked out once, for all regions
     let mut views = graph.region_port_views();
     let mut entry = |id: &BrainRegionID| {

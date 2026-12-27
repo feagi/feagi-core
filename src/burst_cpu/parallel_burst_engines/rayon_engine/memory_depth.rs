@@ -1,21 +1,21 @@
 //! Gives a memory area another temporal depth, and has it forget what it learned at the old one, all between bursts
 
-use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
-use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
-use crate::parallel_burst_engines::rayon_engine::memory::RayonMemoryModel;
-use crate::parallel_burst_engines::rayon_engine::memory_limit::{bytes_per_spike_train, Estimate};
-use burst_basis::connectome_editing::{ConnectomeEditCorticalAreaProperties, ConnectomeEditHandler};
-use burst_basis::connectome_reshaping::{
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::memory::RayonMemoryModel;
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::memory_limit::{bytes_per_spike_train, Estimate};
+use crate::burst_basis::connectome_editing::{ConnectomeEditCorticalAreaProperties, ConnectomeEditHandler};
+use crate::burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeResultantMemoryTemporalDepthSet, ConnectomeReshapeStep, ConnectomeReshapeStepHandler,
     ConnectomeReshapeStepMemoryTemporalDepthSet,
 };
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
-use connectome_basis::neuron_models::neuron_models::NMEnum;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind;
-use feagi_basis::prelude::QuantizedElementBase;
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
+use crate::connectome_basis::neuron_models::neuron_models::NMEnum;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind;
+use crate::basis::prelude::QuantizedElementBase;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
 
 type Area<FIQ> = EngineCorticalIndex<<FIQ as FeagiIndexQuantization>::CorticalAreaIndexCountQuant>;
 

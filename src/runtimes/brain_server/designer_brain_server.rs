@@ -1,11 +1,11 @@
-use feagi_basis::parallelism::feagi_signal::implementations::std_signal::FeagiSignalStdBackend;
-use feagi_genome::genome_worker::genome_server::brain_access::BrainAccess;
+use crate::basis::parallelism::feagi_signal::implementations::std_signal::FeagiSignalStdBackend;
+use crate::feagi_genome::genome_worker::genome_server::brain_access::BrainAccess;
 use crate::runtimes::brain_server::agent_numbers::create_agent_numbers_channels;
 use super::served::{create_old_calls, old_call_configurables, Forms, OldCallRequesters, OldCallsWork, Uploads};
 use crate::runtimes::brain_server::health::HealthReporter;
 use crate::runtimes::brain_server::rest_refusals::BrainRefusals;
-use feagi_genome::genome_worker::genome_file_worker::GenomeLoading;
-use feagi_genome::genome_worker::genome_load::{create_load_step_channels, BuiltInGenomes};
+use crate::feagi_genome::genome_worker::genome_file_worker::GenomeLoading;
+use crate::feagi_genome::genome_worker::genome_load::{create_load_step_channels, BuiltInGenomes};
 use crate::runtimes::brain_server::request_agents::{AgentInputRequestCategory, AgentRegistrationRequestCategory, RegisteredAgentsRequestCategory};
 use crate::runtimes::brain_server::rest_registration::RestRegistration;
 use crate::runtimes::brain_server::request_network::{connection_info, AdvertisedAddresses, ReadConnectionInfoFeagiRequestMessageResponse, NetworkRequestCategory, NetworkRequests, NetworkResponses};
@@ -19,42 +19,42 @@ use core::future::{pending, poll_fn, Future};
 use core::ops::ControlFlow;
 use core::pin::{pin, Pin};
 use std::collections::HashMap;
-use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiCategoryResponder, FeagiRequestCategory};
-use feagi_basis::parallelism::block_on_thread;
-use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{FeagiRequestResponseChannelsAllocBackend, FeagiResponderAlloc};
-use feagi_basis::parallelism::feagi_worker::feagi_worker::FeagiWorker;
-use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::{FeagiWorkerBuilder, WorkerStartError};
-use feagi_basis::parallelism::feagi_worker::worker_commands::{FeagiWorkerRequest, FeagiWorkerResponse};
-use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_processor::FeagiWorkerCommandProcessor;
-use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_router::FeagiWorkerCommandRouter;
-use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
-use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::FeagiWorkerSpawnError;
-use feagi_basis::target_frequency::{TargetFrequency, TargetFrequencyError};
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
-use feagi_connectome::connectome_basis::visualization::BurstVisualizationData;
-use feagi_connectome::connectome_burst::burst_basis::neuron_io::create_neuron_io_channels;
-use feagi_connectome::connectome_burst::burst_basis::visualization::{AllocVisualizationTransmitter, BurstEngineVisualizationFull};
-use feagi_connectome::connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitError, CPURayonBurstEngineInitParameters};
-use feagi_connectome::connectome_burst::npu_workers::std_single_engine::{NeuronProcessorSingleEngineWorkerBuilder, NeuronProcessorSingleEngineWorkerBuilderError};
-use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
-use feagi_genome::genome_worker::genome_file_worker::{GenomeFileWorkerBuilder, UploadCalls};
-use feagi_genome::genome_worker::genome_server::brain_summary::create_brain_summary_channels;
-use feagi_genome::genome_worker::genome_server::genome_copy::create_genome_copy_channels;
-use feagi_genome::genome_worker::genome_server::requests::categories::genome_file::GenomeFileRequestCategory;
-use feagi_genome::genome_worker::genome_server::requests::category_structs::{GenomeManagerConfigurables, GenomeManagerRequesters};
-use feagi_genome::genome_worker::genome_server::unit_areas::create_unit_areas_channels;
-use feagi_genome::genome_worker::genome_server::worker_builder::{GenomeManagerWorkerBuilder, GenomeManagerWorkerBuilderError};
-use feagi_interop::node::feagi_node_flags::FeagiNodeFlags;
-use feagi_interop::node::feagi_role::{FeagiRole, FeagiRoles};
-use feagi_interop::transport::rest::server::error::FeagiRestServerError;
-use feagi_interop::transport::rest::server::server_basis::RestServerWorkerBuilder;
-use feagi_interop::transport::rest::server::server_std::{StdRestServerBuilder, StdRestServerWorker};
-use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
-use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfiguration;
-use feagi_agent_loop::keys::{ALL_BRAIN_FRAME_KEYS, ALL_MOTOR_KEYS};
-use feagi_interop::transport::zenoh::zenoh_published_stream::ZenohPublishedStream;
-use feagi_interop::transport::zenoh::zenoh_visualization_key::neuron_visualization_key;
-use feagi_interop::transport::zenoh::zenoh_worker_builder::{FeagiBuildZenohWorkerError, ZenohStdWorker, ZenohWorkerBuilder};
+use crate::basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiCategoryResponder, FeagiRequestCategory};
+use crate::basis::parallelism::block_on_thread;
+use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::{FeagiRequestResponseChannelsAllocBackend, FeagiResponderAlloc};
+use crate::basis::parallelism::feagi_worker::feagi_worker::FeagiWorker;
+use crate::basis::parallelism::feagi_worker::feagi_worker_builder::{FeagiWorkerBuilder, WorkerStartError};
+use crate::basis::parallelism::feagi_worker::worker_commands::{FeagiWorkerRequest, FeagiWorkerResponse};
+use crate::basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_processor::FeagiWorkerCommandProcessor;
+use crate::basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_router::FeagiWorkerCommandRouter;
+use crate::basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
+use crate::basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::FeagiWorkerSpawnError;
+use crate::basis::target_frequency::{TargetFrequency, TargetFrequencyError};
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
+use crate::feagi_connectome::connectome_basis::visualization::BurstVisualizationData;
+use crate::feagi_connectome::connectome_burst::burst_basis::neuron_io::create_neuron_io_channels;
+use crate::feagi_connectome::connectome_burst::burst_basis::visualization::{AllocVisualizationTransmitter, BurstEngineVisualizationFull};
+use crate::feagi_connectome::connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitError, CPURayonBurstEngineInitParameters};
+use crate::feagi_connectome::connectome_burst::npu_workers::std_single_engine::{NeuronProcessorSingleEngineWorkerBuilder, NeuronProcessorSingleEngineWorkerBuilderError};
+use crate::feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
+use crate::feagi_genome::genome_worker::genome_file_worker::{GenomeFileWorkerBuilder, UploadCalls};
+use crate::feagi_genome::genome_worker::genome_server::brain_summary::create_brain_summary_channels;
+use crate::feagi_genome::genome_worker::genome_server::genome_copy::create_genome_copy_channels;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_file::GenomeFileRequestCategory;
+use crate::feagi_genome::genome_worker::genome_server::requests::category_structs::{GenomeManagerConfigurables, GenomeManagerRequesters};
+use crate::feagi_genome::genome_worker::genome_server::unit_areas::create_unit_areas_channels;
+use crate::feagi_genome::genome_worker::genome_server::worker_builder::{GenomeManagerWorkerBuilder, GenomeManagerWorkerBuilderError};
+use crate::feagi_interop::node::feagi_node_flags::FeagiNodeFlags;
+use crate::feagi_interop::node::feagi_role::{FeagiRole, FeagiRoles};
+use crate::feagi_interop::transport::rest::server::error::FeagiRestServerError;
+use crate::feagi_interop::transport::rest::server::server_basis::RestServerWorkerBuilder;
+use crate::feagi_interop::transport::rest::server::server_std::{StdRestServerBuilder, StdRestServerWorker};
+use crate::feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
+use crate::feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfiguration;
+use crate::feagi_agent_loop::keys::{ALL_BRAIN_FRAME_KEYS, ALL_MOTOR_KEYS};
+use crate::feagi_interop::transport::zenoh::zenoh_published_stream::ZenohPublishedStream;
+use crate::feagi_interop::transport::zenoh::zenoh_visualization_key::neuron_visualization_key;
+use crate::feagi_interop::transport::zenoh::zenoh_worker_builder::{FeagiBuildZenohWorkerError, ZenohStdWorker, ZenohWorkerBuilder};
 
 type ChannelBackend = FeagiRequestResponseChannelsAllocBackend;
 
@@ -107,7 +107,7 @@ type DocumentedGroup = (
 /// OpenAPI document of `DocumentedGroup`, written at compile time
 #[cfg(feature = "rest_open_api")]
 #[allow(long_running_const_eval)] // It ends: the work grows with the number of routes only
-const OPEN_API_JSON: &str = feagi_interop::feagi_open_api_json!(DocumentedGroup, ChannelBackend);
+const OPEN_API_JSON: &str = crate::feagi_interop::feagi_open_api_json!(DocumentedGroup, ChannelBackend);
 
 /// How many commands can be queued on the brain server worker at once. Only `Stop` is sent
 const COMMAND_QUEUE_LENGTH: usize = 1;
@@ -506,16 +506,16 @@ pub enum DesignerBrainServerLaunchError {
 #[cfg(test)]
 mod file_worker_stop_tests {
     use super::*;
-    use feagi_genome::genome_worker::genome_server::requests::categories::genome_upload::{
+    use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_upload::{
         CreateUploadFeagiRequestMessage, GenomeFileUploads, GenomeUploadRequests,
     };
-    use feagi_genome::genome_worker::genome_load::{LoadStep, LoadStepDone};
-    use feagi_genome::genome_worker::genome_server::genome_copy::{GenomeCopy, GenomeCopyQuestion};
-    use feagi_genome::genome_worker::genome_server::requests::categories::genome_file::{
+    use crate::feagi_genome::genome_worker::genome_load::{LoadStep, LoadStepDone};
+    use crate::feagi_genome::genome_worker::genome_server::genome_copy::{GenomeCopy, GenomeCopyQuestion};
+    use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_file::{
         GenomeFileRequests, GenomeLoadError, ReadDownloadFeagiRequestMessage,
     };
     use std::time::Instant;
-    use feagi_basis::parallelism::block_on_thread;
+    use crate::basis::parallelism::block_on_thread;
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -633,8 +633,8 @@ mod tests {
         create_old_calls_to, OldAreaEditMessage, OldAreaEditRequestCategory, OldAreaEditRequests, OldAreaEditResponses,
     };
     use core::task::Poll;
-    use feagi_genome::genome_worker::genome_server::requests::categories::genome::GenomeRequestCategory;
-    use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
+    use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome::GenomeRequestCategory;
+    use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
         CorticalAreaRequestCategory, CorticalMappingRequestCategory, MorphologyRequestCategory, ReadInfoFeagiRequestMessage,
         ReadMappingListFeagiRequestMessage,
     };
@@ -749,9 +749,9 @@ mod tests {
 #[cfg(test)]
 mod one_declaration_per_path {
     use super::{ChannelBackend, DocumentedGroup};
-    use feagi_basis::feagi_message::feagi_message_description::FeagiMessagePathElementDescription as Element;
-    use feagi_interop::transport::rest::server::open_api_builder::OpenApiCategories;
-    use feagi_interop::transport::rest::server::server_basis::GroupRestRoutes;
+    use crate::basis::feagi_message::feagi_message_description::FeagiMessagePathElementDescription as Element;
+    use crate::feagi_interop::transport::rest::server::open_api_builder::OpenApiCategories;
+    use crate::feagi_interop::transport::rest::server::server_basis::GroupRestRoutes;
 
     /// The first of the group would answer, and the list of calls would show its words only. The old calls are left out, as they
     /// stand before the genome manager's on the same paths

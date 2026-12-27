@@ -1,18 +1,18 @@
 use alloc::vec;
 use alloc::vec::Vec;
-use crate::neuron_layout::voxel::NeuronLayoutVoxel;
-use crate::neuron_layout::NeuronLayoutParameters;
-use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::{
+use crate::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use crate::connectome_basis::neuron_layout::NeuronLayoutParameters;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{
     checked_pair_count, voxel_size_and_density, voxel_coordinates, ConnectivityRuleMapperInitError, ConnectivityRuleMapper,
     ConnectivityRuleMapperEnum, numbered_synapses, VoxelToVoxelGeneratedSynapseMapping, ConnectivityRuleMapperInitParameters,
 };
 use core::ops::Range;
 use serde::{Deserialize, Serialize};
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_basis::voxels::CorticalAreaVoxelLinearIndex;
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::basis::{positions, voxel_count};
-use crate::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, AxonBundleLocalSynapseIndex, SynapseCount};
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::basis::voxels::CorticalAreaVoxelLinearIndex;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::basis::{positions, voxel_count};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, AxonBundleLocalSynapseIndex, SynapseCount};
 
 /// Connectivity Generator that connects source voxels to a destination voxels by a delta. A delta given more than
 /// once connects only once

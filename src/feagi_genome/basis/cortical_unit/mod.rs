@@ -2,13 +2,13 @@
 //! in `feagi-io-units`; this module re-exports them and holds the answer to a request.
 
 #[cfg(feature = "alloc")]
-pub(crate) mod new_area;
+pub(in crate::feagi_genome) mod new_area;
 
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use feagi_io_units::AllowedFrames;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::feagi_io_units::AllowedFrames;
 use serde::{Deserialize, Serialize};
 
-pub use feagi_io_units::{
+pub use crate::feagi_io_units::{
     AreaCoding, AreaName, CheckedUnit, CorticalUnitSpawnRequest, CreationFailure, Frames, MotorUnit, NewArea, Placement, RequestError, SensorUnit, Unit, UnitArea,
     UnitAreaError, UnitAreaRole, ValueCount, MAX_AREAS,
 };
@@ -39,7 +39,7 @@ pub fn choices_that_fit(unit: Unit) -> impl Iterator<Item = (Frames, Placement)>
 
 /// A request that gives an area the coding it has, in its group. None if no request does, such as for an area that came with a coding its
 /// unit does not make
-pub(crate) fn request_of_area(area: &UnitArea) -> Option<CorticalUnitSpawnRequest> {
+pub(in crate::feagi_genome) fn request_of_area(area: &UnitArea) -> Option<CorticalUnitSpawnRequest> {
     let coding = area.unit().definition().areas.get(usize::from(area.area()))?.coding;
     let (frames, placement) = choices_of_unit(area.unit()).find(|&(frames, placement)| coding.resolve(frames, placement) == area.coding())?;
     Some(CorticalUnitSpawnRequest::new(area.unit()).with_group(area.group()).with_frames(frames).with_placement(placement))
@@ -58,7 +58,7 @@ pub struct CorticalUnitSpawnResponse {
 }
 
 impl CorticalUnitSpawnResponse {
-    pub(crate) fn new(generated_cortical_identifiers: heapless::Vec<CorticalIdentifier, MAX_AREAS>) -> Self {
+    pub(in crate::feagi_genome) fn new(generated_cortical_identifiers: heapless::Vec<CorticalIdentifier, MAX_AREAS>) -> Self {
         Self { generated_cortical_identifiers }
     }
 

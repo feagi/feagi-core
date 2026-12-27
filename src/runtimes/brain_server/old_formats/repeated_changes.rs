@@ -1,16 +1,16 @@
 //! An entry of the change history as programs of the old interface send it back to be repeated. It may be from an older FEAGI, so what
 //! it says in the old words is turned into the current ones here, before the genome gets it
 
-use feagi_basis::feagi_basis_proc_common::define_request_message_category;
-use feagi_basis::feagi_message::request::feagi_request_message_category::FeagiCategoryRequester;
-use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
-use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
-use feagi_genome::genome_worker::genome_server::change_log::{ChangeSnapshot, GenomeChangeID, GenomeChangeOperation as Operation};
-use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::CorticalAreaInfo;
-use feagi_genome::genome_worker::genome_server::requests::categories::genome::{
+use crate::basis::feagi_basis_proc_common::define_request_message_category;
+use crate::basis::feagi_message::request::feagi_request_message_category::FeagiCategoryRequester;
+use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
+use crate::feagi_genome::genome_worker::genome_server::change_log::{ChangeSnapshot, GenomeChangeID, GenomeChangeOperation as Operation};
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::CorticalAreaInfo;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome::{
     ApplyChangeError, ChangeApplyStatus, CreateChangesApplyFeagiRequestMessage as GenomeChangesApply, GenomeRequestCategory,
 };
-use feagi_interop::transport::rest::server::server_basis::{ReadError, SentRequest};
+use crate::feagi_interop::transport::rest::server::server_basis::{ReadError, SentRequest};
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

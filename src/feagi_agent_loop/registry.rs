@@ -1,10 +1,10 @@
 //! The agents a brain knows, and the checks on what they send. Plain data: no threads, no network, no clock
 
-use crate::frames::{claimed_sequence, is_newer, is_too_old, read_sensor_frame, voxel_at, FrameArea, FrameError, SensorHeader, SensorNote, BURSTS_AFTER_PAUSE, SENSOR_HEADER_BYTES};
-use crate::registration::{FeagiAgentIdentifier, MAX_AREAS_OF_AGENT, MAX_STIMULATED_AREAS_OF_AGENT};
+use crate::feagi_agent_loop::frames::{claimed_sequence, is_newer, is_too_old, read_sensor_frame, voxel_at, FrameArea, FrameError, SensorHeader, SensorNote, BURSTS_AFTER_PAUSE, SENSOR_HEADER_BYTES};
+use crate::feagi_agent_loop::registration::{FeagiAgentIdentifier, MAX_AREAS_OF_AGENT, MAX_STIMULATED_AREAS_OF_AGENT};
 use alloc::vec::Vec;
 use core::num::NonZeroU32;
-use feagi_interop::node::feagi_node_id::FeagiNodeID;
+use crate::feagi_interop::node::feagi_node_id::FeagiNodeID;
 
 pub const MAX_AGENTS: usize = 64;
 
@@ -249,7 +249,7 @@ impl<Link> AgentRegistry<Link> {
             .iter()
             .filter(|area| area.direction != AreaDirection::Motor)
             .map(|area| area.size.iter().map(|side| u64::from(*side)).product());
-        let max_frame_bytes = SENSOR_HEADER_BYTES as u64 + crate::frames::areas_bytes(voxels);
+        let max_frame_bytes = SENSOR_HEADER_BYTES as u64 + crate::feagi_agent_loop::frames::areas_bytes(voxels);
         self.agents.push(RegisteredAgent {
             id,
             node_id,

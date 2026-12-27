@@ -1,20 +1,20 @@
-use connectome_basis::spike_train::SpikeTrain;
-use crate::synapse_cpu_parallel_dynamics::plasticity::{
+use crate::connectome_basis::spike_train::SpikeTrain;
+use crate::burst_cpu::synapse_cpu_parallel_dynamics::plasticity::{
     is_covered_by, learn_synapse, saw_fire, start_burst, AxonBundleLearningInputs, BurstLearning, BurstSignal, FiredInWindow,
     LearningSynapseCPUParallelDynamics, PairRule, PlasticBundleState,
 };
-use crate::synapse_cpu_parallel_dynamics::{CPUParallelSynapseDynamics, SynapseCPUBundleState, SynapseCPUParallelDynamics};
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::synapse_models::plasticity::SynapseLearning;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
+use crate::burst_cpu::synapse_cpu_parallel_dynamics::{CPUParallelSynapseDynamics, SynapseCPUBundleState, SynapseCPUParallelDynamics};
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::synapse_models::plasticity::SynapseLearning;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
     PlasticityMode, SMV2VPlasticDataAxonBundleInternal, SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticDefinition,
     SMV2VPlasticQuantDefinition,
 };
-use connectome_basis::synapse_models::voxel_to_voxel::AxonBundleLocalSynapseIndex;
-use feagi_basis::neurons::CorticalAreaNeuronPotential;
-use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedDecimalUnwrappedTrait, QuantizedElementBase};
-use feagi_basis::BurstIndex;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::AxonBundleLocalSynapseIndex;
+use crate::basis::neurons::CorticalAreaNeuronPotential;
+use crate::basis::prelude::{QuantizedDecimalTrait, QuantizedDecimalUnwrappedTrait, QuantizedElementBase};
+use crate::basis::BurstIndex;
 
 impl SynapseCPUBundleState for SMV2VPlasticFloat32Definition {
     type BundleState = PlasticBundleState<<Self as SMV2VPlasticDefinition>::Weight>;

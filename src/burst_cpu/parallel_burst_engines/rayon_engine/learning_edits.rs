@@ -1,20 +1,20 @@
 //! Stopping and starting learning, and giving learned weights back their start, between bursts. No array changes its length. A burst reads the
 //! switches and weights as it always did
 
-use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
-use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
-use crate::parallel_burst_engines::rayon_engine::memory::memory_switch_mut;
-use burst_basis::connectome_editing::{
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::memory::memory_switch_mut;
+use crate::burst_basis::connectome_editing::{
     ConnectomeEditError, ConnectomeEditHandler, ConnectomeEditLearningSwitch, ConnectomeEditResetWeights, ConnectomeEditResultantLearningSwitch,
     ConnectomeEditResultantResetWeights, ConnectomeEditStep, LearningTarget, WeightsTarget,
 };
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::synapse_models::plasticity::SynapseLearning;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantDefinition;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VDefinition;
-use connectome_basis::synapse_models::voxel_to_voxel::{EngineAxonBundleIndex, SynapseModelAxonBundleQuantIndex, SynapseModelSynapseQuantIndex};
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::synapse_models::plasticity::SynapseLearning;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantDefinition;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VDefinition;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::{EngineAxonBundleIndex, SynapseModelAxonBundleQuantIndex, SynapseModelSynapseQuantIndex};
 use core::ops::Range;
-use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
+use crate::basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
 
 /// Where a plastic axon bundle has its settings and its synapses among those of the plastic model
 struct PlasticBundlePlace<FIQ: FeagiIndexQuantization> {

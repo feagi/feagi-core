@@ -1,11 +1,11 @@
 
 use serde::{Deserialize, Serialize};
-use feagi_basis::collections::spatial::spatial_indexer::SpatialIndexer;
-use feagi_basis::collections::spatial::verify_non_zero_axis;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use crate::collections::spatial::spatial_indexer::{SpatialIndexerCommon, SpecificSpatialIndexer, SpecificSpatialIndexerEnum};
-use crate::collections::spatial::{array_serde, SpatialIndexerError};
-use crate::collections::spatial::writer::{SpatialIndexWriterEnum, SpatialIndexerWriter};
+use crate::basis::collections::spatial::spatial_indexer::SpatialIndexer;
+use crate::basis::collections::spatial::verify_non_zero_axis;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::basis::collections::spatial::spatial_indexer::{SpatialIndexerCommon, SpecificSpatialIndexer, SpecificSpatialIndexerEnum};
+use crate::basis::collections::spatial::{array_serde, SpatialIndexerError};
+use crate::basis::collections::spatial::writer::{SpatialIndexWriterEnum, SpatialIndexerWriter};
 
 //region Coordinate
 
@@ -350,7 +350,6 @@ where
 
 //endregion
 
-#[macro_export]
 macro_rules! create_wrapped_unsigned_integer_spatial_dimensions {
     (
         num_dimensions: $num_dims:expr;
@@ -365,31 +364,30 @@ macro_rules! create_wrapped_unsigned_integer_spatial_dimensions {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, ::serde::Serialize, ::serde::Deserialize)]
         $marker_vis struct $marker;
 
-        $crate::create_wrapped_quantized_unsigned_integer!(
+        $crate::basis::create_wrapped_quantized_unsigned_integer!(
             $(#[$linear_meta])*
             $linear_vis $linear
         );
 
-        $crate::create_wrapped_quantized_unsigned_integer!(
+        $crate::basis::create_wrapped_quantized_unsigned_integer!(
             $(#[$count_meta])*
             $count_vis $count
         );
 
         $(#[$coordinate_meta])*
-        $coordinate_vis type $coordinate<Q> = $crate::collections::spatial::unsigned_wrapped::WrappedUnsignedCoordinate<
+        $coordinate_vis type $coordinate<Q> = $crate::basis::collections::spatial::unsigned_wrapped::WrappedUnsignedCoordinate<
             $marker, $linear<Q>, { $num_dims }>;
 
         $(#[$dimension_meta])*
-        $dimension_vis type $dimension<Q> = $crate::collections::spatial::unsigned_wrapped::WrappedUnsignedDimension<
+        $dimension_vis type $dimension<Q> = $crate::basis::collections::spatial::unsigned_wrapped::WrappedUnsignedDimension<
             $marker, $linear<Q>, $count<Q>, { $num_dims }>;
 
         $(#[$indexer_meta])*
-        $indexer_vis type $indexer<Q, Of> = $crate::collections::spatial::unsigned_wrapped::WrappedSpatialIndexer<
+        $indexer_vis type $indexer<Q, Of> = $crate::basis::collections::spatial::unsigned_wrapped::WrappedSpatialIndexer<
             $marker, $linear<Q>, $count<Q>,
-            <Of as $crate::collections::spatial::spatial_indexer::SpatialIndexerOf<{ $num_dims }>>::Indexer<Q>,
+            <Of as $crate::basis::collections::spatial::spatial_indexer::SpatialIndexerOf<{ $num_dims }>>::Indexer<Q>,
             { $num_dims }>;
     };
 }
 
-
-
+pub(crate) use create_wrapped_unsigned_integer_spatial_dimensions;

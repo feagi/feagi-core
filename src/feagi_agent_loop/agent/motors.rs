@@ -2,10 +2,10 @@
 
 use super::state::AgentState;
 use super::{FeagiAgent, UnitState, ValueShape};
-use crate::frames::FrameAreas;
-use crate::motor_gate::{Command, MotorGateError, Slot, SpeedLimit};
-use feagi_io_units::coders::servo::DEFAULT_STEP;
-use feagi_io_units::{GazeCommands, GazeState, GridLayout, Joint, PercentageLayout, PointerState, ServoState, SlidersState, SpectrumColumn, Voxel};
+use crate::feagi_agent_loop::frames::FrameAreas;
+use crate::feagi_agent_loop::motor_gate::{Command, MotorGateError, Slot, SpeedLimit};
+use crate::feagi_io_units::coders::servo::DEFAULT_STEP;
+use crate::feagi_io_units::{GazeCommands, GazeState, GridLayout, Joint, PercentageLayout, PointerState, ServoState, SlidersState, SpectrumColumn, Voxel};
 use std::time::Instant;
 
 pub(super) struct MotorArea {
@@ -395,7 +395,7 @@ impl FeagiAgent {
         }
     }
 
-    // The calls below are temporary, as is `crate::motor_gate`: pipeline stages will replace them
+    // The calls below are temporary, as is `crate::feagi_agent_loop::motor_gate`: pipeline stages will replace them
 
     /// The servo's position to move to, at most as fast as its [`SpeedLimit`] allows. None until its position is given and the brain
     /// then commands it, and again after a pause or a lost permission. A lost link clears the position too. While it is held
@@ -416,7 +416,7 @@ impl FeagiAgent {
         self.state.servo_speed(unit, channel)
     }
 
-    /// Where the servo is, at any time: see [`crate::motor_gate::MotorGate::report_position`]. With
+    /// Where the servo is, at any time: see [`crate::feagi_agent_loop::motor_gate::MotorGate::report_position`]. With
     /// [`SpeedLimit::ByController`] a wrong report makes the joint jump: leave out failed reads and implausible values,
     /// and never let a position wrap from 1 to 0
     pub fn report_position(&mut self, unit: usize, channel: u16, position: f32) -> Result<(), MotorGateError> {
@@ -424,13 +424,13 @@ impl FeagiAgent {
         self.state.link.gate.report_position(slot, position, self.state.time(Instant::now()))
     }
 
-    /// See [`crate::motor_gate::MotorGate::set_start_position`]: a wrong position makes the servo jump
+    /// See [`crate::feagi_agent_loop::motor_gate::MotorGate::set_start_position`]: a wrong position makes the servo jump
     pub fn set_start_position(&mut self, unit: usize, channel: u16, position: f32) -> Result<(), MotorGateError> {
         let slot = self.servo_slot(unit, channel).ok_or(MotorGateError::NoSuchMotor)?;
         self.state.link.gate.set_start_position(slot, position)
     }
 
-    /// See [`crate::motor_gate::MotorGate::set_speed_limit`]: a new limit ends the servo's move and forgets its position
+    /// See [`crate::feagi_agent_loop::motor_gate::MotorGate::set_speed_limit`]: a new limit ends the servo's move and forgets its position
     pub fn set_speed_limit(&mut self, unit: usize, channel: u16, limit: SpeedLimit) -> Result<(), MotorGateError> {
         let slot = self.servo_slot(unit, channel).ok_or(MotorGateError::NoSuchMotor)?;
         self.state.link.gate.set_speed_limit(slot, limit)
@@ -636,16 +636,16 @@ pub(super) fn gate_slots(units: &[UnitState]) -> (Vec<Slot>, Vec<Vec<usize>>) {
 mod tests {
     use super::super::{AgentEvent, FeagiAgentError, LostReason};
     use super::*;
-    use crate::connection::Registered;
-    use crate::frames::{place_of, BrainHeader, BrainState, FrameWriter, SensorNote};
-    use crate::keys::{brain_frame_keys, sensor_key};
-    use crate::registration::{AcceptedRegistration, FeagiAgentIdentifier, RegisteredArea};
-    use crate::safe_stop::SafeStop;
+    use crate::feagi_agent_loop::connection::Registered;
+    use crate::feagi_agent_loop::frames::{place_of, BrainHeader, BrainState, FrameWriter, SensorNote};
+    use crate::feagi_agent_loop::keys::{brain_frame_keys, sensor_key};
+    use crate::feagi_agent_loop::registration::{AcceptedRegistration, FeagiAgentIdentifier, RegisteredArea};
+    use crate::feagi_agent_loop::safe_stop::SafeStop;
     use core::net::{Ipv4Addr, SocketAddr};
     use core::time::Duration;
-    use feagi_interop::node::feagi_node_id::FeagiNodeID;
-    use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
-    use feagi_io_units::{CorticalUnitSpawnRequest, Frames, MotorUnit, Unit};
+    use crate::feagi_interop::node::feagi_node_id::FeagiNodeID;
+    use crate::feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
+    use crate::feagi_io_units::{CorticalUnitSpawnRequest, Frames, MotorUnit, Unit};
 
     const SIZE: [u32; 3] = [3, 1, 10];
 

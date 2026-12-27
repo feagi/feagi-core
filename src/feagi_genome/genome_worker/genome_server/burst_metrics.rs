@@ -1,13 +1,13 @@
 //! Burst engine metrics asked for ahead of time: one query is always under way, so reads never wait for a burst.
 
 use core::time::Duration;
-use feagi_basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelTransmitError;
-use feagi_basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{ConnectomeEditQueryMetrics, ConnectomeEditResultantEnum};
-use feagi_connectome::connectome_burst::burst_basis::metrics::BurstEngineMetrics;
-use feagi_connectome::connectome_burst::burst_basis::multi_engine::SingleEngineIndexing;
-use feagi_connectome::connectome_burst::worker_commands::{ConnectomeRequester, NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
+use crate::basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelTransmitError;
+use crate::basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_connectome::connectome_burst::burst_basis::connectome_editing::{ConnectomeEditQueryMetrics, ConnectomeEditResultantEnum};
+use crate::feagi_connectome::connectome_burst::burst_basis::metrics::BurstEngineMetrics;
+use crate::feagi_connectome::connectome_burst::burst_basis::multi_engine::SingleEngineIndexing;
+use crate::feagi_connectome::connectome_burst::worker_commands::{ConnectomeRequester, NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
 use std::time::Instant;
 
 /// A pass of the genome manager that starts more than this after the one before it was busy itself. Longer than
@@ -25,7 +25,7 @@ const LONGEST_HOLD: Duration = Duration::from_secs(1);
 const HOLD_PERIODS: u32 = 2;
 
 /// Keeps one `QueryMetrics` open on the connectome channel, and the newest reply to it
-pub(crate) struct BurstMetricsAsker<FIQ: FeagiIndexQuantization> {
+pub(in crate::feagi_genome) struct BurstMetricsAsker<FIQ: FeagiIndexQuantization> {
     /// Only asks for metrics. It must never be used for anything else, as `make_request` would wait for a reply
     requester: ConnectomeRequester<FIQ, SingleEngineIndexing>,
     /// The newest reply, or `None` until there was one
@@ -41,27 +41,27 @@ pub(crate) struct BurstMetricsAsker<FIQ: FeagiIndexQuantization> {
 
 impl<FIQ: FeagiIndexQuantization> BurstMetricsAsker<FIQ> {
     /// `requester` is used for nothing else
-    pub(crate) fn new(requester: ConnectomeRequester<FIQ, SingleEngineIndexing>) -> Self {
+    pub(in crate::feagi_genome) fn new(requester: ConnectomeRequester<FIQ, SingleEngineIndexing>) -> Self {
         Self { requester, newest: None, open_since: None, previous_call: None, held_until: None, stopped_answering: false }
     }
 
     /// The newest reply of the engine, or `None` before the first
-    pub(crate) fn newest(&self) -> Option<&BurstEngineMetrics> {
+    pub(in crate::feagi_genome) fn newest(&self) -> Option<&BurstEngineMetrics> {
         self.newest.as_ref()
     }
 
     /// Whether there was a reply and the engine has not stopped answering
-    pub(crate) fn engine_answers(&self) -> bool {
+    pub(in crate::feagi_genome) fn engine_answers(&self) -> bool {
         self.newest.is_some() && !self.stopped_answering
     }
 
     /// Whether burst requests wait for a newer reply
-    pub(crate) fn holds_burst_requests(&self) -> bool {
+    pub(in crate::feagi_genome) fn holds_burst_requests(&self) -> bool {
         self.held_until.is_some()
     }
 
     /// Call once at the start of each pass of the genome manager. Never waits. `now` is passed in so tests choose it
-    pub(crate) fn look(&mut self, now: Instant, burst_period: Duration) {
+    pub(in crate::feagi_genome) fn look(&mut self, now: Instant, burst_period: Duration) {
         let previous_call = self.previous_call.replace(now);
         let first_call = previous_call.is_none();
         let was_busy = previous_call.is_some_and(|previous| now.saturating_duration_since(previous) > BUSY_PASS);
@@ -123,10 +123,10 @@ impl<FIQ: FeagiIndexQuantization> BurstMetricsAsker<FIQ> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use feagi_basis::parallelism::block_on_thread;
-    use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{FeagiRequestResponseChannelsAllocBackend, FeagiResponderAlloc};
-    use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
-    use feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditResultantQueryMetrics;
+    use crate::basis::parallelism::block_on_thread;
+    use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::{FeagiRequestResponseChannelsAllocBackend, FeagiResponderAlloc};
+    use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationStandard;
+    use crate::feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditResultantQueryMetrics;
 
     type FIQ = FeagiIndexQuantizationStandard;
     type Request = NeuralProcessingUnitRequest<FIQ, SingleEngineIndexing>;

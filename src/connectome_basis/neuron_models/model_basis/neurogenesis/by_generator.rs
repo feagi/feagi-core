@@ -1,9 +1,9 @@
 #[cfg(feature = "alloc")]
-use crate::neuron_models::model_basis::neurogenesis::from_storage::NeurogenesisByStorage;
-use crate::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
-use crate::neuron_models::model_basis::neurogenesis::NeurogenesisMethod;
-use crate::neuron_models::model_basis::NeuronModel;
-use crate::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::neuron_models::model_basis::neurogenesis::from_storage::NeurogenesisByStorage;
+use crate::connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
+use crate::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisMethod;
+use crate::connectome_basis::neuron_models::model_basis::NeuronModel;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 

@@ -1,18 +1,18 @@
 //! Removing one learned mapping, and giving one other settings in place, both between bursts. The settings are its plasticity settings and
 //! its delay. Its links with their weights and traces, its limit, its counters, whether it is frozen and its list of modulators stay
 
-use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
-use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
-use crate::parallel_burst_engines::rayon_engine::mapping_allocator::number_neurons;
-use burst_basis::connectome_reshaping::{
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::mapping_allocator::number_neurons;
+use crate::burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeResultantLearnedMappingRemove, ConnectomeReshapeResultantLearnedMappingSettingsReplace,
     ConnectomeReshapeStep, ConnectomeReshapeStepHandler, ConnectomeReshapeStepLearnedMappingRemove,
     ConnectomeReshapeStepLearnedMappingSettingsReplace,
 };
-use connectome_basis::modulation::ModulatorListIndex;
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{plastic_generator_parameters, SMV2VPlasticQuantEnum};
+use crate::connectome_basis::modulation::ModulatorListIndex;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{plastic_generator_parameters, SMV2VPlasticQuantEnum};
 
 impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepLearnedMappingRemove<FIQ>, RayonConnectome<FIQ>>
     for RayonConnectomeAllocator<FIQ>

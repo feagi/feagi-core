@@ -5,7 +5,7 @@ use core::num::{NonZeroU16, NonZeroU32};
 
 use super::percentage::Column;
 use super::{check_depth, require_len, CoderError, Voxel};
-use crate::coding::Placement;
+use crate::feagi_io_units::coding::Placement;
 
 /// How far one burst at full strength moves the target of an incremental area, as a fraction
 /// of the whole range.

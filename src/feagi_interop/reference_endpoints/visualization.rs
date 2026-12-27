@@ -1,7 +1,7 @@
 //! Visualization: visualization client registration and neural activity stream status.
 //! Converted from the old `visualization` endpoints.
 
-use feagi_basis::feagi_basis_proc_common::define_request_message_category;
+use crate::basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;
 
 define_request_message_category! {

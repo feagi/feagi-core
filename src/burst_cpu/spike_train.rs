@@ -1,7 +1,7 @@
 //! What a burst asks of a spike train. The train itself is in `connectome_basis`
 
-use connectome_basis::spike_train::{SpikeTrain, BURSTS_PER_WORD};
-use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
+use crate::connectome_basis::spike_train::{SpikeTrain, BURSTS_PER_WORD};
+use crate::basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
 
 const WORD_BURSTS: usize = BURSTS_PER_WORD as usize;
 

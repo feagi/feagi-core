@@ -1,8 +1,8 @@
 use core::time::Duration;
-use crate::node::feagi_node_flags::FeagiNodeFlags;
-use crate::node::feagi_node_id::FeagiNodeID;
-use feagi_basis::parallelism::feagi_channel::recycling::{Recyclable, RecyclableRecyclePolicy};
-use feagi_basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
+use crate::feagi_interop::node::feagi_node_flags::FeagiNodeFlags;
+use crate::feagi_interop::node::feagi_node_id::FeagiNodeID;
+use crate::basis::parallelism::feagi_channel::recycling::{Recyclable, RecyclableRecyclePolicy};
+use crate::basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
 use zenoh::Wait;
 
 /// An item received from zenoh. Always `Some` once received, `None` only while unused in a channel
@@ -27,7 +27,7 @@ impl<T> Recyclable for ZenohItem<T> {
 /// The receiving end of a channel zenoh delivers into from its own threads
 pub type ZenohReceiver<T> = thingbuf::mpsc::Receiver<ZenohItem<T>, RecyclableRecyclePolicy<ZenohItem<T>>>;
 
-pub(crate) type ZenohTransmitter<T> = thingbuf::mpsc::Sender<ZenohItem<T>, RecyclableRecyclePolicy<ZenohItem<T>>>;
+pub(in crate::feagi_interop) type ZenohTransmitter<T> = thingbuf::mpsc::Sender<ZenohItem<T>, RecyclableRecyclePolicy<ZenohItem<T>>>;
 
 /// A node found on the network
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,7 +51,7 @@ pub struct ZenohSender {
 }
 
 impl ZenohSender {
-    pub(crate) fn new(session: zenoh::Session) -> Self {
+    pub(in crate::feagi_interop) fn new(session: zenoh::Session) -> Self {
         Self { session }
     }
 
@@ -88,7 +88,7 @@ pub struct ZenohIncomingQuery {
 }
 
 impl ZenohIncomingQuery {
-    pub(crate) fn new(query: zenoh::query::Query) -> Self {
+    pub(in crate::feagi_interop) fn new(query: zenoh::query::Query) -> Self {
         Self { query }
     }
 

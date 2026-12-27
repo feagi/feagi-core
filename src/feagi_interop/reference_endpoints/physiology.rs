@@ -1,7 +1,7 @@
 //! Physiology: genome physiology parameters (timestep, neuron aging, sleep triggers, ...).
 //! Converted from the old `physiology` endpoints.
 
-use feagi_basis::feagi_basis_proc_common::define_request_message_category;
+use crate::basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;
 
 /// Physiology parameters of the active genome

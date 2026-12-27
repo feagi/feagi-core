@@ -2,13 +2,13 @@
 
 use super::combined_tests::{add_memory, add_twin, connect, edit, fired};
 use super::plastic_synapses_tests::{add_area, add_area_with, area_neurogenesis_with, fire, new_engine, run_burst, Area, Engine, Fiq};
-use burst_basis::connectome_reshaping::{
+use crate::burst_basis::connectome_reshaping::{
     ConnectomeReshapeStepCorticalAreaRemove, ConnectomeReshapeStepCorticalAreaResize,
 };
-use burst_basis::neuron_io::{BurstEngineNeuronIo, NeuronIoError, NeuronSignal};
+use crate::burst_basis::neuron_io::{BurstEngineNeuronIo, NeuronIoError, NeuronSignal};
 use super::leak_regulation_tests::leak_edit;
-use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
 
 pub(super) fn input(engine: &mut Engine, area: Area, neuron: usize, potential: f32) {
     let signal = NeuronSignal::<Fiq> {

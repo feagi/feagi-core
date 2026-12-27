@@ -1,4 +1,4 @@
-use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelBuilder;
+use crate::basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelBuilder;
 
 
 pub mod parallel_burst_engines;

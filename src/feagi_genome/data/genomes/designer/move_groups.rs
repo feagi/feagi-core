@@ -1,14 +1,14 @@
 //! Giving areas of sensor and motor units another group number
 
 use super::GenomeDesigner;
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::basis::cortical_unit::UnitArea;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::feagi_genome::basis::cortical_unit::UnitArea;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use std::collections::HashMap;
 
 /// Why areas could not be moved to other groups. Each is found before anything is changed
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum MoveGroupsError {
+pub(in crate::feagi_genome) enum MoveGroupsError {
     #[error("Cortical area of ID {0} does not exist")]
     CorticalAreaNotFound(CorticalIdentifier),
     #[error("Cortical area {0} is not of a sensor or motor unit")]
@@ -23,7 +23,7 @@ pub(crate) enum MoveGroupsError {
 
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// Moves areas to other groups, all or none, so two can swap; returns those changed. IDs, neurons and mappings stay.
-    pub(crate) fn move_unit_areas_to_groups(&mut self, moves: &[(CorticalIdentifier, u16)]) -> Result<Vec<CorticalIdentifier>, MoveGroupsError> {
+    pub(in crate::feagi_genome) fn move_unit_areas_to_groups(&mut self, moves: &[(CorticalIdentifier, u16)]) -> Result<Vec<CorticalIdentifier>, MoveGroupsError> {
         use MoveGroupsError as Error;
         let mut moved: HashMap<CorticalIdentifier, UnitArea> = HashMap::with_capacity(moves.len());
         let mut changed: Vec<CorticalIdentifier> = Vec::with_capacity(moves.len());

@@ -1,7 +1,7 @@
 //! Cortical mappings: the synaptic connection rules between a source and a destination cortical
 //! area. Converted from the old `cortical_mapping` endpoints.
 
-use feagi_basis::feagi_basis_proc_common::define_request_message_category;
+use crate::basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;
 
 /// One connection rule of a mapping from a source to a destination cortical area

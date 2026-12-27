@@ -1,7 +1,7 @@
 //! Brain regions: hierarchical groupings of cortical areas (and child regions), with their
 //! layout coordinates and IO designations. Converted from the old `region` endpoints.
 
-use feagi_basis::feagi_basis_proc_common::define_request_message_category;
+use crate::basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;
 
 /// Summary of one brain region and its members, as listed by `RegionsMembers`

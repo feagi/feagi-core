@@ -1,8 +1,8 @@
 //! The modulators of the made up genome, and files whose modulators are damaged
 
 use super::*;
-use crate::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
-use crate::data::containers::modulator::ModulatorListError;
+use crate::feagi_genome::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
+use crate::feagi_genome::data::containers::modulator::ModulatorListError;
 
 /// The areas that watch or are watched are of the legacy neuron model, or memory areas
 const LEGACY: u8 = 4;

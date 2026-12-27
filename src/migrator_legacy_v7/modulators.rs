@@ -1,13 +1,13 @@
 //! Converts old modulators and their lists. A modulator's own `g` driver gives its duration and pause from the area, not from the modulator.
 
-use crate::areas::OwnDriverTiming;
-use crate::constants::*;
-use crate::ids;
-use crate::input::{GenomeV7, Lenient, ListEntryV7, ModulatorV7, ModulatorsV7, read, read_text};
-use crate::skip_reason::SkipReason;
-use feagi_basis::feagi_id::feagi_id::FeagiID;
-use feagi_connectome::connectome_basis::modulation::{ModulatorKind, ModulatorSettings, ModulatorStrength, ModulatorTarget, ModulatorTiming};
-use feagi_genome::basis::modulator::ModulatorID;
+use crate::migrator_legacy_v7::areas::OwnDriverTiming;
+use crate::migrator_legacy_v7::constants::*;
+use crate::migrator_legacy_v7::ids;
+use crate::migrator_legacy_v7::input::{GenomeV7, Lenient, ListEntryV7, ModulatorV7, ModulatorsV7, read, read_text};
+use crate::migrator_legacy_v7::skip_reason::SkipReason;
+use crate::basis::feagi_id::feagi_id::FeagiID;
+use crate::feagi_connectome::connectome_basis::modulation::{ModulatorKind, ModulatorSettings, ModulatorStrength, ModulatorTarget, ModulatorTiming};
+use crate::feagi_genome::basis::modulator::ModulatorID;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What the plan needs to know of the area a modulator names as its driver

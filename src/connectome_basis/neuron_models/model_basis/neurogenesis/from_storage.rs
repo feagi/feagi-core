@@ -1,14 +1,14 @@
 use alloc::vec::Vec;
 use core::mem::size_of;
-use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use crate::neuron_models::model_basis::model_data::{NeuronModelEditableCorticalProperties, NeuronModelUniversalCorticalProperties};
-use crate::neuron_models::model_basis::neurogenesis::by_generator::{NeurogenesisByGenerator, NeurogenesisOtherDataForStorageOf};
-use crate::neuron_models::model_basis::neurogenesis::NeurogenesisMethod;
-use crate::neuron_layout::{CorticalLayoutContextOf, NeuronLayoutParameters, NeuronLayoutOf};
-use crate::neuron_models::model_basis::neurogenesis::validation::NeurogenesisValidationError;
-use crate::neuron_models::model_basis::NeuronModel;
-use crate::quantization_levels::FeagiIndexQuantization;
+use crate::basis::neurons::CorticalAreaNeuronLocalIndex;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::connectome_basis::neuron_models::model_basis::model_data::{NeuronModelEditableCorticalProperties, NeuronModelUniversalCorticalProperties};
+use crate::connectome_basis::neuron_models::model_basis::neurogenesis::by_generator::{NeurogenesisByGenerator, NeurogenesisOtherDataForStorageOf};
+use crate::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisMethod;
+use crate::connectome_basis::neuron_layout::{CorticalLayoutContextOf, NeuronLayoutParameters, NeuronLayoutOf};
+use crate::connectome_basis::neuron_models::model_basis::neurogenesis::validation::NeurogenesisValidationError;
+use crate::connectome_basis::neuron_models::model_basis::NeuronModel;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
 
 
 
@@ -27,7 +27,7 @@ where
     cortical_properties: NM::CorticalDataProperties,
     cortical_internal: NM::CorticalDataInternal,
     cortical_variance: NM::CorticalDataVariance,
-    #[serde(with = "crate::zero_size_list_serde")]
+    #[serde(with = "crate::connectome_basis::zero_size_list_serde")]
     neuron_internal: Vec<NM::NeuronDataInternal>, // TODO dont use vec!
     /// The start data of the generator this was made from
     generator_start: NeurogenesisOtherDataForStorageOf<FIQ, NM>,
@@ -152,15 +152,15 @@ where
 #[cfg(all(test, feature = "alloc"))]
 mod tests {
     use super::*;
-    use crate::neuron_layout::voxel::NeuronLayoutVoxel;
-    use crate::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32 as Model;
-    use crate::neuron_models::neuron_models::exclusive_power::{
+    use crate::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+    use crate::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32 as Model;
+    use crate::connectome_basis::neuron_models::neuron_models::exclusive_power::{
         NMExclusivePowerDataCorticalInternal, NMExclusivePowerDataCorticalProperties, NMExclusivePowerDataCorticalVariance, NMExclusivePowerDataNeuronInternal,
     };
-    use crate::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
-    use crate::quantization_levels::FeagiIndexQuantizationStandard as Fiq;
-    use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
-    use feagi_basis::neurons::{CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
+    use crate::connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
+    use crate::connectome_basis::quantization_levels::FeagiIndexQuantizationStandard as Fiq;
+    use crate::basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
+    use crate::basis::neurons::{CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
 
     #[test]
     fn keeps_learned_forms_neuron_data_must_have_one_value_per_neuron() {

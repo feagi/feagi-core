@@ -1,4 +1,4 @@
-use crate::parallelism::feagi_channel::recycling::Recyclable;
+use crate::basis::parallelism::feagi_channel::recycling::Recyclable;
 
 /// A request from a worker handle to its worker. Establishes universal requests but also
 /// allows custom ones

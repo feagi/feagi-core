@@ -1,8 +1,8 @@
 //! The old interface had other words than the core for the kind of an area, in `area_type` and `cortical_type`. Replies
 //! get the old words, and what an area sent back is compared with gets them too
 
-use feagi_genome::genome_worker::genome_server::requests::categories::connectome::ConnectomeResponses;
-use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{CorticalAreaInfo, CorticalAreaResponses};
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::connectome::ConnectomeResponses;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{CorticalAreaInfo, CorticalAreaResponses};
 
 /// Each word of the core in `area_type`, with the old one
 const AREA_TYPES: [(&str, &str); 6] = [

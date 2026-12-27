@@ -3,14 +3,14 @@
 use super::cortical_area::cortical_area_info;
 use super::cortical_mapping::find_cortical_id;
 use super::memory_inspection::{memory_item, on_page, LARGEST_PAGE_SIZE};
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
-use crate::basis::cortical_area::CorticalSubType;
-use crate::data::genomes::designer::{GenomeConnectomeEditError, GenomeDesigner, LearningEditError};
-use crate::genome_worker::genome_server::requests::categories::cortical_area::{CorticalAreaResetWeightsItem, MemoryCorticalAreaParameters};
-use crate::genome_worker::genome_server::requests::categories::prelude::*;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::feagi_genome::basis::cortical_area::processing::memory::CSTProcessingMemory;
+use crate::feagi_genome::basis::cortical_area::CorticalSubType;
+use crate::feagi_genome::data::genomes::designer::{GenomeConnectomeEditError, GenomeDesigner, LearningEditError};
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{CorticalAreaResetWeightsItem, MemoryCorticalAreaParameters};
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 
 /// Memories on a page of the detail of a memory area, if the request doesn't say
 const PAGE_SIZE: u32 = 20;

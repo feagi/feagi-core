@@ -1,32 +1,32 @@
-use crate::parallel_burst_engines::rayon_engine::connectome::{RayonConnectome, RayonNeuronModel};
-use crate::parallel_burst_engines::rayon_engine::memory_limit::bytes_per_spike_train;
-use burst_basis::connectome_editing::{
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::connectome::{RayonConnectome, RayonNeuronModel};
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::memory_limit::bytes_per_spike_train;
+use crate::burst_basis::connectome_editing::{
     ConnectomeAllocator, ConnectomeEditCheckAxonBundleRemoval, ConnectomeEditResultantCheckAxonBundleRemoval, ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditHandler, ConnectomeEditNothing,
     ConnectomeEditQueryLearnedMapping, ConnectomeEditQueryLearnedSynapseCounts, ConnectomeEditResultantQueryLearnedSynapseCounts, LearnedSynapseCounts, LEARNED_SYNAPSES_REPLY_CAPACITY, ConnectomeEditQueryMetrics, ConnectomeEditResultantCorticalAreaProperties, ConnectomeEditResultantQueryLearnedMapping, ConnectomeEditResultantNothing,
     ConnectomeEditResultantQueryMetrics, ConnectomeEditResultantTimeBudget, ConnectomeEditStep, ConnectomeEditTimeBudget,
 };
-use connectome_basis::neuron_layout::{NeuronLayoutOf, NeuronLayoutParameters};
-use connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
-use connectome_basis::neuron_models::model_basis::NeuronModel;
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::{
+use crate::connectome_basis::neuron_layout::{NeuronLayoutOf, NeuronLayoutParameters};
+use crate::connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
+use crate::connectome_basis::neuron_models::model_basis::NeuronModel;
+use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::{
     EngineCorticalIndex, EngineNeuronIndex, NeuronModelCorticalQuantIndex, NeuronModelNeuronQuantIndex,
 };
-use connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantEnum;
-use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum;
-use connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::NMFeagiAdvancedQuantEnum;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
-use connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::NMFeagiSimpleQuantEnum;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
-use connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind};
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
-use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VDefinition;
-use connectome_basis::synapse_models::voxel_to_voxel::{EngineAxonBundleIndex, EngineSynapseIndex, SynapseModelAxonBundleQuantIndex};
+use crate::connectome_basis::neuron_models::neuron_models::exclusive_death::quantizations::NMExclusiveDeathQuantEnum;
+use crate::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::NMFeagiAdvancedQuantEnum;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::NMFeagiSimpleQuantEnum;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
+use crate::connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind};
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VDefinition;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::{EngineAxonBundleIndex, EngineSynapseIndex, SynapseModelAxonBundleQuantIndex};
 use core::ops::Range;
-use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_basis::quantization::quantizable::{DecimalQuantizationLevel, QuantizedDecimalTrait};
+use crate::basis::neurons::CorticalAreaNeuronLocalIndex;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::basis::quantization::quantizable::{DecimalQuantizationLevel, QuantizedDecimalTrait};
 
 pub struct RayonConnectomeAllocator<FIQ: FeagiIndexQuantization> {
     phase_2_unit_free_slots: Vec<(
@@ -171,7 +171,7 @@ impl<FIQ: FeagiIndexQuantization> Default for RayonConnectomeAllocator<FIQ> {
             axon_bundle_indexes_free: vec![],
             axon_bundle_model_free_slots: vec![],
             input_slots_free: vec![],
-            most_bytes: crate::parallel_burst_engines::rayon_engine::DEFAULT_MOST_BYTES,
+            most_bytes: crate::burst_cpu::parallel_burst_engines::rayon_engine::DEFAULT_MOST_BYTES,
         }
     }
 }
@@ -307,7 +307,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditCheck
         #[cfg(not(feature = "allow-reshape-edits"))]
         let refusal = {
             let _ = (&edit, &data);
-            Some(burst_basis::connectome_editing::AxonBundleRemovalRefusal::Missing)
+            Some(crate::burst_basis::connectome_editing::AxonBundleRemovalRefusal::Missing)
         };
         Ok(ConnectomeEditResultantCheckAxonBundleRemoval(refusal))
     }
@@ -444,33 +444,33 @@ mod reshaping {
     use super::free_list_for;
     use super::CorticalAreaDetails;
     use super::RayonConnectomeAllocator;
-    use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
-    use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind;
-    use crate::parallel_burst_engines::rayon_engine::firing::{NeuronGroupIndex, RayonFiring};
-    use crate::parallel_burst_engines::rayon_engine::memory_limit::bytes_per_spike_train;
-    use crate::parallel_burst_engines::rayon_engine::connectome::{
+    use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+    use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind;
+    use crate::burst_cpu::parallel_burst_engines::rayon_engine::firing::{NeuronGroupIndex, RayonFiring};
+    use crate::burst_cpu::parallel_burst_engines::rayon_engine::memory_limit::bytes_per_spike_train;
+    use crate::burst_cpu::parallel_burst_engines::rayon_engine::connectome::{
         with_neurogenesis, RayonConnectome, RayonDataCorticalModelElement, RayonDataNeuronModelElement, RayonNeuronModel, RayonTableCorticalElement,
     };
-    use crate::shared_structs::{CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, NeuronInputSlots, PerNeuronUbiquitousFlags};
-    use connectome_basis::modulation::ModulatorListIndex;
-    use burst_basis::connectome_reshaping::{
+    use crate::burst_cpu::shared_structs::{CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, NeuronInputSlots, PerNeuronUbiquitousFlags};
+    use crate::connectome_basis::modulation::ModulatorListIndex;
+    use crate::burst_basis::connectome_reshaping::{
         ConnectomeReshapeError, ConnectomeReshapeResultantClear, ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStep, ConnectomeReshapeStepClear,
         ConnectomeReshapeStepCorticalAreaAdd,
         ConnectomeReshapeStepHandler, ConnectomeReshapeStepModulationReplace, ConnectomeReshapingAllocator,
     };
-    use connectome_basis::neuron_layout::{NeuronLayoutEnum, NeuronLayoutParameters};
-    use connectome_basis::neuron_models::model_basis::neurogenesis::{NeurogenesisMethod, NeurogenesisStorageOrGenerator};
-    use connectome_basis::neuron_models::model_basis::NeuronModel;
-    use connectome_basis::neuron_models::model_basis::wrapped_indexing::{
+    use crate::connectome_basis::neuron_layout::{NeuronLayoutEnum, NeuronLayoutParameters};
+    use crate::connectome_basis::neuron_models::model_basis::neurogenesis::{NeurogenesisMethod, NeurogenesisStorageOrGenerator};
+    use crate::connectome_basis::neuron_models::model_basis::NeuronModel;
+    use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::{
         EngineCorticalIndex, EngineNeuronIndex, NeuronModelCorticalQuantIndex, NeuronModelNeuronQuantIndex,
     };
-    use crate::parallel_burst_engines::rayon_engine::connectome::RayonVisualizedAreaKind;
-    use connectome_basis::visualization::NeuronVisualizationVoxelByteIndex;
-    use connectome_basis::neuron_models::neuron_models::NMKind;
-    use connectome_basis::quantization_levels::FeagiIndexQuantization;
-    use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
-    use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
-    use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+    use crate::burst_cpu::parallel_burst_engines::rayon_engine::connectome::RayonVisualizedAreaKind;
+    use crate::connectome_basis::visualization::NeuronVisualizationVoxelByteIndex;
+    use crate::connectome_basis::neuron_models::neuron_models::NMKind;
+    use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+    use crate::basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
+    use crate::basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
+    use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
 
     impl<FIQ: FeagiIndexQuantization> ConnectomeReshapingAllocator<FIQ, RayonConnectome<FIQ>> for RayonConnectomeAllocator<FIQ> {}
 
@@ -610,7 +610,7 @@ mod reshaping {
     impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         /// Writes what every neuron of an area has in the engine arrays, at `engine_slot` if given and else at the end, and adds the area to
         /// the visualization. Gives the neurons of the area and where it starts in the visualization
-        pub(in crate::parallel_burst_engines::rayon_engine) fn place_neurons(
+        pub(in crate::burst_cpu::parallel_burst_engines::rayon_engine) fn place_neurons(
             cortical_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
             kind: NMKind,
             model: &AddedModelData<FIQ>,
@@ -656,7 +656,7 @@ mod reshaping {
         }
 
         /// What the visualization shows of an area of this neuron model
-        pub(in crate::parallel_burst_engines::rayon_engine) fn visualization_kind(kind: NMKind) -> RayonVisualizedAreaKind {
+        pub(in crate::burst_cpu::parallel_burst_engines::rayon_engine) fn visualization_kind(kind: NMKind) -> RayonVisualizedAreaKind {
             match kind {
                 NMKind::FeagiLegacyMemory(_) => RayonVisualizedAreaKind::AnyNeuron,
                 _ => RayonVisualizedAreaKind::EveryNeuron,
@@ -665,30 +665,30 @@ mod reshaping {
     }
 
     /// Where the neurons of an area are in the engine and in the visualization
-    pub(in crate::parallel_burst_engines::rayon_engine) struct PlacedNeurons<FIQ: FeagiIndexQuantization> {
-        pub(in crate::parallel_burst_engines::rayon_engine) start: EngineNeuronIndex<FIQ::NeuronIndexCountQuant>,
-        pub(in crate::parallel_burst_engines::rayon_engine) end: EngineNeuronIndex<FIQ::NeuronIndexCountQuant>,
+    pub(in crate::burst_cpu::parallel_burst_engines::rayon_engine) struct PlacedNeurons<FIQ: FeagiIndexQuantization> {
+        pub(in crate::burst_cpu::parallel_burst_engines::rayon_engine) start: EngineNeuronIndex<FIQ::NeuronIndexCountQuant>,
+        pub(in crate::burst_cpu::parallel_burst_engines::rayon_engine) end: EngineNeuronIndex<FIQ::NeuronIndexCountQuant>,
         /// The first of its groups in the firing phase
-        pub(in crate::parallel_burst_engines::rayon_engine) first_group: NeuronGroupIndex<FIQ::NeuronIndexCountQuant>,
-        pub(in crate::parallel_burst_engines::rayon_engine) visualization_start: NeuronVisualizationVoxelByteIndex<FIQ::NeuronIndexCountQuant>,
+        pub(in crate::burst_cpu::parallel_burst_engines::rayon_engine) first_group: NeuronGroupIndex<FIQ::NeuronIndexCountQuant>,
+        pub(in crate::burst_cpu::parallel_burst_engines::rayon_engine) visualization_start: NeuronVisualizationVoxelByteIndex<FIQ::NeuronIndexCountQuant>,
     }
 
     /// Where the neuron model data of a newly added cortical area was placed
-    pub(in crate::parallel_burst_engines::rayon_engine) struct AddedModelData<FIQ: FeagiIndexQuantization> {
-        pub(in crate::parallel_burst_engines::rayon_engine) neuron_layout_enum: NeuronLayoutEnum<FIQ>,
-        pub(in crate::parallel_burst_engines::rayon_engine) neuron_count: usize,
-        pub(in crate::parallel_burst_engines::rayon_engine) neuron_start: NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant>,
-        pub(in crate::parallel_burst_engines::rayon_engine) cortical_index: NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>,
-        pub(in crate::parallel_burst_engines::rayon_engine) is_psp_uniform: bool,
-        pub(in crate::parallel_burst_engines::rayon_engine) is_psp_using_neuron_potential: bool,
+    pub(in crate::burst_cpu::parallel_burst_engines::rayon_engine) struct AddedModelData<FIQ: FeagiIndexQuantization> {
+        pub(in crate::burst_cpu::parallel_burst_engines::rayon_engine) neuron_layout_enum: NeuronLayoutEnum<FIQ>,
+        pub(in crate::burst_cpu::parallel_burst_engines::rayon_engine) neuron_count: usize,
+        pub(in crate::burst_cpu::parallel_burst_engines::rayon_engine) neuron_start: NeuronModelNeuronQuantIndex<FIQ::NeuronIndexCountQuant>,
+        pub(in crate::burst_cpu::parallel_burst_engines::rayon_engine) cortical_index: NeuronModelCorticalQuantIndex<FIQ::CorticalAreaIndexCountQuant>,
+        pub(in crate::burst_cpu::parallel_burst_engines::rayon_engine) is_psp_uniform: bool,
+        pub(in crate::burst_cpu::parallel_burst_engines::rayon_engine) is_psp_using_neuron_potential: bool,
         /// How far back its neuron model looks at its own fires, 0 for not at all
-        pub(in crate::parallel_burst_engines::rayon_engine) spike_train_bursts: usize,
+        pub(in crate::burst_cpu::parallel_burst_engines::rayon_engine) spike_train_bursts: usize,
     }
 
     impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         /// `cortical_slot` is the slot among the cortical level data of the neuron model that an area already has, which a resize keeps.
         /// With one, the neurons go to the end and the memory limit is not asked, as the resize has asked it for the whole step
-        pub(in crate::parallel_burst_engines::rayon_engine) fn add_model_data<NM: RayonNeuronModel>(
+        pub(in crate::burst_cpu::parallel_burst_engines::rayon_engine) fn add_model_data<NM: RayonNeuronModel>(
             &mut self,
             neurogenesis: NeurogenesisStorageOrGenerator<FIQ, NM>,
             kind: NMKind,
@@ -718,12 +718,12 @@ mod reshaping {
                 let visualization_kind = Self::visualization_kind(kind);
                 let mut needed = data
                     .estimate_held()
-                    .items(neuron_count, crate::parallel_burst_engines::rayon_engine::memory_limit::bytes_per_neuron::<FIQ, NM>())
+                    .items(neuron_count, crate::burst_cpu::parallel_burst_engines::rayon_engine::memory_limit::bytes_per_neuron::<FIQ, NM>())
                     .items(neuron_count, bytes_per_spike_train(NM::spike_train_bursts(method.get_model_cortical_properties())))
                     .bytes(RayonFiring::<FIQ>::bytes_of_groups(neuron_count))
-                    .bytes(crate::parallel_burst_engines::rayon_engine::connectome::RayonPhase3Visualization::<FIQ>::bytes_of_area(neuron_count, visualization_kind));
+                    .bytes(crate::burst_cpu::parallel_burst_engines::rayon_engine::connectome::RayonPhase3Visualization::<FIQ>::bytes_of_area(neuron_count, visualization_kind));
                 if !self.has_free_area_slot() {
-                    needed = needed.bytes(crate::parallel_burst_engines::rayon_engine::memory_limit::bytes_of_cortical_table_element::<FIQ>());
+                    needed = needed.bytes(crate::burst_cpu::parallel_burst_engines::rayon_engine::memory_limit::bytes_of_cortical_table_element::<FIQ>());
                 }
                 if !self.has_free_model_area_slot(kind) {
                     needed = needed.bytes(core::mem::size_of::<RayonDataCorticalModelElement<NM>>());
@@ -849,7 +849,7 @@ mod reshaping {
             step: ConnectomeReshapeStepModulationReplace<FIQ>,
             data: &mut RayonConnectome<FIQ>,
         ) -> Result<<ConnectomeReshapeStepModulationReplace<FIQ> as ConnectomeReshapeStep<FIQ>>::Resultant, ConnectomeReshapeError<FIQ>> {
-            crate::parallel_burst_engines::rayon_engine::modulation::replace(&self.cortical_areas, &self.axon_bundles, step, data)
+            crate::burst_cpu::parallel_burst_engines::rayon_engine::modulation::replace(&self.cortical_areas, &self.axon_bundles, step, data)
         }
     }
 

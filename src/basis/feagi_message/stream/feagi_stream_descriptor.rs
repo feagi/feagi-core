@@ -1,6 +1,6 @@
-use feagi_basis::feagi_message::stream::feagi_stream_payloads::FeagiStreamPayload;
-use crate::feagi_message::stream::feagi_stream_message::FeagiStreamMessage;
-use crate::feagi_message::stream::feagi_stream_payloads::FeagiStreamOptionalPayload;
+use crate::basis::feagi_message::stream::feagi_stream_payloads::FeagiStreamPayload;
+use crate::basis::feagi_message::stream::feagi_stream_message::FeagiStreamMessage;
+use crate::basis::feagi_message::stream::feagi_stream_payloads::FeagiStreamOptionalPayload;
 
 /// A zero sized struct that contains static information about a specific `FeagiRequestMessage`
 pub trait FeagiStreamMessageDescriptor {

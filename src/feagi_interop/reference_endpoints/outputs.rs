@@ -1,7 +1,7 @@
 //! Outputs: output/motor target configuration and a runtime tap of motor activity.
 //! Converted from the old `outputs` endpoints (`/v1/output/*`).
 
-use feagi_basis::feagi_basis_proc_common::define_request_message_category;
+use crate::basis::feagi_basis_proc_common::define_request_message_category;
 
 /// Single voxel sample in a motor activity area.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]

@@ -1,23 +1,23 @@
-use crate::genome_worker::genome_server::requests::categories::prelude::*;
-use crate::genome_worker::genome_server::change_log::{ChangeLog, ChangeSnapshot, GenomeChangeOperation, RecordedRule};
-use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryResponder, FeagiRequestCategory};
-use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
+use crate::feagi_genome::genome_worker::genome_server::change_log::{ChangeLog, ChangeSnapshot, GenomeChangeOperation, RecordedRule};
+use crate::basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryResponder, FeagiRequestCategory};
+use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 use std::collections::HashMap;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleMappingContainerEnum, ConnectivityRuleIdentifier, ConnectivityRuleMappingUserContainer, UserDefinedConnectivityRuleID};
-use crate::genome_worker::genome_server::requests::pattern_text::PatternTexts;
-use crate::data::containers::GenomeObjectMetadata;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_basis::voxels::CorticalAreaVoxelLinearIndex;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::pattern::ConnectivityRulePatternParameters;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::randomizer::ConnectivityRuleRandomizerParameters;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::vector::{ConnectivityRuleVectorElement, ConnectivityRuleVectorParameters};
-use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleMappingContainerEnum, ConnectivityRuleIdentifier, ConnectivityRuleMappingUserContainer, UserDefinedConnectivityRuleID};
+use crate::feagi_genome::genome_worker::genome_server::requests::pattern_text::PatternTexts;
+use crate::feagi_genome::data::containers::GenomeObjectMetadata;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::basis::voxels::CorticalAreaVoxelLinearIndex;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::pattern::ConnectivityRulePatternParameters;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::randomizer::ConnectivityRuleRandomizerParameters;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::vector::{ConnectivityRuleVectorElement, ConnectivityRuleVectorParameters};
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
 use super::learned_rule::{learned_morphology, learned_pairs, LEARNED_RULE};
 use super::memory_rule::{memory_input_morphology, memory_input_pairs, MEMORY_INPUT_RULE};
-use crate::data::genomes::designer::{GenomeDesigner, ReplaceMappingError};
+use crate::feagi_genome::data::genomes::designer::{GenomeDesigner, ReplaceMappingError};
 
-pub(crate) async fn morphology_response<FIQ: FeagiIndexQuantization>(
+pub(in crate::feagi_genome) async fn morphology_response<FIQ: FeagiIndexQuantization>(
     responder: &FeagiCategoryResponder<MorphologyRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
     graph:  &mut GenomeDesigner<FIQ>,
     changes: &mut ChangeLog,
@@ -372,7 +372,7 @@ fn user_defined_id(rule: &ConnectivityRuleIdentifier) -> Option<UserDefinedConne
 }
 
 /// How BV sees a connectivity rule, as one of its morphologies
-pub(crate) fn morphology_definition<FIQ: FeagiIndexQuantization>(rule: &ConnectivityRuleMappingContainerEnum<FIQ>) -> MorphologyDefinition {
+pub(in crate::feagi_genome) fn morphology_definition<FIQ: FeagiIndexQuantization>(rule: &ConnectivityRuleMappingContainerEnum<FIQ>) -> MorphologyDefinition {
     // TODO proper parameters per rule
     let morphology_type = match rule {
         ConnectivityRuleMappingContainerEnum::Vector(_) => "vectors",

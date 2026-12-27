@@ -1,24 +1,24 @@
 //! Adding memory areas and their inputs to the connectome
 
-use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
-use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
-use crate::parallel_burst_engines::rayon_engine::memory::{
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::memory::{
     RayonMemoryArea, RayonMemoryInput, RayonMemoryModel, RayonMemoryReplay, RayonMemorySource, RayonMemoryTwin,
 };
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::replay::MOST_REPLAY_TWINS;
-use burst_basis::connectome_reshaping::{
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::replay::MOST_REPLAY_TWINS;
+use crate::burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeResultantMemoryInputAdd, ConnectomeReshapeResultantMemoryInputRemove, ConnectomeReshapeResultantMemoryReplayAdd, ConnectomeReshapeStep, ConnectomeReshapeStepHandler,
     ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepMemoryInputRemove, ConnectomeReshapeStepMemoryReplayAdd,
 };
-use connectome_basis::neuron_layout::{NeuronLayoutEnum, NeuronLayoutParameters};
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, NeuronModelCorticalQuantIndex};
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::SourceKey;
-use crate::neuron_model_dynamics::feagi_legacy_memory::lifecycle::MemoryArea;
-use crate::neuron_model_dynamics::feagi_legacy_memory::pattern::FiringFingerprint;
-use connectome_basis::neuron_models::neuron_models::NMKind;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::lifecycle::MemoryNeuron;
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::connectome_basis::neuron_layout::{NeuronLayoutEnum, NeuronLayoutParameters};
+use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, NeuronModelCorticalQuantIndex};
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::SourceKey;
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::lifecycle::MemoryArea;
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::pattern::FiringFingerprint;
+use crate::connectome_basis::neuron_models::neuron_models::NMKind;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::lifecycle::MemoryNeuron;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
 
 impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
     /// Builds a placed area's memory side (window, pattern index, short-term list) from its neurons, so loaded neurons work.

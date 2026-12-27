@@ -1,5 +1,5 @@
-use crate::quantization::quantizable::data_value_quantization_error::DataValueQuantizationError;
-use crate::quantization::quantizable::{QuantizedDecimalTrait, QuantizedDecimalUnwrappedTrait};
+use crate::basis::quantization::quantizable::data_value_quantization_error::DataValueQuantizationError;
+use crate::basis::quantization::quantizable::{QuantizedDecimalTrait, QuantizedDecimalUnwrappedTrait};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -165,7 +165,6 @@ pub trait QuantizedUnsignedPercentageWrappedTrait:
 }
 
 /// Creates a wrapper for unsigned percentage values.
-#[macro_export]
 macro_rules! create_wrapped_percentage_unsigned {
     (
         $(#[$meta:meta])*
@@ -175,72 +174,72 @@ macro_rules! create_wrapped_percentage_unsigned {
         #[repr(transparent)]
         #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, ::serde::Serialize, ::serde::Deserialize)]
         #[serde(bound(deserialize = "Q: ::serde::de::DeserializeOwned"))]
-        $vis struct $struct_name<Q: $crate::quantization::quantizable::QuantizedDecimalUnwrappedTrait>(
-            $crate::quantization::quantizable::PercentageUnsigned<Q>
+        $vis struct $struct_name<Q: $crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait>(
+            $crate::basis::quantization::quantizable::PercentageUnsigned<Q>
         );
 
-        impl<Q: $crate::quantization::quantizable::QuantizedDecimalUnwrappedTrait> $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait> $struct_name<Q> {
             pub const ZERO_PERCENT: Self =
-                Self::const_new($crate::quantization::quantizable::PercentageUnsigned::<Q>::ZERO_PERCENT);
+                Self::const_new($crate::basis::quantization::quantizable::PercentageUnsigned::<Q>::ZERO_PERCENT);
             pub const HUNDRED_PERCENT: Self =
-                Self::const_new($crate::quantization::quantizable::PercentageUnsigned::<Q>::HUNDRED_PERCENT);
+                Self::const_new($crate::basis::quantization::quantizable::PercentageUnsigned::<Q>::HUNDRED_PERCENT);
 
-            pub const fn const_new(value: $crate::quantization::quantizable::PercentageUnsigned<Q>) -> Self {
+            pub const fn const_new(value: $crate::basis::quantization::quantizable::PercentageUnsigned<Q>) -> Self {
                 Self(value)
             }
 
-            pub const fn const_dewrap(self) -> $crate::quantization::quantizable::PercentageUnsigned<Q> {
+            pub const fn const_dewrap(self) -> $crate::basis::quantization::quantizable::PercentageUnsigned<Q> {
                 self.0
             }
 
-            pub fn new(v: $crate::quantization::quantizable::PercentageUnsigned<Q>) -> Self {
+            pub fn new(v: $crate::basis::quantization::quantizable::PercentageUnsigned<Q>) -> Self {
                 Self(v)
             }
 
             /// Extracts the inner percentage.
-            pub fn dewrap(self) -> $crate::quantization::quantizable::PercentageUnsigned<Q> {
+            pub fn dewrap(self) -> $crate::basis::quantization::quantizable::PercentageUnsigned<Q> {
                 self.0
             }
 
             /// Alias for [`Self::dewrap`].
-            pub fn deref(self) -> $crate::quantization::quantizable::PercentageUnsigned<Q> {
+            pub fn deref(self) -> $crate::basis::quantization::quantizable::PercentageUnsigned<Q> {
                 self.dewrap()
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedDecimalUnwrappedTrait>
-            $crate::quantization::quantizable::QuantizedUnsignedPercentageTrait for $struct_name<Q>
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait>
+            $crate::basis::quantization::quantizable::QuantizedUnsignedPercentageTrait for $struct_name<Q>
         {
             type DecimalQuant = Q;
 
             const ZERO_PERCENT: Self =
-                Self::const_new($crate::quantization::quantizable::PercentageUnsigned::<Q>::ZERO_PERCENT);
+                Self::const_new($crate::basis::quantization::quantizable::PercentageUnsigned::<Q>::ZERO_PERCENT);
             const HUNDRED_PERCENT: Self =
-                Self::const_new($crate::quantization::quantizable::PercentageUnsigned::<Q>::HUNDRED_PERCENT);
+                Self::const_new($crate::basis::quantization::quantizable::PercentageUnsigned::<Q>::HUNDRED_PERCENT);
 
-            fn new_checked(value: Q) -> Result<Self, $crate::quantization::quantizable::DataValueQuantizationError> {
+            fn new_checked(value: Q) -> Result<Self, $crate::basis::quantization::quantizable::DataValueQuantizationError> {
                 Ok(Self::const_new(
-                    $crate::quantization::quantizable::PercentageUnsigned::new_checked(value)?,
+                    $crate::basis::quantization::quantizable::PercentageUnsigned::new_checked(value)?,
                 ))
             }
 
             fn new_clamped(value: Q) -> Self {
-                Self::const_new($crate::quantization::quantizable::PercentageUnsigned::new_clamped(value))
+                Self::const_new($crate::basis::quantization::quantizable::PercentageUnsigned::new_clamped(value))
             }
 
             fn new_unchecked(value: Q) -> Self {
-                Self::const_new($crate::quantization::quantizable::PercentageUnsigned::new_unchecked(value))
+                Self::const_new($crate::basis::quantization::quantizable::PercentageUnsigned::new_unchecked(value))
             }
 
-            fn from_quantization<FromQuant: $crate::quantization::quantizable::QuantizedDecimalTrait>(
-                value: $crate::quantization::quantizable::PercentageUnsigned<FromQuant>,
+            fn from_quantization<FromQuant: $crate::basis::quantization::quantizable::QuantizedDecimalTrait>(
+                value: $crate::basis::quantization::quantizable::PercentageUnsigned<FromQuant>,
             ) -> Self {
-                Self::const_new($crate::quantization::quantizable::PercentageUnsigned::from_quantization(value))
+                Self::const_new($crate::basis::quantization::quantizable::PercentageUnsigned::from_quantization(value))
             }
 
-            fn to_quantization<ToQuant: $crate::quantization::quantizable::QuantizedDecimalTrait>(
+            fn to_quantization<ToQuant: $crate::basis::quantization::quantizable::QuantizedDecimalTrait>(
                 self,
-            ) -> $crate::quantization::quantizable::PercentageUnsigned<ToQuant> {
+            ) -> $crate::basis::quantization::quantizable::PercentageUnsigned<ToQuant> {
                 self.0.to_quantization()
             }
 
@@ -249,90 +248,92 @@ macro_rules! create_wrapped_percentage_unsigned {
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedDecimalUnwrappedTrait>
-            $crate::quantization::quantizable::QuantizedUnsignedPercentageWrappedTrait for $struct_name<Q>
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait>
+            $crate::basis::quantization::quantizable::QuantizedUnsignedPercentageWrappedTrait for $struct_name<Q>
         {
             type Quant = Q;
 
-            fn new(value: $crate::quantization::quantizable::PercentageUnsigned<Q>) -> Self {
+            fn new(value: $crate::basis::quantization::quantizable::PercentageUnsigned<Q>) -> Self {
                 Self(value)
             }
 
-            fn dewrap(self) -> $crate::quantization::quantizable::PercentageUnsigned<Q> {
+            fn dewrap(self) -> $crate::basis::quantization::quantizable::PercentageUnsigned<Q> {
                 self.0
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedDecimalUnwrappedTrait>
-            From<$crate::quantization::quantizable::PercentageUnsigned<Q>> for $struct_name<Q>
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait>
+            From<$crate::basis::quantization::quantizable::PercentageUnsigned<Q>> for $struct_name<Q>
         {
-            fn from(value: $crate::quantization::quantizable::PercentageUnsigned<Q>) -> Self {
+            fn from(value: $crate::basis::quantization::quantizable::PercentageUnsigned<Q>) -> Self {
                 Self(value)
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedDecimalUnwrappedTrait>
-            From<&$crate::quantization::quantizable::PercentageUnsigned<Q>> for &$struct_name<Q>
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait>
+            From<&$crate::basis::quantization::quantizable::PercentageUnsigned<Q>> for &$struct_name<Q>
         {
-            fn from(value: &$crate::quantization::quantizable::PercentageUnsigned<Q>) -> Self {
+            fn from(value: &$crate::basis::quantization::quantizable::PercentageUnsigned<Q>) -> Self {
                 unsafe {
-                    &*(value as *const $crate::quantization::quantizable::PercentageUnsigned<Q> as *const $struct_name<Q>)
+                    &*(value as *const $crate::basis::quantization::quantizable::PercentageUnsigned<Q> as *const $struct_name<Q>)
                 }
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedDecimalUnwrappedTrait>
-            AsRef<$crate::quantization::quantizable::PercentageUnsigned<Q>> for $struct_name<Q>
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait>
+            AsRef<$crate::basis::quantization::quantizable::PercentageUnsigned<Q>> for $struct_name<Q>
         {
-            fn as_ref(&self) -> &$crate::quantization::quantizable::PercentageUnsigned<Q> {
+            fn as_ref(&self) -> &$crate::basis::quantization::quantizable::PercentageUnsigned<Q> {
                 &self.0
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedDecimalUnwrappedTrait>
-            AsMut<$crate::quantization::quantizable::PercentageUnsigned<Q>> for $struct_name<Q>
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait>
+            AsMut<$crate::basis::quantization::quantizable::PercentageUnsigned<Q>> for $struct_name<Q>
         {
-            fn as_mut(&mut self) -> &mut $crate::quantization::quantizable::PercentageUnsigned<Q> {
+            fn as_mut(&mut self) -> &mut $crate::basis::quantization::quantizable::PercentageUnsigned<Q> {
                 &mut self.0
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedDecimalUnwrappedTrait> core::fmt::Display for $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait> core::fmt::Display for $struct_name<Q> {
             fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
                 core::fmt::Display::fmt(&self.0, f)
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedDecimalUnwrappedTrait> core::ops::Mul for $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait> core::ops::Mul for $struct_name<Q> {
             type Output = Self;
             fn mul(self, rhs: Self) -> Self::Output {
                 Self(self.0 * rhs.0)
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedDecimalUnwrappedTrait> core::ops::Div for $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait> core::ops::Div for $struct_name<Q> {
             type Output = Self;
             fn div(self, rhs: Self) -> Self::Output {
                 Self(self.0 / rhs.0)
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedDecimalUnwrappedTrait> core::ops::MulAssign for $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait> core::ops::MulAssign for $struct_name<Q> {
             fn mul_assign(&mut self, rhs: Self) {
                 self.0 *= rhs.0;
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedDecimalUnwrappedTrait> core::ops::DivAssign for $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait> core::ops::DivAssign for $struct_name<Q> {
             fn div_assign(&mut self, rhs: Self) {
                 self.0 /= rhs.0;
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedDecimalUnwrappedTrait> Default for $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait> Default for $struct_name<Q> {
             fn default() -> Self {
-                Self($crate::quantization::quantizable::PercentageUnsigned::<Q>::default())
+                Self($crate::basis::quantization::quantizable::PercentageUnsigned::<Q>::default())
             }
         }
     };
 }
+
+pub(crate) use create_wrapped_percentage_unsigned;

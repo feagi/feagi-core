@@ -3,8 +3,8 @@
 use super::neuron_block::{lowest_bit, NeuronMask};
 #[cfg(esp_32_s3_vector_instructions)]
 use super::vector_instructions as loops;
-use connectome_basis::spike_train::SpikeTrain;
-use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
+use crate::connectome_basis::spike_train::SpikeTrain;
+use crate::basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
 #[cfg(not(esp_32_s3_vector_instructions))]
 use plain as loops;
 

@@ -1,5 +1,5 @@
 //! A program that links only this crate can name what a controller needs
-#![cfg(feature = "std")]
+#![cfg(feature = "zenoh")]
 #![allow(unused_imports)]
 
 use feagi_core::io_units::{CorticalUnitSpawnRequest, Frames, MotorUnit, Placement, SensorUnit, Unit};

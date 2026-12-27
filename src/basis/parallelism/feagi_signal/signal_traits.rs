@@ -1,4 +1,4 @@
-use crate::parallelism::feagi_signal::signal_errors::FeagiSignalClosed;
+use crate::basis::parallelism::feagi_signal::signal_errors::FeagiSignalClosed;
 
 // NOTE: Creating a pair is left to each backend's own constructor rather than this trait. Static
 // (embassy) backends need caller provided storage to build a pair, heap allocated ones do not

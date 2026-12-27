@@ -1,16 +1,16 @@
-//! What the computer's agent holds around [`crate::agent_loop::AgentLoop`]: the values of its units, the sensor frames
+//! What the computer's agent holds around [`crate::feagi_agent_loop::agent_loop::AgentLoop`]: the values of its units, the sensor frames
 //! it writes, and the clock. Both ways in of [`super::FeagiAgent`] drive it
 
-use feagi_interop::transport::zenoh::zenoh_worker_requests::ZenohSample;
-use feagi_io_units::GivenName;
+use crate::feagi_interop::transport::zenoh::zenoh_worker_requests::ZenohSample;
+use crate::feagi_io_units::GivenName;
 use super::{AgentEvent, BurstReport, SensorName, TooOldData, UnitState};
-use crate::frames::AreaSet;
-use crate::agent_loop::{AgentLoop, LoopEvent};
-use crate::connection::Registered;
-use crate::frames::{is_newer, max_data_age_ms, FrameError};
-use crate::keys::Key;
-use crate::motion::Motion;
-use crate::motor_gate::{MotorGate, Slot};
+use crate::feagi_agent_loop::frames::AreaSet;
+use crate::feagi_agent_loop::agent_loop::{AgentLoop, LoopEvent};
+use crate::feagi_agent_loop::connection::Registered;
+use crate::feagi_agent_loop::frames::{is_newer, max_data_age_ms, FrameError};
+use crate::feagi_agent_loop::keys::Key;
+use crate::feagi_agent_loop::motion::Motion;
+use crate::feagi_agent_loop::motor_gate::{MotorGate, Slot};
 use core::ops::ControlFlow;
 use core::time::Duration;
 use std::time::Instant;
@@ -293,18 +293,18 @@ mod tests {
     use super::super::motors::gate_slots;
     use super::super::LostReason;
     use super::*;
-    use feagi_io_units::{Joint, SpectrumColumn};
-    use crate::frames::{place_of, BrainHeader, BrainState, FrameWriter, SensorNote};
-    use crate::keys::{brain_frame_keys, sensor_key};
-    use crate::registration::{AcceptedRegistration, RegisteredArea};
-    use feagi_interop::node::feagi_node_id::FeagiNodeID;
-    use feagi_io_units::{CorticalUnitSpawnRequest, Frames, MotorUnit, Unit};
-    use crate::motor_gate::{MotorGateError, SpeedLimit};
-    use crate::description::{CommandStep, DescriptionRecord, UnitDescription};
-    use crate::registration::FeagiAgentIdentifier;
-    use crate::safe_stop::SafeStop;
+    use crate::feagi_io_units::{Joint, SpectrumColumn};
+    use crate::feagi_agent_loop::frames::{place_of, BrainHeader, BrainState, FrameWriter, SensorNote};
+    use crate::feagi_agent_loop::keys::{brain_frame_keys, sensor_key};
+    use crate::feagi_agent_loop::registration::{AcceptedRegistration, RegisteredArea};
+    use crate::feagi_interop::node::feagi_node_id::FeagiNodeID;
+    use crate::feagi_io_units::{CorticalUnitSpawnRequest, Frames, MotorUnit, Unit};
+    use crate::feagi_agent_loop::motor_gate::{MotorGateError, SpeedLimit};
+    use crate::feagi_agent_loop::description::{CommandStep, DescriptionRecord, UnitDescription};
+    use crate::feagi_agent_loop::registration::FeagiAgentIdentifier;
+    use crate::feagi_agent_loop::safe_stop::SafeStop;
     use super::super::FeagiAgent;
-    use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
+    use crate::feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
 
     fn burst(newest_sensor_frame: Option<u32>) -> AgentEvent {
         AgentEvent::Burst(BurstReport {

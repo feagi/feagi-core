@@ -2,8 +2,8 @@
 //! Small records after the request. Each stands alone, and a brain skips the kinds it doesn't know
 
 use core::fmt;
-use feagi_basis::quantization::quantizable::{PercentageUnsigned, QuantizedUnsignedPercentageTrait};
-use feagi_io_units::{check_given_name, CorticalUnitSpawnRequest, GivenNameError, MotorUnit, Unit, MAX_GIVEN_NAME_BYTES};
+use crate::basis::quantization::quantizable::{PercentageUnsigned, QuantizedUnsignedPercentageTrait};
+use crate::feagi_io_units::{check_given_name, CorticalUnitSpawnRequest, GivenNameError, MotorUnit, Unit, MAX_GIVEN_NAME_BYTES};
 use serde::{Deserialize, Serialize};
 
 /// Of the whole message, the request included
@@ -479,7 +479,7 @@ pub enum WriteDescriptionError {
 mod tests {
     use super::*;
     use core::num::NonZeroU16;
-    use feagi_io_units::{MotorUnit, Unit};
+    use crate::feagi_io_units::{MotorUnit, Unit};
 
     const LONGEST: &str = "012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345";
     /// What stands for the request in these tests

@@ -7,14 +7,14 @@ pub mod feagi_legacy;
 use super::neuron_block::{NeuronMask, NEURONS_PER_BLOCK};
 use super::potential_loops::PotentialLoops;
 use super::seeded_random::SeededRandom;
-use burst_basis::neuron_io::NeuronSignal;
-use connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
-use connectome_basis::neuron_models::model_basis::NeuronModel;
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::spike_train::SpikeTrain;
-use feagi_basis::create_wrapped_quantized_decimal;
-use feagi_basis::neurons::CorticalAreaNeuronPotential;
-use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedElementBase, QuantizedUnsignedIntegerTrait};
+use crate::burst_basis::neuron_io::NeuronSignal;
+use crate::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
+use crate::connectome_basis::neuron_models::model_basis::NeuronModel;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::spike_train::SpikeTrain;
+use crate::basis::create_wrapped_quantized_decimal;
+use crate::basis::neurons::CorticalAreaNeuronPotential;
+use crate::basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedElementBase, QuantizedUnsignedIntegerTrait};
 
 create_wrapped_quantized_decimal!(
     /// What a neuron multiplies its outgoing potential with where its synapses share it: 1 divided by how many it has

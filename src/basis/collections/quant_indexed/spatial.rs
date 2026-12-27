@@ -1,8 +1,8 @@
-use crate::collections::quant_indexed::quant_indexed::{QuantContiguousStore, QuantContiguousStoreMut, QuantContiguousStoreResizable};
-use crate::collections::spatial::spatial_indexer::SpatialIndexerCommon;
-use crate::collections::spatial::unsigned_wrapped::{WrappedSpatialIndexer, WrappedUnsignedCoordinate, WrappedUnsignedDimension};
-use crate::collections::spatial::SpatialIndexerError;
-use crate::quantization::prelude::QuantizedUnsignedIntegerTrait;
+use crate::basis::collections::quant_indexed::quant_indexed::{QuantContiguousStore, QuantContiguousStoreMut, QuantContiguousStoreResizable};
+use crate::basis::collections::spatial::spatial_indexer::SpatialIndexerCommon;
+use crate::basis::collections::spatial::unsigned_wrapped::{WrappedSpatialIndexer, WrappedUnsignedCoordinate, WrappedUnsignedDimension};
+use crate::basis::collections::spatial::SpatialIndexerError;
+use crate::basis::quantization::prelude::QuantizedUnsignedIntegerTrait;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use core::marker::PhantomData;

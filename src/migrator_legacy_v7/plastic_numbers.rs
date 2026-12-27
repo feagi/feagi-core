@@ -1,7 +1,7 @@
 //! Bridge from previous core plasticity numbers to plastic bundle properties. Reads no JSON or mode text and has no defaults.
 
-use feagi_connectome::connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow};
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
+use crate::feagi_connectome::connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow};
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
     PlasticityMode, SMV2VPlasticDataAxonBundleProperties,
 };
 
@@ -51,10 +51,10 @@ pub fn plastic_properties_from_legacy_numbers(
     if !(numbers.eta.is_finite() && numbers.eta > 0.0) {
         return Err(LegacyPlasticNumbersError::Eta(numbers.eta));
     }
-    if let Some(max_weight) = numbers.max_weight
-        && !(max_weight.is_finite() && max_weight > 0.0)
-    {
-        return Err(LegacyPlasticNumbersError::MaxWeight(max_weight));
+    if let Some(max_weight) = numbers.max_weight {
+        if !(max_weight.is_finite() && max_weight > 0.0) {
+            return Err(LegacyPlasticNumbersError::MaxWeight(max_weight));
+        }
     }
     Ok(SMV2VPlasticDataAxonBundleProperties {
         start_weight: numbers.multiplier.abs(),

@@ -1,9 +1,9 @@
 //! The one error type of the migration. Only files that cannot be read, or that the chain or the
 //! builder refuses, are errors. Anything else that cannot be converted is skipped and reported.
 
-use feagi_basis::target_frequency::TargetFrequencyError;
-use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierParseError;
-use feagi_genome::data::genomes::genome_builder::GenomeBuilderError;
+use crate::basis::target_frequency::TargetFrequencyError;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierParseError;
+use crate::feagi_genome::data::genomes::genome_builder::GenomeBuilderError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum MigrateError {

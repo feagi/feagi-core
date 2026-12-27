@@ -2,7 +2,7 @@
 //!
 //! Converted from the old `snapshot` endpoints.
 
-use feagi_basis::feagi_basis_proc_common::define_request_message_category;
+use crate::basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;
 
 /// Information about one stored snapshot

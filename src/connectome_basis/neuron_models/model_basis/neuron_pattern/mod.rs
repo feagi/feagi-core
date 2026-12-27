@@ -3,10 +3,10 @@ pub mod pattern_all;
 #[cfg(feature = "alloc")]
 pub mod pattern_certain_indexes;
 
-use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
-use crate::neuron_layout::NeuronLayoutTag;
-use crate::neuron_models::model_basis::NeuronModel;
-use crate::quantization_levels::FeagiIndexQuantization;
+use crate::basis::neurons::CorticalAreaNeuronLocalIndex;
+use crate::connectome_basis::neuron_layout::NeuronLayoutTag;
+use crate::connectome_basis::neuron_models::model_basis::NeuronModel;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
 
 /// Defines which neurons get accessed. Contains the neuron layout and it must be equal to the one
 /// in the burst engine of the given cortical index

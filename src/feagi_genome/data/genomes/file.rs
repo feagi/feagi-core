@@ -1,38 +1,38 @@
 //! The binary genome file: marker, schema, index size level, kind, checksum, then the saved form in `postcard`.
 //! Mappers and pairs are rebuilt on load through [`GenomeBuilder`], so all data is checked.
 
-use crate::basis::brain_region::{BrainRegionAncestryID, BrainRegionID};
-use crate::basis::brain_region_ports::RegionPorts;
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
-use crate::basis::cortical_area::{CSTNeurogenesisTag, CorticalSubType, CorticalTypedEnum};
-use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{
+use crate::feagi_genome::basis::brain_region::{BrainRegionAncestryID, BrainRegionID};
+use crate::feagi_genome::basis::brain_region_ports::RegionPorts;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::feagi_genome::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
+use crate::feagi_genome::basis::cortical_area::{CSTNeurogenesisTag, CorticalSubType, CorticalTypedEnum};
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{
     add_innate_connectivity_rules, ConnectivityRuleIdentifier, ConnectivityRuleMappingContainerEnum,
 };
-use crate::basis::cortical_mapping::voxel_to_voxel::container::CorticalMappingEntryContainer;
-use crate::basis::cortical_mapping::voxel_to_voxel::{CorticalMappingVoxelToVoxelIdentifier, MappingEntryID};
-pub use crate::basis::cortical_mapping::MappingEnd;
-use crate::data::containers::brain_region::BrainRegionContainer;
-use crate::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
-use crate::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder, GenomeBuilderError};
-use crate::data::genomes::storage::sealed::{GenesisDensity, GenesisDensityGeneratorOnly};
-use crate::data::genomes::storage::{GenomeStorage, GenomeStorageFull, GenomeStorageLite, GenomeStorageLiteOrFull};
-use crate::basis::modulator::ModulatorID;
-use crate::data::containers::cortical_area::CorticalAreaContainer;
-use feagi_basis::target_frequency::TargetFrequency;
-use feagi_connectome::connectome_basis::modulation::{ModulatorKind, ModulatorSettings, ModulatorSettingsError, ModulatorStrength, ModulatorTiming};
-use feagi_io_units::UnitArea;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
-use feagi_connectome::connectome_basis::neuron_layout::{CorticalLayoutContextEnum, NeuronLayoutParameters};
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::container::CorticalMappingEntryContainer;
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::{CorticalMappingVoxelToVoxelIdentifier, MappingEntryID};
+pub use crate::feagi_genome::basis::cortical_mapping::MappingEnd;
+use crate::feagi_genome::data::containers::brain_region::BrainRegionContainer;
+use crate::feagi_genome::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
+use crate::feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder, GenomeBuilderError};
+use crate::feagi_genome::data::genomes::storage::sealed::{GenesisDensity, GenesisDensityGeneratorOnly};
+use crate::feagi_genome::data::genomes::storage::{GenomeStorage, GenomeStorageFull, GenomeStorageLite, GenomeStorageLiteOrFull};
+use crate::feagi_genome::basis::modulator::ModulatorID;
+use crate::feagi_genome::data::containers::cortical_area::CorticalAreaContainer;
+use crate::basis::target_frequency::TargetFrequency;
+use crate::feagi_connectome::connectome_basis::modulation::{ModulatorKind, ModulatorSettings, ModulatorSettingsError, ModulatorStrength, ModulatorTiming};
+use crate::feagi_io_units::UnitArea;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use crate::feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use crate::feagi_connectome::connectome_basis::neuron_layout::{CorticalLayoutContextEnum, NeuronLayoutParameters};
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{
     ConnectivityRuleMapper, ConnectivityRuleMapperEnum, ConnectivityRuleMapperInitError,
 };
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticPropertiesError, SMV2VPlasticQuantEnum};
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisPropertiesTag;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticPropertiesError, SMV2VPlasticQuantEnum};
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisPropertiesTag;
 use core::num::NonZeroU32;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -448,7 +448,7 @@ fn mappers_connect_same_pairs<FIQ: FeagiIndexQuantization>(left: &ConnectivityRu
 /// The voxel dimensions of an area, or `None` if it is a linear area
 fn voxel_dimensions<FIQ: FeagiIndexQuantization>(
     context: &CorticalLayoutContextEnum<FIQ>,
-) -> Option<&feagi_basis::neurons::DimensionalCorticalAreaDimensions<FIQ::NeuronIndexCountQuant>> {
+) -> Option<&crate::basis::neurons::DimensionalCorticalAreaDimensions<FIQ::NeuronIndexCountQuant>> {
     match context {
         CorticalLayoutContextEnum::Voxel(dimensions) => Some(dimensions),
         CorticalLayoutContextEnum::Linear(_) => None,

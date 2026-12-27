@@ -2,12 +2,12 @@
 
 use super::state::{Confirmation, Outcome};
 use super::{BurstReport, FeagiAgent, FeagiAgentError, NotConfirmed, SensorName, TooOldData, UnitState, POLL_INTERVAL};
-use crate::frames::{max_data_age_ms, place_of, BufferFull, FrameError, FrameWriter, SensorHeader, SENSOR_HEADER_BYTES};
+use crate::feagi_agent_loop::frames::{max_data_age_ms, place_of, BufferFull, FrameError, FrameWriter, SensorHeader, SENSOR_HEADER_BYTES};
 use core::future::Future;
 use core::num::NonZeroU8;
 use core::ops::ControlFlow;
 use core::time::Duration;
-use feagi_io_units::{BooleanLayout, CoderError, Colours, GridLayout, PercentageLayout, PictureLayout, SinkFull, SpectrumColumn, SpectrumLayout, TextLayout, ValueCount, Voxel};
+use crate::feagi_io_units::{BooleanLayout, CoderError, Colours, GridLayout, PercentageLayout, PictureLayout, SinkFull, SpectrumColumn, SpectrumLayout, TextLayout, ValueCount, Voxel};
 use std::time::Instant;
 
 /// The values of one area
@@ -566,17 +566,17 @@ impl FeagiAgent {
 #[cfg(test)]
 mod picture_tests {
     use super::*;
-    use crate::agent::{SensorName, TooOldData};
-    use crate::description::{DescriptionRecord, UnitDescription};
-    use crate::connection::Registered;
-    use crate::keys::{brain_frame_keys, sensor_key};
-    use crate::registration::AcceptedRegistration;
-    use feagi_io_units::GivenName;
-    use feagi_interop::node::feagi_node_id::FeagiNodeID;
-    use crate::registration::FeagiAgentIdentifier;
-    use crate::safe_stop::SafeStop;
-    use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
-    use feagi_io_units::{CorticalUnitSpawnRequest, Frames, SensorUnit, Unit};
+    use crate::feagi_agent_loop::agent::{SensorName, TooOldData};
+    use crate::feagi_agent_loop::description::{DescriptionRecord, UnitDescription};
+    use crate::feagi_agent_loop::connection::Registered;
+    use crate::feagi_agent_loop::keys::{brain_frame_keys, sensor_key};
+    use crate::feagi_agent_loop::registration::AcceptedRegistration;
+    use crate::feagi_io_units::GivenName;
+    use crate::feagi_interop::node::feagi_node_id::FeagiNodeID;
+    use crate::feagi_agent_loop::registration::FeagiAgentIdentifier;
+    use crate::feagi_agent_loop::safe_stop::SafeStop;
+    use crate::feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
+    use crate::feagi_io_units::{CorticalUnitSpawnRequest, Frames, SensorUnit, Unit};
 
     /// A 4 by 2 RGB picture sensor and a proximity sensor, never connected
     fn agent() -> FeagiAgent {

@@ -1,13 +1,13 @@
 //! The record of genome changes: every successful edit, oldest dropped first
 
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
-use crate::genome_worker::genome_server::requests::categories::cortical_area::{CorticalAreaInfo, GroupMove, OwnCorticalAreaChanges};
-use crate::genome_worker::genome_server::requests::categories::prelude::*;
-use crate::genome_worker::genome_server::requests::categories::region::RegionType;
-use crate::genome_worker::genome_server::requests::pattern_text::PatternTexts;
-use feagi_basis::feagi_error;
-use feagi_basis::feagi_id::feagi_id;
-use feagi_basis::observability::component;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{CorticalAreaInfo, GroupMove, OwnCorticalAreaChanges};
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::region::RegionType;
+use crate::feagi_genome::genome_worker::genome_server::requests::pattern_text::PatternTexts;
+use crate::basis::feagi_error;
+use crate::basis::feagi_id::feagi_id;
+use crate::basis::observability::component;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 use std::time::SystemTime;
@@ -247,7 +247,7 @@ pub struct GenomeChange {
 }
 
 /// The entries after a cursor
-pub(crate) struct ChangesSince {
+pub(in crate::feagi_genome) struct ChangesSince {
     pub changes: Vec<GenomeChange>,
     /// `None` if no change was recorded
     pub latest_sequence: Option<u32>,
@@ -285,7 +285,7 @@ fn length(change: &GenomeChange) -> serde_json::Result<u32> {
 
 /// Held by the genome manager
 #[derive(Default)]
-pub(crate) struct ChangeLog {
+pub(in crate::feagi_genome) struct ChangeLog {
     entries: VecDeque<StoredChange>,
     bytes: u32,
     latest_sequence: Option<u32>,
@@ -409,7 +409,7 @@ impl ChangeLog {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::genome_worker::genome_server::requests::categories::prelude::MorphologyDefinitionParameters;
+    use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::MorphologyDefinitionParameters;
 
     fn deleted() -> GenomeChangeOperation {
         GenomeChangeOperation::DeleteMorphology {

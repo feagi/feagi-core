@@ -33,3 +33,9 @@ pub use unsigned_integer::{
 pub use unsigned_percentage::{
     PercentageUnsigned, QuantizedUnsignedPercentageTrait, QuantizedUnsignedPercentageUnwrappedTrait, QuantizedUnsignedPercentageWrappedTrait,
 };
+
+pub(crate) use decimal::create_wrapped_quantized_decimal;
+pub(crate) use signed_integer::create_wrapped_quantized_signed_integer;
+pub(crate) use signed_percentage::create_wrapped_percentage_signed;
+pub(crate) use unsigned_integer::create_wrapped_quantized_unsigned_integer;
+pub(crate) use unsigned_percentage::create_wrapped_percentage_unsigned;

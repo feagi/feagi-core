@@ -3,34 +3,34 @@
 use super::{GenomeConnectomeEditError, GenomeDesigner};
 use std::collections::HashMap;
 use std::ops::Range;
-use crate::data::genomes::storage::sealed::{GenesisDensity, GenesisDensityStorageOrGenerator};
-use crate::data::genomes::storage::GenomeStorageFull;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditResultantEnum;
-use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
+use crate::feagi_genome::data::genomes::storage::sealed::{GenesisDensity, GenesisDensityStorageOrGenerator};
+use crate::feagi_genome::data::genomes::storage::GenomeStorageFull;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditResultantEnum;
+use crate::feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
     AxonBundleSynapseRange, ConnectomeReshapeStepAxonBundleReadOut, ConnectomeReshapeStepCorticalAreaReadOut,
     ConnectomeReshapeStepResultantEnum,
 };
-use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMInternalDataTag;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMEnum;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMV2VInternalDataTag;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::storage::{
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMInternalDataTag;
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::NMEnum;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMV2VInternalDataTag;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::storage::{
     VoxelToVoxelInternalData,
 };
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, AxonBundleLocalSynapseIndex, EngineAxonBundleIndex, SynapseV2VModelDefinition};
-use crate::basis::cortical_mapping::voxel_to_voxel::container::{CorticalMappingEntryContainer, CorticalMappingVoxelToVoxelContainer};
-use crate::data::containers::brain_region::BrainRegionContainer;
-use crate::data::containers::cortical_area::CorticalAreaContainer;
-use crate::data::genomes::storage::GenomeStorageLite;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantEnum;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisGeneratorTag;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, AxonBundleLocalSynapseIndex, EngineAxonBundleIndex, SynapseV2VModelDefinition};
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::container::{CorticalMappingEntryContainer, CorticalMappingVoxelToVoxelContainer};
+use crate::feagi_genome::data::containers::brain_region::BrainRegionContainer;
+use crate::feagi_genome::data::containers::cortical_area::CorticalAreaContainer;
+use crate::feagi_genome::data::genomes::storage::GenomeStorageLite;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantEnum;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisGeneratorTag;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
 
 /// The generator of an entry once more. What it learned, and what belongs to the running brain, starts over
 fn copy_of<FIQ: FeagiIndexQuantization>(
@@ -46,7 +46,7 @@ fn copy_of<FIQ: FeagiIndexQuantization>(
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// A copy of the genome as it is now, with every edit made since it was loaded. Learned data is not part of it. Doesn't ask
     /// the connectome
-    pub(crate) fn to_storage(&self) -> GenomeStorageLite<FIQ> {
+    pub(in crate::feagi_genome) fn to_storage(&self) -> GenomeStorageLite<FIQ> {
         // Taken apart, so that a new part of the designer doesn't compile until it is saved or left out here
         let Self {
             connectome: _,
@@ -132,7 +132,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 #[derive(Debug)]
 // Read by the download requests, which come next
 #[cfg_attr(not(test), allow(dead_code))]
-pub(crate) enum ReadOutError<FIQ: FeagiIndexQuantization> {
+pub(in crate::feagi_genome) enum ReadOutError<FIQ: FeagiIndexQuantization> {
     Connectome(GenomeConnectomeEditError<FIQ>),
     /// The connectome answered with something else than it was asked for
     OtherAnswer,
@@ -279,7 +279,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     #[cfg_attr(not(test), allow(dead_code))]
     // Mutable, as it asks the connectome
     #[allow(clippy::wrong_self_convention)]
-    pub(crate) async fn to_storage_full(&mut self, connectome: bool) -> Result<GenomeStorageFull<FIQ>, ReadOutError<FIQ>> {
+    pub(in crate::feagi_genome) async fn to_storage_full(&mut self, connectome: bool) -> Result<GenomeStorageFull<FIQ>, ReadOutError<FIQ>> {
         let genome = self.to_storage();
 
         // Read in the order the areas are gone through below

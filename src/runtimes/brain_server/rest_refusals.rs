@@ -5,17 +5,17 @@ use crate::runtimes::brain_server::request_agents::{AgentInputRequestCategory, A
 use crate::runtimes::brain_server::request_system::SystemRequestCategory;
 use crate::runtimes::brain_server::request_network::NetworkRequestCategory;
 use core::cell::{Cell, RefCell};
-use feagi_basis::feagi_message::request::feagi_request_descriptor::FeagiMessageEnum;
-use feagi_basis::feagi_message::request::feagi_request_message_category::FeagiRequestCategory;
-use feagi_basis::parallelism::feagi_signal::implementations::std_signal::FeagiSignalListenerStd;
-use feagi_basis::parallelism::feagi_signal::signal_traits::FeagiSignalListener;
-use feagi_genome::genome_worker::genome_server::brain_access::BrainAccess;
-use feagi_genome::genome_worker::genome_server::requests::categories::genome::FeagiGenomeRequestCategory;
-use feagi_genome::genome_worker::genome_server::requests::categories::genome_file::{GenomeFileRequestCategory, GenomeFileRequests};
-use feagi_genome::genome_worker::genome_server::requests::categories::neuroplasticity::NeuroplasticityRequestCategory;
-use feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
-use feagi_genome::genome_worker::genome_server::requests::categories::genome_upload::{GenomeUploadRequestCategory, GenomeUploadRequests};
-use feagi_interop::transport::rest::server::server_basis::RestRefusals;
+use crate::basis::feagi_message::request::feagi_request_descriptor::FeagiMessageEnum;
+use crate::basis::feagi_message::request::feagi_request_message_category::FeagiRequestCategory;
+use crate::basis::parallelism::feagi_signal::implementations::std_signal::FeagiSignalListenerStd;
+use crate::basis::parallelism::feagi_signal::signal_traits::FeagiSignalListener;
+use crate::feagi_genome::genome_worker::genome_server::brain_access::BrainAccess;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome::FeagiGenomeRequestCategory;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_file::{GenomeFileRequestCategory, GenomeFileRequests};
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::neuroplasticity::NeuroplasticityRequestCategory;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_upload::{GenomeUploadRequestCategory, GenomeUploadRequests};
+use crate::feagi_interop::transport::rest::server::server_basis::RestRefusals;
 
 pub(crate) const FILES_BUSY: &str = r#"{"error":"FilesBusy","message":"FEAGI is busy with other files. Try again in a moment. The brain is unchanged"}"#;
 const LOADING: &str = r#"{"error":"GenomeLoading","message":"A brain is being loaded. Try again when it is done"}"#;
@@ -131,9 +131,9 @@ refuses_nothing!(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use feagi_basis::parallelism::feagi_signal::implementations::std_signal::FeagiSignalStdBackend;
-    use feagi_basis::parallelism::feagi_signal::signal_traits::FeagiSignalNotifier;
-    use feagi_genome::genome_worker::genome_server::requests::categories::genome_file::{
+    use crate::basis::parallelism::feagi_signal::implementations::std_signal::FeagiSignalStdBackend;
+    use crate::basis::parallelism::feagi_signal::signal_traits::FeagiSignalNotifier;
+    use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_file::{
         ReadDownloadFeagiRequestMessage, ReadFileNameFeagiRequestMessage,
     };
 

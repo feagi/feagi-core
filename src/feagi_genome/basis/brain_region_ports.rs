@@ -1,7 +1,7 @@
 //! The ports of a brain region: an area listed on a side that is a member, or a port on that side of a direct child region.
 
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use feagi_io_units::{AreaCoding, Frames, Placement, ValueCount};
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::feagi_io_units::{AreaCoding, Frames, Placement, ValueCount};
 use serde::{Deserialize, Serialize};
 
 /// The sizes of the port areas of a block, each as its voxels along x, y and z
@@ -115,7 +115,7 @@ impl PortSignal {
     }
 
     /// The fields both agree on. The others are not known
-    pub(crate) fn agreed_with(self, other: Self) -> Self {
+    pub(in crate::feagi_genome) fn agreed_with(self, other: Self) -> Self {
         fn agreed<T: PartialEq>(left: Option<T>, right: Option<T>) -> Option<T> {
             if left == right {
                 left
@@ -183,7 +183,7 @@ impl RegionPorts {
     }
 
     /// Every area that is named, more than once for one that is named in several places
-    pub(crate) fn named_areas(&self) -> impl Iterator<Item = &CorticalIdentifier> {
+    pub(in crate::feagi_genome) fn named_areas(&self) -> impl Iterator<Item = &CorticalIdentifier> {
         self.inputs.iter().chain(&self.outputs).chain(self.signals.iter().map(|(area, _)| area))
     }
 
@@ -191,38 +191,38 @@ impl RegionPorts {
         self.signals.binary_search_by_key(&area.to_bytes(), |(other, _)| other.to_bytes())
     }
 
-    pub(crate) fn set_signal(&mut self, area: CorticalIdentifier, signal: PortSignal) {
+    pub(in crate::feagi_genome) fn set_signal(&mut self, area: CorticalIdentifier, signal: PortSignal) {
         match self.signal_place(&area) {
             Ok(place) => self.signals[place].1 = signal,
             Err(place) => self.signals.insert(place, (area, signal)),
         }
     }
 
-    pub(crate) fn take_signal(&mut self, area: &CorticalIdentifier) -> Option<PortSignal> {
+    pub(in crate::feagi_genome) fn take_signal(&mut self, area: &CorticalIdentifier) -> Option<PortSignal> {
         self.signal_place(area).ok().map(|place| self.signals.remove(place).1)
     }
 
     /// Replaces both lists, which keep the first place of an area that is named twice. The signal types stay
-    pub(crate) fn set_lists(&mut self, inputs: Vec<CorticalIdentifier>, outputs: Vec<CorticalIdentifier>) {
+    pub(in crate::feagi_genome) fn set_lists(&mut self, inputs: Vec<CorticalIdentifier>, outputs: Vec<CorticalIdentifier>) {
         let signals = core::mem::take(&mut self.signals);
         *self = Self::new(inputs, outputs, Vec::new());
         self.signals = signals;
     }
 
-    pub(crate) fn retain_inputs(&mut self, keep: impl FnMut(&CorticalIdentifier) -> bool) {
+    pub(in crate::feagi_genome) fn retain_inputs(&mut self, keep: impl FnMut(&CorticalIdentifier) -> bool) {
         self.inputs.retain(keep);
     }
 
-    pub(crate) fn retain_outputs(&mut self, keep: impl FnMut(&CorticalIdentifier) -> bool) {
+    pub(in crate::feagi_genome) fn retain_outputs(&mut self, keep: impl FnMut(&CorticalIdentifier) -> bool) {
         self.outputs.retain(keep);
     }
 
-    pub(crate) fn retain_signals(&mut self, mut keep: impl FnMut(&CorticalIdentifier, &PortSignal) -> bool) {
+    pub(in crate::feagi_genome) fn retain_signals(&mut self, mut keep: impl FnMut(&CorticalIdentifier, &PortSignal) -> bool) {
         self.signals.retain(|(area, signal)| keep(area, signal));
     }
 
     /// Takes a deleted area out of the lists and the signal types
-    pub(crate) fn forget_area(&mut self, area: &CorticalIdentifier) {
+    pub(in crate::feagi_genome) fn forget_area(&mut self, area: &CorticalIdentifier) {
         self.inputs.retain(|other| other != area);
         self.outputs.retain(|other| other != area);
         self.take_signal(area);

@@ -1,10 +1,10 @@
 use core::marker::PhantomData;
-use crate::parallelism::feagi_channel::base_channels::base_channels::{FeagiChannelReceiver, FeagiChannelTransmitter};
-use crate::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelReceiveError;
-use crate::parallelism::feagi_channel::recycling::Recyclable;
-use crate::parallelism::feagi_channel::request_response_channel::channel_backend::FeagiRequestResponseChannelBackend;
-use crate::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
-use crate::parallelism::feagi_channel::request_response_channel::shared_structs::{ReplySlot, ReplyStatus};
+use crate::basis::parallelism::feagi_channel::base_channels::base_channels::{FeagiChannelReceiver, FeagiChannelTransmitter};
+use crate::basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelReceiveError;
+use crate::basis::parallelism::feagi_channel::recycling::Recyclable;
+use crate::basis::parallelism::feagi_channel::request_response_channel::channel_backend::FeagiRequestResponseChannelBackend;
+use crate::basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
+use crate::basis::parallelism::feagi_channel::request_response_channel::shared_structs::{ReplySlot, ReplyStatus};
 
 
 /// Sends requests to a responder and awaits the matching response
@@ -14,14 +14,14 @@ where
     Response: Recyclable,
     Backend: FeagiRequestResponseChannelBackend,
 {
-    pub(crate) request_sender: Backend::RequestTransmitter<Request, Response>,
+    pub(in crate::basis) request_sender: Backend::RequestTransmitter<Request, Response>,
     /// Copied into every request so the responder can reply
-    pub(crate) reply_sender: Backend::ReplyTransmitter<Response>,
-    pub(crate) reply_receiver: Backend::ReplyReceiver<Response>,
-    pub(crate) next_sequence: u32,
+    pub(in crate::basis) reply_sender: Backend::ReplyTransmitter<Response>,
+    pub(in crate::basis) reply_receiver: Backend::ReplyReceiver<Response>,
+    pub(in crate::basis) next_sequence: u32,
     /// Sequence of a sent request whose reply was never read, because its future was dropped
-    pub(crate) unread_reply_sequence: Option<u32>,
-    pub(crate) _types: PhantomData<fn(Request) -> Response>,
+    pub(in crate::basis) unread_reply_sequence: Option<u32>,
+    pub(in crate::basis) _types: PhantomData<fn(Request) -> Response>,
 }
 
 impl<Request, Response, Backend> FeagiRequester<Request, Response, Backend>
@@ -31,7 +31,7 @@ where
     Backend: FeagiRequestResponseChannelBackend,
 {
     /// Creates a requester from a request channel sender and this requester's own reply channel
-    pub(crate) fn new(
+    pub(in crate::basis) fn new(
         request_tx: Backend::RequestTransmitter<Request, Response>,
         reply_tx: Backend::ReplyTransmitter<Response>,
         reply_rx: Backend::ReplyReceiver<Response>,
@@ -154,9 +154,9 @@ where
 }
 
 #[cfg(feature = "alloc")]
-use crate::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
+use crate::basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
 #[cfg(feature = "alloc")]
-use crate::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
+use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 
 #[cfg(feature = "alloc")]
 impl<Request: Recyclable, Response: Recyclable> Clone for FeagiRequester<Request, Response, FeagiRequestResponseChannelsAllocBackend>{
@@ -178,7 +178,7 @@ impl<Request: Recyclable, Response: Recyclable> Clone for FeagiRequester<Request
 #[cfg(all(test, feature = "alloc"))]
 mod tests {
     use super::*;
-    use crate::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
+    use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 
     struct Number(u64);
 
@@ -203,7 +203,7 @@ mod tests {
         assert!(matches!(requester.try_take_reply(), Ok(None)), "a reply to another request was taken");
         assert_eq!(requester.unread_reply_sequence, Some(open_sequence), "the request closed");
 
-        crate::parallelism::block_on_thread(responder.try_process_next(async |request: Number| Number(request.0 + 1))).unwrap();
+        crate::basis::parallelism::block_on_thread(responder.try_process_next(async |request: Number| Number(request.0 + 1))).unwrap();
         assert_eq!(requester.try_take_reply().unwrap().map(|number| number.0), Some(2));
     }
 }

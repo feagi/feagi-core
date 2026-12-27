@@ -1,19 +1,19 @@
 //! A modulator as held by a genome, and the rules for who may list which
 
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
-use crate::basis::cortical_area::CorticalSubType;
-use crate::basis::modulator::ModulatorID;
-use feagi_connectome::connectome_basis::modulation::{ModulatorKind, ModulatorSettings, ModulatorTarget};
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::feagi_genome::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
+use crate::feagi_genome::basis::cortical_area::CorticalSubType;
+use crate::feagi_genome::basis::modulator::ModulatorID;
+use crate::feagi_connectome::connectome_basis::modulation::{ModulatorKind, ModulatorSettings, ModulatorTarget};
 
 /// A modulator as held by a genome. Who uses it is kept where it is used: every area and connection has its list
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModulatorContainer {
-    pub(crate) name: String,
-    pub(crate) settings: ModulatorSettings,
+    pub(in crate::feagi_genome) name: String,
+    pub(in crate::feagi_genome) settings: ModulatorSettings,
     /// The area it watches. None if that was deleted: nothing starts it then, and it gives no signal. Never None for one that made its
     /// driver for itself
-    pub(crate) driver: Option<CorticalIdentifier>,
+    pub(in crate::feagi_genome) driver: Option<CorticalIdentifier>,
 }
 
 impl ModulatorContainer {
@@ -48,12 +48,12 @@ pub enum ModulatorListError {
 }
 
 /// If modulators of this kind are listed on mappings
-pub(crate) fn acts_on_mappings(kind: ModulatorKind) -> bool {
+pub(in crate::feagi_genome) fn acts_on_mappings(kind: ModulatorKind) -> bool {
     kind.target() == ModulatorTarget::Mapping
 }
 
 /// Checks a list for something that takes the kinds `takes` says. One that takes none only allows an empty list
-pub(crate) fn check_modulator_list(
+pub(in crate::feagi_genome) fn check_modulator_list(
     list: &[ModulatorID],
     takes: impl Fn(ModulatorKind) -> bool,
     kind_of: impl Fn(&ModulatorID) -> Option<ModulatorKind>,

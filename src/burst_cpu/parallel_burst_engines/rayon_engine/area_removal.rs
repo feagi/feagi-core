@@ -1,25 +1,25 @@
 //! Removes a cortical area, moving everything behind it up; area, model data and bundle slots stay for reuse.
 //! Anything holding a neuron or synapse position MUST be moved here; `area_removal_tests` checks it.
 
-use crate::parallel_burst_engines::rayon_engine::allocator::{CorticalAreaDetails, RayonConnectomeAllocator};
-use crate::parallel_burst_engines::rayon_engine::mapping_allocator::give_back;
-use crate::parallel_burst_engines::rayon_engine::connectome::{
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::allocator::{CorticalAreaDetails, RayonConnectomeAllocator};
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::mapping_allocator::give_back;
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::connectome::{
     with_neuron_model, with_synapse_model, RayonConnectome, RayonNeuronModel, RayonSynapseModel, };
-use burst_basis::connectome_reshaping::{
+use crate::burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeResultantVisualizationMoved, ConnectomeReshapeStep, ConnectomeReshapeStepCorticalAreaRemove,
     ConnectomeReshapeStepHandler,
 };
-use connectome_basis::modulation::ModulatorListIndex;
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex, NeuronModelNeuronQuantIndex};
-use connectome_basis::neuron_models::neuron_models::NMKind;
-use connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VDefinition;
-use connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, EngineAxonBundleIndex, EngineSynapseIndex, SynapseModelAxonBundleQuantIndex, SynapseModelSynapseQuantIndex};
+use crate::connectome_basis::modulation::ModulatorListIndex;
+use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex, NeuronModelNeuronQuantIndex};
+use crate::connectome_basis::neuron_models::neuron_models::NMKind;
+use crate::connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VDefinition;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, EngineAxonBundleIndex, EngineSynapseIndex, SynapseModelAxonBundleQuantIndex, SynapseModelSynapseQuantIndex};
 use core::ops::Range;
-use connectome_basis::visualization::NeuronVisualizationVoxelByteIndex;
-use crate::parallel_burst_engines::rayon_engine::firing::{NeuronGroupIndex, NEURONS_PER_GROUP};
-use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::connectome_basis::visualization::NeuronVisualizationVoxelByteIndex;
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::firing::{NeuronGroupIndex, NEURONS_PER_GROUP};
+use crate::basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
 
 impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepCorticalAreaRemove<FIQ>, RayonConnectome<FIQ>>
     for RayonConnectomeAllocator<FIQ>

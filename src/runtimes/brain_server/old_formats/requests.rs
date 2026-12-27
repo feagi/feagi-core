@@ -5,28 +5,28 @@ use crate::runtimes::brain_server::request_agents::{
     AgentsWith, ReadAllCapabilitiesFeagiRequestMessage, RegisteredAgentsPathMatch, RegisteredAgentsRequestCategory, RegisteredAgentsRequests,
     ReadDeviceRegistrationsFeagiRequestMessage, RegisteredAgentsResponses,
 };
-use feagi_basis::feagi_message::request::feagi_request_message_category::FeagiRequestPayloadDecoder;
-use feagi_basis::feagi_warn;
-use feagi_basis::observability::component;
+use crate::basis::feagi_message::request::feagi_request_message_category::FeagiRequestPayloadDecoder;
+use crate::basis::feagi_warn;
+use crate::basis::observability::component;
 use crate::runtimes::brain_server::agent_unit::AgentUnit;
 use super::registration::{LegacyImport, LegacyLeftOut, LegacyRegistration};
 use crate::runtimes::brain_server::request_agents::{
     AgentRegistrationPathMatch, AgentRegistrationRequestCategory, AgentRegistrationRequests, AgentRegistrationResponses,
     CreateDeviceRegistrationsFeagiRequestMessage, CreateRegisterFeagiRequestMessage, RegisterAgentError,
 };
-use feagi_genome::genome_worker::genome_server::requests::categories::prelude::AgentRequestCategory;
-use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
-use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::AgentRequestCategory;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{
     CorticalAreaIdList, CorticalAreaPathMatch, CorticalAreaRequestCategory, CorticalAreaRequests, CorticalAreaResponses,
     CreateMultiCorticalAreaPropertiesFeagiRequestMessage, DeleteMultiCorticalAreaFeagiRequestMessage,
 };
-use feagi_genome::genome_worker::genome_server::requests::categories::neuroplasticity::{
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::neuroplasticity::{
     EditQueueDepthFeagiRequestMessage, NeuroplasticityPathMatch, NeuroplasticityRequestCategory, NeuroplasticityRequests, NeuroplasticityResponses,
 };
-use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
     EditRenameFeagiRequestMessage, MorphologyPathMatch, MorphologyRequestCategory, MorphologyRequests, MorphologyResponses,
 };
-use feagi_interop::transport::rest::server::server_basis::{ReadError, RestReply, SentRequest};
+use crate::feagi_interop::transport::rest::server::server_basis::{ReadError, RestReply, SentRequest};
 use serde::{Deserialize, Deserializer};
 
 impl OldCalls for CorticalAreaRequestCategory {

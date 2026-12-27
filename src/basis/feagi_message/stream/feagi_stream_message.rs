@@ -1,6 +1,6 @@
-use crate::feagi_message::feagi_message_path::parameters::FeagiMessagePathParameters;
-use crate::feagi_message::request::feagi_request_descriptor::FeagiRequestMessageDescriptor;
-use crate::feagi_message::request::feagi_request_response_payloads::FeagiRequestPayload;
+use crate::basis::feagi_message::feagi_message_path::parameters::FeagiMessagePathParameters;
+use crate::basis::feagi_message::request::feagi_request_descriptor::FeagiRequestMessageDescriptor;
+use crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiRequestPayload;
 
 
 pub trait FeagiStreamMessage {

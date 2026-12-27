@@ -2,24 +2,24 @@
 
 use super::{GenomeConnectomeEditError, GenomeDesigner};
 use super::modulators::{LeftOut, ModulatorUser};
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
-use crate::basis::cortical_area::CorticalSubType;
-use crate::basis::modulator::ModulatorID;
-use crate::basis::cortical_mapping::learned_mapping::CorticalMappingLearnedMappingIdentifier;
-use crate::basis::cortical_mapping::memory_input::CorticalMappingMemoryInputIdentifier;
-use crate::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelIdentifier;
-use feagi_basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_basis::visualization::{CorticalAreaVisualizationContext, NeuronVisualizationVoxelByteIndex, VisualizationStructureChangeCounter};
-use feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditResultantEnum;
-use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{ConnectomeReshapeResultantVisualizationMoved, ConnectomeReshapeStepCorticalAreaRemove, ConnectomeReshapeStepResultantEnum};
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::feagi_genome::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
+use crate::feagi_genome::basis::cortical_area::CorticalSubType;
+use crate::feagi_genome::basis::modulator::ModulatorID;
+use crate::feagi_genome::basis::cortical_mapping::learned_mapping::CorticalMappingLearnedMappingIdentifier;
+use crate::feagi_genome::basis::cortical_mapping::memory_input::CorticalMappingMemoryInputIdentifier;
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelIdentifier;
+use crate::basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_connectome::connectome_basis::visualization::{CorticalAreaVisualizationContext, NeuronVisualizationVoxelByteIndex, VisualizationStructureChangeCounter};
+use crate::feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditResultantEnum;
+use crate::feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{ConnectomeReshapeResultantVisualizationMoved, ConnectomeReshapeStepCorticalAreaRemove, ConnectomeReshapeStepResultantEnum};
 use std::collections::HashSet;
 
 /// Why cortical areas could not be deleted. Each, except `Connectome`, is found before anything is changed
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum DeleteCorticalAreasError<FIQ: FeagiIndexQuantization> {
+pub(in crate::feagi_genome) enum DeleteCorticalAreasError<FIQ: FeagiIndexQuantization> {
     #[error("No cortical area was given")]
     EmptyList,
     #[error("Cortical area of ID {0} does not exist")]
@@ -55,7 +55,7 @@ impl<FIQ: FeagiIndexQuantization> From<GenomeConnectomeEditError<FIQ>> for Delet
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// Deletes areas with their connections, memory inputs and twins, in one pause; a refusal changes nothing, duplicates count once.
     /// Modulators that watched them stay without a driver, so their gates stay closed; the result names them.
-    pub(crate) async fn delete_cortical_areas(&mut self, requested: &[CorticalIdentifier]) -> Result<Vec<ModulatorID>, DeleteCorticalAreasError<FIQ>> {
+    pub(in crate::feagi_genome) async fn delete_cortical_areas(&mut self, requested: &[CorticalIdentifier]) -> Result<Vec<ModulatorID>, DeleteCorticalAreasError<FIQ>> {
         let result = self.delete_cortical_areas_edit(requested).await;
         self.refresh_ports();
         result

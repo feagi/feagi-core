@@ -1,6 +1,6 @@
-use feagi_basis::collections::spatial::writer::SpatialIndexWriterEnum;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use crate::quantization::quantizable::DataValueQuantizationError;
+use crate::basis::collections::spatial::writer::SpatialIndexWriterEnum;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::basis::quantization::quantizable::DataValueQuantizationError;
 
 pub mod writer;
 pub mod spatial_indexer;
@@ -63,3 +63,6 @@ fn verify_non_zero_axis<QI: QuantizedUnsignedIntegerTrait, const NUM_DIMS: usize
     Ok(())
 }
 //endregion
+
+pub(crate) use integer_signed::create_wrapped_signed_integer_spatial;
+pub(crate) use unsigned_wrapped::create_wrapped_unsigned_integer_spatial_dimensions;

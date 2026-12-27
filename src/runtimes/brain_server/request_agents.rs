@@ -2,8 +2,8 @@
 //! receive register over the network, not here
 
 use super::agent_unit::AgentUnit;
-use feagi_basis::feagi_basis_proc_common::define_request_message_category;
-use feagi_agent_loop::description::DescriptionRefused;
+use crate::basis::feagi_basis_proc_common::define_request_message_category;
+use crate::feagi_agent_loop::description::DescriptionRefused;
 use std::collections::BTreeMap;
 
 /// What one registered agent does
@@ -139,7 +139,7 @@ pub enum RegisterAgentError {
     NotImplemented,
 }
 
-impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for RegisterAgentError {
+impl crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for RegisterAgentError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
 }
 

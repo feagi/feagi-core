@@ -1,57 +1,57 @@
 //! Turns each old connection's morphology into one exactly equal new rule and mapping entry, or skips it with a reason.
 
-use crate::constants::*;
-use crate::skip_reason::SkipReason;
-use crate::error::MigrateError;
-use crate::ids::unique_id;
-use crate::input::{MorphologyV7, OldCoreNumber, RuleV7};
-use crate::old_projector;
-use crate::report::RuleEntry;
-use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_basis::voxels::{CorticalAreaVoxelCoordinates, CorticalAreaVoxelLinearIndex};
-use feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutParameters;
-use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_voxel::{
+use crate::migrator_legacy_v7::constants::*;
+use crate::migrator_legacy_v7::skip_reason::SkipReason;
+use crate::migrator_legacy_v7::error::MigrateError;
+use crate::migrator_legacy_v7::ids::unique_id;
+use crate::migrator_legacy_v7::input::{MorphologyV7, OldCoreNumber, RuleV7};
+use crate::migrator_legacy_v7::old_projector;
+use crate::migrator_legacy_v7::report::RuleEntry;
+use crate::basis::neurons::CorticalAreaNeuronLocalIndex;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::basis::voxels::{CorticalAreaVoxelCoordinates, CorticalAreaVoxelLinearIndex};
+use crate::feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutParameters;
+use crate::feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_voxel::{
     ConnectivityRuleAllToVoxelParameters, ConnectivityRuleMapperAllToVoxel,
 };
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::known_list::{
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::known_list::{
     ConnectivityRuleKnownListParameters, ConnectivityRuleMapperKnownList,
 };
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::pattern::{
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::pattern::{
     ConnectivityRuleMapperPattern, ConnectivityRulePatternPair, ConnectivityRulePatternParameters, PatternElementValue,
 };
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::randomizer::{
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::randomizer::{
     ConnectivityRuleMapperRandomizer, ConnectivityRuleRandomizerParameters,
 };
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::single_voxel_map::{
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::single_voxel_map::{
     ConnectivityRuleMapperSingleVoxelMap, ConnectivityRuleSingleVoxelMapParameters,
 };
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::vector::{
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::vector::{
     ConnectivityRuleMapperVector, ConnectivityRuleVectorElement, ConnectivityRuleVectorParameters,
 };
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::voxel_to_all::{
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::voxel_to_all::{
     ConnectivityRuleMapperVoxelToAll, ConnectivityRuleVoxelToAllParameters,
 };
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleMapper, ConnectivityRuleMapperEnum, ConnectivityRuleMapperInitError};
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleMapper, ConnectivityRuleMapperEnum, ConnectivityRuleMapperInitError};
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{
     SMV2VMultiplierDataAxonBundleProperties, SMV2VMultiplierQuantEnum, V2VMultiplier,
 };
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::{
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::{
     VoxelToVoxelSynaptogenesisGenerator, VoxelToVoxelSynaptogenesisGeneratorParameters,
 };
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-use feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{
     ConnectivityRuleIdentifier, ConnectivityRuleMapperUserDefined, ConnectivityRuleMappingContainerEnum, ConnectivityRuleMappingInnateAllToAll,
     ConnectivityRuleMappingInnateProjector, ConnectivityRuleMappingInnateTransposeXY, ConnectivityRuleMappingInnateTransposeYZ, ConnectivityRuleMappingInnateTransposeXZ, ConnectivityRuleMappingInnateLastToFirst, ConnectivityRuleMappingInnateFirstToLast, ConnectivityRuleMappingInnateSweeper, ConnectivityRuleMappingInnateTile, ConnectivityRuleMappingInnateRotatorZ, UserDefinedConnectivityRuleID,
 };
-use feagi_genome::genome_worker::genome_server::requests::pattern_text::{PatternTextElement, PatternTextElementError};
-use feagi_genome::data::containers::GenomeObjectMetadata;
-use feagi_genome::data::genomes::genome_builder::GenomeBuilder;
+use crate::feagi_genome::genome_worker::genome_server::requests::pattern_text::{PatternTextElement, PatternTextElementError};
+use crate::feagi_genome::data::containers::GenomeObjectMetadata;
+use crate::feagi_genome::data::genomes::genome_builder::GenomeBuilder;
 use std::collections::{BTreeMap, BTreeSet};
 
 //region Connection checks
@@ -414,10 +414,10 @@ fn translate_patterns(morphology: &MorphologyV7, ends: &Ends<'_>) -> Result<Tran
         }
     }
 
-    if let [pair] = pairs.as_slice()
-        && let Some(form) = simple_form(&pair.source, &pair.destination)?
-    {
-        return Ok(Translation { form, notes: Vec::new() });
+    if let [pair] = pairs.as_slice() {
+        if let Some(form) = simple_form(&pair.source, &pair.destination)? {
+            return Ok(Translation { form, notes: Vec::new() });
+        }
     }
 
     check_same_as_old_core(&pairs, ends)?;
@@ -457,10 +457,10 @@ fn check_same_as_old_core(pairs: &[ConnectivityRulePatternPair], ends: &Ends<'_>
             continue;
         }
         for (axis, element) in pair.destination.iter().enumerate() {
-            if let PatternElementValue::SourceOffsetRange(_, last) = *element
-                && lowest[axis] + i64::from(last) + 1 < 0
-            {
-                return Err(SkipReason::ConnectionPatternRangeBelowZero);
+            if let PatternElementValue::SourceOffsetRange(_, last) = *element {
+                if lowest[axis] + i64::from(last) + 1 < 0 {
+                    return Err(SkipReason::ConnectionPatternRangeBelowZero);
+                }
             }
         }
     }

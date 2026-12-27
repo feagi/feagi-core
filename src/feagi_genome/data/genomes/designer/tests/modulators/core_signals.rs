@@ -1,7 +1,7 @@
 //! The core areas that stand for a signal, in the engine whose bursts the test runs itself
 
 use super::*;
-use crate::basis::cortical_area::foundation::signal::{CSTFoundationSignal, CoreSignal};
+use crate::feagi_genome::basis::cortical_area::foundation::signal::{CSTFoundationSignal, CoreSignal};
 
 /// A reward given in neighbouring bursts must count each time, so none of the six may rest after it fired
 #[test]

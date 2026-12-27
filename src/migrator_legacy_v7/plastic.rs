@@ -1,20 +1,20 @@
 //! Reads learning connections as the old core does into plastic mapping properties; refused or classifier ones are skipped with a reason.
 
-use crate::constants::*;
-use crate::skip_reason::SkipReason;
-use crate::input::{read_text, ConnectionV7, Lenient, RuleV7};
-use crate::memory::is_rule_of;
-use crate::plastic_numbers::{plastic_properties_from_legacy_numbers, LegacyPlasticNumbers};
-use feagi_connectome::connectome_basis::synapse_models::plasticity::OneSidedFiring;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
+use crate::migrator_legacy_v7::constants::*;
+use crate::migrator_legacy_v7::skip_reason::SkipReason;
+use crate::migrator_legacy_v7::input::{read_text, ConnectionV7, Lenient, RuleV7};
+use crate::migrator_legacy_v7::memory::is_rule_of;
+use crate::migrator_legacy_v7::plastic_numbers::{plastic_properties_from_legacy_numbers, LegacyPlasticNumbers};
+use crate::feagi_connectome::connectome_basis::synapse_models::plasticity::OneSidedFiring;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
     plastic_generator_parameters, PlasticityMode, SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticQuantEnum,
 };
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::VoxelToVoxelSynaptogenesisGenerator;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::VoxelToVoxelSynaptogenesisGenerator;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
 
 /// The mode text of a rule, as the old core reads it (`connectome_manager.rs`, where `plasticity_mode` is matched
 /// without regard to case; a missing or not-text value means stdp)
@@ -143,12 +143,12 @@ pub fn properties_of(rule: &RuleV7, multiplier: f32) -> Result<SMV2VPlasticDataA
 
 /// The synapse data of an entry that learns: the mapper and the properties, as a generator
 pub fn plastic_synaptogenesis_of(
-    mapper: ConnectivityRuleMapperEnum<crate::constants::Fiq>,
+    mapper: ConnectivityRuleMapperEnum<crate::migrator_legacy_v7::constants::Fiq>,
     properties: SMV2VPlasticDataAxonBundleProperties,
-) -> Result<SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<crate::constants::Fiq>>, SkipReason> {
+) -> Result<SMV2VData<SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<crate::migrator_legacy_v7::constants::Fiq>>, SkipReason> {
     let parameters =
         plastic_generator_parameters::<SMV2VPlasticFloat32Definition>(properties).map_err(|_| SkipReason::ConnectionPlasticNewRuleRefuses)?;
-    let generator = VoxelToVoxelSynaptogenesisGenerator::<crate::constants::Fiq, SMV2VPlasticFloat32Definition>::new(mapper, parameters);
+    let generator = VoxelToVoxelSynaptogenesisGenerator::<crate::migrator_legacy_v7::constants::Fiq, SMV2VPlasticFloat32Definition>::new(mapper, parameters);
     Ok(SMV2VPlasticQuantEnum::Float32(generator.into_storage_or_generator_enum()).into())
 }
 

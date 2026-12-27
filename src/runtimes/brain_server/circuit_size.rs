@@ -1,7 +1,7 @@
 //! The size of a waiting block: that of the input and output plates the Brain Visualizer draws for the block's ports,
 //! side by side
 
-use feagi_genome::basis::brain_region_ports::PortSizes;
+use crate::feagi_genome::basis::brain_region_ports::PortSizes;
 
 // Staging's measures of the plates. Fixed types, as the old reply has them
 const EMPTY_PLATE: i32 = 5;

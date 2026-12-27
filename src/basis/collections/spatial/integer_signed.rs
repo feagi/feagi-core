@@ -1,5 +1,5 @@
-use crate::collections::spatial::SpatialIndexerError;
-use crate::quantization::quantizable::{QuantizedSignedIntegerTrait, QuantizedSignedIntegerUnwrappedTrait, SignedIntegerQuantizationLevel};
+use crate::basis::collections::spatial::SpatialIndexerError;
+use crate::basis::quantization::quantizable::{QuantizedSignedIntegerTrait, QuantizedSignedIntegerUnwrappedTrait, SignedIntegerQuantizationLevel};
 use core::marker::PhantomData;
 use serde::de::{self, IgnoredAny, SeqAccess, Visitor};
 use serde::ser::SerializeSeq;
@@ -393,7 +393,6 @@ pub trait WrappedSignedIntegerSpatialEnum:
 }
 
 /// Creates a wrapper for spatial signed-integer values.
-#[macro_export]
 macro_rules! create_wrapped_signed_integer_spatial {
     (
         $(#[$meta:meta])*
@@ -405,31 +404,31 @@ macro_rules! create_wrapped_signed_integer_spatial {
         #[repr(transparent)]
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, ::serde::Serialize, ::serde::Deserialize)]
         #[serde(bound(deserialize = "Q: ::serde::de::DeserializeOwned"))]
-        $vis struct $struct_name<Q: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(
-            $crate::collections::spatial_context::integer_signed::SignedIntegerSpatial<Q, $num_dimensions>
+        $vis struct $struct_name<Q: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(
+            $crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatial<Q, $num_dimensions>
         );
 
         ::paste::paste! {
-            impl<Q: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> $struct_name<Q> {
+            impl<Q: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> $struct_name<Q> {
                 pub const NUM_DIMS: usize = $num_dimensions;
 
                 pub const fn const_new(
-                    value: $crate::collections::spatial_context::integer_signed::SignedIntegerSpatial<Q, $num_dimensions>
+                    value: $crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatial<Q, $num_dimensions>
                 ) -> Self {
                     Self(value)
                 }
 
                 pub fn new($( $field: $wrapped_axis<Q> ),+ ) -> Self {
                     Self(
-                        $crate::collections::spatial_context::integer_signed::SignedIntegerSpatial::new_from_array([
+                        $crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatial::new_from_array([
                             $( *$field.as_ref() ),+
                         ])
                     )
                 }
 
-                pub fn try_new_from_isizes($( $field: isize ),+ ) -> Result<Self, $crate::collections::spatial::SpatialIndexerError> {
+                pub fn try_new_from_isizes($( $field: isize ),+ ) -> Result<Self, $crate::basis::collections::spatial::SpatialIndexerError> {
                     Ok(Self(
-                        $crate::collections::spatial_context::integer_signed::SignedIntegerSpatial::new_from_isize_array([
+                        $crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatial::new_from_isize_array([
                             $( $field ),+
                         ])?,
                     ))
@@ -437,25 +436,25 @@ macro_rules! create_wrapped_signed_integer_spatial {
 
                 pub fn new_from_isizes_unchecked($( $field: isize ),+ ) -> Self {
                     Self(
-                        $crate::collections::spatial_context::integer_signed::SignedIntegerSpatial::new_from_isize_array_unchecked([
+                        $crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatial::new_from_isize_array_unchecked([
                             $( $field ),+
                         ])
                     )
                 }
 
                 pub fn new_from_spatial(
-                    value: $crate::collections::spatial_context::integer_signed::SignedIntegerSpatial<Q, $num_dimensions>
+                    value: $crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatial<Q, $num_dimensions>
                 ) -> Self {
                     Self(value)
                 }
 
                 pub fn dewrap(
                     self
-                ) -> $crate::collections::spatial_context::integer_signed::SignedIntegerSpatial<Q, $num_dimensions> {
+                ) -> $crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatial<Q, $num_dimensions> {
                     self.0
                 }
 
-                pub fn as_spatial(&self) -> &$crate::collections::spatial_context::integer_signed::SignedIntegerSpatial<Q, $num_dimensions> {
+                pub fn as_spatial(&self) -> &$crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatial<Q, $num_dimensions> {
                     &self.0
                 }
 
@@ -464,20 +463,20 @@ macro_rules! create_wrapped_signed_integer_spatial {
                 }
 
                 pub fn new_from_array(array: [Q; $num_dimensions]) -> Self {
-                    <Self as $crate::collections::spatial_context::integer_signed::SignedIntegerSpatialTrait<Q, $num_dimensions>>::new_from_array(array)
+                    <Self as $crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatialTrait<Q, $num_dimensions>>::new_from_array(array)
                 }
 
-                pub fn to_quantization_unchecked<NewQ: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(self) -> $struct_name<NewQ> {
+                pub fn to_quantization_unchecked<NewQ: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(self) -> $struct_name<NewQ> {
                     $struct_name::new_from_spatial(self.0.to_quantization_unchecked())
                 }
 
-                pub fn try_to_quantization<NewQ: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(
+                pub fn try_to_quantization<NewQ: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(
                     self
-                ) -> Result<$struct_name<NewQ>, $crate::collections::spatial::SpatialIndexerError> {
+                ) -> Result<$struct_name<NewQ>, $crate::basis::collections::spatial::SpatialIndexerError> {
                     Ok($struct_name::new_from_spatial(self.0.try_to_quantization()?))
                 }
 
-                pub fn to_quantization_clamped<NewQ: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(self) -> $struct_name<NewQ> {
+                pub fn to_quantization_clamped<NewQ: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(self) -> $struct_name<NewQ> {
                     $struct_name::new_from_spatial(self.0.to_quantization_clamped())
                 }
 
@@ -492,11 +491,11 @@ macro_rules! create_wrapped_signed_integer_spatial {
                 )+
             }
 
-            impl<Q: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>
-                $crate::collections::spatial_context::integer_signed::SignedIntegerSpatialTrait<Q, $num_dimensions> for $struct_name<Q>
+            impl<Q: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>
+                $crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatialTrait<Q, $num_dimensions> for $struct_name<Q>
             {
                 const QUANT_ONES: Self = Self::const_new(
-                    $crate::collections::spatial_context::integer_signed::SignedIntegerSpatial::<Q, $num_dimensions>::QUANT_ONES,
+                    $crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatial::<Q, $num_dimensions>::QUANT_ONES,
                 );
 
                 fn as_slice(&self) -> &[Q] {
@@ -504,98 +503,98 @@ macro_rules! create_wrapped_signed_integer_spatial {
                 }
 
                 fn new_from_array(array: [Q; $num_dimensions]) -> Self {
-                    <Self as $crate::collections::spatial_context::integer_signed::SignedIntegerSpatialWrappedTrait<Q, $num_dimensions>>::wrap_unchecked(
-                        $crate::collections::spatial_context::integer_signed::SignedIntegerSpatial::new_from_array(array),
+                    <Self as $crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatialWrappedTrait<Q, $num_dimensions>>::wrap_unchecked(
+                        $crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatial::new_from_array(array),
                     )
                 }
 
-                fn new_from_quant_unchecked<FromQuant: $crate::quantization::quantizable::QuantizedSignedIntegerTrait>(
-                    value: $crate::collections::spatial_context::integer_signed::SignedIntegerSpatial<FromQuant, $num_dimensions>,
+                fn new_from_quant_unchecked<FromQuant: $crate::basis::quantization::quantizable::QuantizedSignedIntegerTrait>(
+                    value: $crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatial<FromQuant, $num_dimensions>,
                 ) -> Self {
-                    <Self as $crate::collections::spatial_context::integer_signed::SignedIntegerSpatialWrappedTrait<Q, $num_dimensions>>::wrap_unchecked(
-                        $crate::collections::spatial_context::integer_signed::SignedIntegerSpatial::<Q, $num_dimensions>::new_from_quant_unchecked(value),
+                    <Self as $crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatialWrappedTrait<Q, $num_dimensions>>::wrap_unchecked(
+                        $crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatial::<Q, $num_dimensions>::new_from_quant_unchecked(value),
                     )
                 }
 
-                fn new_from_quant<FromQuant: $crate::quantization::quantizable::QuantizedSignedIntegerTrait>(
-                    value: $crate::collections::spatial_context::integer_signed::SignedIntegerSpatial<FromQuant, $num_dimensions>,
-                ) -> Result<Self, $crate::collections::spatial::SpatialIndexerError> {
-                    Ok(<Self as $crate::collections::spatial_context::integer_signed::SignedIntegerSpatialWrappedTrait<Q, $num_dimensions>>::wrap_unchecked(
-                        $crate::collections::spatial_context::integer_signed::SignedIntegerSpatial::<Q, $num_dimensions>::new_from_quant(value)?,
+                fn new_from_quant<FromQuant: $crate::basis::quantization::quantizable::QuantizedSignedIntegerTrait>(
+                    value: $crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatial<FromQuant, $num_dimensions>,
+                ) -> Result<Self, $crate::basis::collections::spatial::SpatialIndexerError> {
+                    Ok(<Self as $crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatialWrappedTrait<Q, $num_dimensions>>::wrap_unchecked(
+                        $crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatial::<Q, $num_dimensions>::new_from_quant(value)?,
                     ))
                 }
 
-                fn new_from_quant_clamped<FromQuant: $crate::quantization::quantizable::QuantizedSignedIntegerTrait>(
-                    value: $crate::collections::spatial_context::integer_signed::SignedIntegerSpatial<FromQuant, $num_dimensions>,
+                fn new_from_quant_clamped<FromQuant: $crate::basis::quantization::quantizable::QuantizedSignedIntegerTrait>(
+                    value: $crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatial<FromQuant, $num_dimensions>,
                 ) -> Self {
-                    <Self as $crate::collections::spatial_context::integer_signed::SignedIntegerSpatialWrappedTrait<Q, $num_dimensions>>::wrap_unchecked(
-                        $crate::collections::spatial_context::integer_signed::SignedIntegerSpatial::<Q, $num_dimensions>::new_from_quant_clamped(value),
+                    <Self as $crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatialWrappedTrait<Q, $num_dimensions>>::wrap_unchecked(
+                        $crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatial::<Q, $num_dimensions>::new_from_quant_clamped(value),
                     )
                 }
 
-                fn clamp_for_quantization<ClampFor: $crate::quantization::quantizable::QuantizedSignedIntegerTrait>(self) -> Self {
-                    <Self as $crate::collections::spatial_context::integer_signed::SignedIntegerSpatialWrappedTrait<Q, $num_dimensions>>::wrap_unchecked(
-                        <Self as $crate::collections::spatial_context::integer_signed::SignedIntegerSpatialWrappedTrait<Q, $num_dimensions>>::dewrap(self)
+                fn clamp_for_quantization<ClampFor: $crate::basis::quantization::quantizable::QuantizedSignedIntegerTrait>(self) -> Self {
+                    <Self as $crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatialWrappedTrait<Q, $num_dimensions>>::wrap_unchecked(
+                        <Self as $crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatialWrappedTrait<Q, $num_dimensions>>::dewrap(self)
                             .clamp_for_quantization::<ClampFor>(),
                     )
                 }
 
                 fn clamp_for_quantization_level_runtime(
                     self,
-                    level: $crate::quantization::quantizable::SignedIntegerQuantizationLevel,
+                    level: $crate::basis::quantization::quantizable::SignedIntegerQuantizationLevel,
                 ) -> Self {
-                    <Self as $crate::collections::spatial_context::integer_signed::SignedIntegerSpatialWrappedTrait<Q, $num_dimensions>>::wrap_unchecked(
-                        <Self as $crate::collections::spatial_context::integer_signed::SignedIntegerSpatialWrappedTrait<Q, $num_dimensions>>::dewrap(self)
+                    <Self as $crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatialWrappedTrait<Q, $num_dimensions>>::wrap_unchecked(
+                        <Self as $crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatialWrappedTrait<Q, $num_dimensions>>::dewrap(self)
                             .clamp_for_quantization_level_runtime(level),
                     )
                 }
             }
 
-            impl<Q: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>
-                $crate::collections::spatial_context::integer_signed::SignedIntegerSpatialWrappedTrait<Q, $num_dimensions> for $struct_name<Q>
+            impl<Q: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>
+                $crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatialWrappedTrait<Q, $num_dimensions> for $struct_name<Q>
             {
-                type Spatial = $crate::collections::spatial_context::integer_signed::SignedIntegerSpatial<Q, $num_dimensions>;
+                type Spatial = $crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatial<Q, $num_dimensions>;
 
                 const QUANT_ZEROS: Self = Self::const_new(
-                    $crate::collections::spatial_context::integer_signed::SignedIntegerSpatial::<Q, $num_dimensions>::QUANT_ZEROS,
+                    $crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatial::<Q, $num_dimensions>::QUANT_ZEROS,
                 );
 
                 fn wrap_unchecked(
-                    value: $crate::collections::spatial_context::integer_signed::SignedIntegerSpatial<Q, $num_dimensions>,
+                    value: $crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatial<Q, $num_dimensions>,
                 ) -> Self {
                     Self(value)
                 }
 
                 fn dewrap(
                     self,
-                ) -> $crate::collections::spatial_context::integer_signed::SignedIntegerSpatial<Q, $num_dimensions> {
+                ) -> $crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatial<Q, $num_dimensions> {
                     self.0
                 }
             }
 
-            impl<Q: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>
-                From<$crate::collections::spatial_context::integer_signed::SignedIntegerSpatial<Q, $num_dimensions>>
+            impl<Q: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>
+                From<$crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatial<Q, $num_dimensions>>
                 for $struct_name<Q>
             {
-                fn from(value: $crate::collections::spatial_context::integer_signed::SignedIntegerSpatial<Q, $num_dimensions>) -> Self {
+                fn from(value: $crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatial<Q, $num_dimensions>) -> Self {
                     Self(value)
                 }
             }
 
-            impl<Q: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>
-                AsRef<$crate::collections::spatial_context::integer_signed::SignedIntegerSpatial<Q, $num_dimensions>>
+            impl<Q: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>
+                AsRef<$crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatial<Q, $num_dimensions>>
                 for $struct_name<Q>
             {
-                fn as_ref(&self) -> &$crate::collections::spatial_context::integer_signed::SignedIntegerSpatial<Q, $num_dimensions> {
+                fn as_ref(&self) -> &$crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatial<Q, $num_dimensions> {
                     &self.0
                 }
             }
 
-            impl<Q: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>
-                AsMut<$crate::collections::spatial_context::integer_signed::SignedIntegerSpatial<Q, $num_dimensions>>
+            impl<Q: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>
+                AsMut<$crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatial<Q, $num_dimensions>>
                 for $struct_name<Q>
             {
-                fn as_mut(&mut self) -> &mut $crate::collections::spatial_context::integer_signed::SignedIntegerSpatial<Q, $num_dimensions> {
+                fn as_mut(&mut self) -> &mut $crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatial<Q, $num_dimensions> {
                     &mut self.0
                 }
             }
@@ -609,72 +608,72 @@ macro_rules! create_wrapped_signed_integer_spatial {
             }
 
             impl [<$struct_name Enum>] {
-                pub fn new_from_quantized<FromQ: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(
+                pub fn new_from_quantized<FromQ: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(
                     value: $struct_name<FromQ>
                 ) -> Self {
-                    <Self as $crate::collections::spatial_context::integer_signed::WrappedSignedIntegerSpatialEnum>::new_from_quantized(value)
+                    <Self as $crate::basis::collections::spatial_context::integer_signed::WrappedSignedIntegerSpatialEnum>::new_from_quantized(value)
                 }
 
-                pub fn into_quantization_unchecked<NewQ: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(
+                pub fn into_quantization_unchecked<NewQ: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(
                     self
                 ) -> $struct_name<NewQ> {
-                    <Self as $crate::collections::spatial_context::integer_signed::WrappedSignedIntegerSpatialEnum>::into_quantization_unchecked(self)
+                    <Self as $crate::basis::collections::spatial_context::integer_signed::WrappedSignedIntegerSpatialEnum>::into_quantization_unchecked(self)
                 }
 
-                pub fn try_into_quantization<NewQ: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(
+                pub fn try_into_quantization<NewQ: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(
                     self
-                ) -> Result<$struct_name<NewQ>, $crate::collections::spatial::SpatialIndexerError> {
-                    <Self as $crate::collections::spatial_context::integer_signed::WrappedSignedIntegerSpatialEnum>::try_into_quantization(self)
+                ) -> Result<$struct_name<NewQ>, $crate::basis::collections::spatial::SpatialIndexerError> {
+                    <Self as $crate::basis::collections::spatial_context::integer_signed::WrappedSignedIntegerSpatialEnum>::try_into_quantization(self)
                 }
 
-                pub fn into_quantization_clamped<NewQ: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(
+                pub fn into_quantization_clamped<NewQ: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(
                     self
                 ) -> $struct_name<NewQ> {
-                    <Self as $crate::collections::spatial_context::integer_signed::WrappedSignedIntegerSpatialEnum>::into_quantization_clamped(self)
+                    <Self as $crate::basis::collections::spatial_context::integer_signed::WrappedSignedIntegerSpatialEnum>::into_quantization_clamped(self)
                 }
             }
 
-            impl $crate::collections::spatial_context::integer_signed::WrappedSignedIntegerSpatialEnum for [<$struct_name Enum>] {
+            impl $crate::basis::collections::spatial_context::integer_signed::WrappedSignedIntegerSpatialEnum for [<$struct_name Enum>] {
                 const NUM_DIMS: usize = $num_dimensions;
-                type Shape<Q: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> = $struct_name<Q>;
+                type Shape<Q: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait> = $struct_name<Q>;
 
-                fn get_level(&self) -> $crate::quantization::quantizable::SignedIntegerQuantizationLevel {
+                fn get_level(&self) -> $crate::basis::quantization::quantizable::SignedIntegerQuantizationLevel {
                     match self {
-                        Self::I8(_) => $crate::quantization::quantizable::SignedIntegerQuantizationLevel::I8,
-                        Self::I16(_) => $crate::quantization::quantizable::SignedIntegerQuantizationLevel::I16,
-                        Self::I32(_) => $crate::quantization::quantizable::SignedIntegerQuantizationLevel::I32,
-                        Self::I64(_) => $crate::quantization::quantizable::SignedIntegerQuantizationLevel::I64,
+                        Self::I8(_) => $crate::basis::quantization::quantizable::SignedIntegerQuantizationLevel::I8,
+                        Self::I16(_) => $crate::basis::quantization::quantizable::SignedIntegerQuantizationLevel::I16,
+                        Self::I32(_) => $crate::basis::quantization::quantizable::SignedIntegerQuantizationLevel::I32,
+                        Self::I64(_) => $crate::basis::quantization::quantizable::SignedIntegerQuantizationLevel::I64,
                     }
                 }
 
-                fn new_from_quantized<FromQ: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(
+                fn new_from_quantized<FromQ: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(
                     value: $struct_name<FromQ>
                 ) -> Self {
                     match FromQ::LEVEL {
-                        $crate::quantization::quantizable::SignedIntegerQuantizationLevel::I8 => {
+                        $crate::basis::quantization::quantizable::SignedIntegerQuantizationLevel::I8 => {
                             Self::I8(
-                                <$struct_name<i8> as $crate::collections::spatial_context::integer_signed::SignedIntegerSpatialTrait<i8, $num_dimensions>>::new_from_quant_unchecked(
+                                <$struct_name<i8> as $crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatialTrait<i8, $num_dimensions>>::new_from_quant_unchecked(
                                     value.dewrap(),
                                 ),
                             )
                         }
-                        $crate::quantization::quantizable::SignedIntegerQuantizationLevel::I16 => {
+                        $crate::basis::quantization::quantizable::SignedIntegerQuantizationLevel::I16 => {
                             Self::I16(
-                                <$struct_name<i16> as $crate::collections::spatial_context::integer_signed::SignedIntegerSpatialTrait<i16, $num_dimensions>>::new_from_quant_unchecked(
+                                <$struct_name<i16> as $crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatialTrait<i16, $num_dimensions>>::new_from_quant_unchecked(
                                     value.dewrap(),
                                 ),
                             )
                         }
-                        $crate::quantization::quantizable::SignedIntegerQuantizationLevel::I32 => {
+                        $crate::basis::quantization::quantizable::SignedIntegerQuantizationLevel::I32 => {
                             Self::I32(
-                                <$struct_name<i32> as $crate::collections::spatial_context::integer_signed::SignedIntegerSpatialTrait<i32, $num_dimensions>>::new_from_quant_unchecked(
+                                <$struct_name<i32> as $crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatialTrait<i32, $num_dimensions>>::new_from_quant_unchecked(
                                     value.dewrap(),
                                 ),
                             )
                         }
-                        $crate::quantization::quantizable::SignedIntegerQuantizationLevel::I64 => {
+                        $crate::basis::quantization::quantizable::SignedIntegerQuantizationLevel::I64 => {
                             Self::I64(
-                                <$struct_name<i64> as $crate::collections::spatial_context::integer_signed::SignedIntegerSpatialTrait<i64, $num_dimensions>>::new_from_quant_unchecked(
+                                <$struct_name<i64> as $crate::basis::collections::spatial_context::integer_signed::SignedIntegerSpatialTrait<i64, $num_dimensions>>::new_from_quant_unchecked(
                                     value.dewrap(),
                                 ),
                             )
@@ -682,7 +681,7 @@ macro_rules! create_wrapped_signed_integer_spatial {
                     }
                 }
 
-                fn into_quantization_unchecked<NewQ: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(
+                fn into_quantization_unchecked<NewQ: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(
                     self
                 ) -> $struct_name<NewQ> {
                     match self {
@@ -693,9 +692,9 @@ macro_rules! create_wrapped_signed_integer_spatial {
                     }
                 }
 
-                fn try_into_quantization<NewQ: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(
+                fn try_into_quantization<NewQ: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(
                     self
-                ) -> Result<$struct_name<NewQ>, $crate::collections::spatial::SpatialIndexerError> {
+                ) -> Result<$struct_name<NewQ>, $crate::basis::collections::spatial::SpatialIndexerError> {
                     match self {
                         Self::I8(value) => value.try_to_quantization(),
                         Self::I16(value) => value.try_to_quantization(),
@@ -704,7 +703,7 @@ macro_rules! create_wrapped_signed_integer_spatial {
                     }
                 }
 
-                fn into_quantization_clamped<NewQ: $crate::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(
+                fn into_quantization_clamped<NewQ: $crate::basis::quantization::quantizable::QuantizedSignedIntegerUnwrappedTrait>(
                     self
                 ) -> $struct_name<NewQ> {
                     match self {
@@ -718,3 +717,5 @@ macro_rules! create_wrapped_signed_integer_spatial {
         }
     };
 }
+
+pub(crate) use create_wrapped_signed_integer_spatial;

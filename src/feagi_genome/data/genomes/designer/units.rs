@@ -4,27 +4,27 @@ use super::{
     free_position, voxel_dimensions, CreateCorticalAreaError, ForgettingMemoryArea, GenomeConnectomeEditError, GenomeDesigner,
     ResizeCorticalAreaError, ResizeMemories, ResizeNeeded, ResizedForMemories,
 };
-use crate::basis::brain_region::BrainRegionID;
-use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::basis::cortical_area::motor::unit_area::CSTMotorUnitArea;
-use crate::basis::cortical_area::sensor::unit_area::CSTSensorUnitArea;
-use crate::basis::cortical_area::CorticalSubType;
-use crate::basis::cortical_unit::{new_area, CorticalUnitSpawnRequest, NewArea, RequestError, Unit};
-use crate::data::containers::cortical_area::CorticalAreaContainer;
-use crate::data::containers::{GenomeObjectCoordinate2D, GenomeObjectCoordinate3D, GenomeObjectMetadata, GenomeObjectPositioning};
+use crate::feagi_genome::basis::brain_region::BrainRegionID;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::feagi_genome::basis::cortical_area::motor::unit_area::CSTMotorUnitArea;
+use crate::feagi_genome::basis::cortical_area::sensor::unit_area::CSTSensorUnitArea;
+use crate::feagi_genome::basis::cortical_area::CorticalSubType;
+use crate::feagi_genome::basis::cortical_unit::{new_area, CorticalUnitSpawnRequest, NewArea, RequestError, Unit};
+use crate::feagi_genome::data::containers::cortical_area::CorticalAreaContainer;
+use crate::feagi_genome::data::containers::{GenomeObjectCoordinate2D, GenomeObjectCoordinate3D, GenomeObjectMetadata, GenomeObjectPositioning};
 use core::num::NonZeroU16;
 use std::collections::HashSet;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag};
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag};
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 
 /// A new area and the ID it goes by
 pub(super) type NewContainer<FIQ> = (CorticalIdentifier, CorticalAreaContainer<FIQ, NMNeurogenesisStorageOrGeneratorTag<FIQ>>);
 
 /// Where the new areas of a unit go
-pub(crate) struct NewUnitPlace {
+pub(in crate::feagi_genome) struct NewUnitPlace {
     pub parent_region: BrainRegionID,
     /// Each area is placed from here by what the table of units says
     pub anchor: GenomeObjectCoordinate3D,
@@ -34,7 +34,7 @@ pub(crate) struct NewUnitPlace {
 
 /// What asking for a unit did
 #[derive(Debug)]
-pub(crate) struct UnitAreasMade {
+pub(in crate::feagi_genome) struct UnitAreasMade {
     /// The areas of the unit that weren't there before
     pub created: Vec<CorticalIdentifier>,
     /// Those that had another size or number of channels, and were given the one asked for
@@ -45,7 +45,7 @@ pub(crate) struct UnitAreasMade {
 
 /// Why a unit could not be made. Each, except `Connectome`, is found before anything is changed
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum CreateCorticalUnitError<FIQ: FeagiIndexQuantization> {
+pub(in crate::feagi_genome) enum CreateCorticalUnitError<FIQ: FeagiIndexQuantization> {
     #[error(transparent)]
     Request(#[from] RequestError),
     #[error("Area {area} of the unit would have more neurons than can be indexed")]
@@ -78,7 +78,7 @@ impl<FIQ: FeagiIndexQuantization> From<GenomeConnectomeEditError<FIQ>> for Creat
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// Creates or resizes a unit's areas; existing ones keep name, place and settings. `memories` allows forgetting.
     /// All is checked first, forgetting refused last; resizes done before a later failure stay.
-    pub(crate) async fn create_cortical_unit(
+    pub(in crate::feagi_genome) async fn create_cortical_unit(
         &mut self,
         request: CorticalUnitSpawnRequest,
         place: NewUnitPlace,

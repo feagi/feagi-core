@@ -4,16 +4,16 @@ use super::mapping_edit::DeleteMappingError;
 use super::modulators::LeftOut;
 use super::BoardRuleError;
 use super::*;
-use crate::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
-use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
-use crate::basis::cortical_area::CorticalSubType;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::replay::MOST_REPLAY_TWINS;
-use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{ConnectomeEditQueryMemoryArea, MemoryAreaReport};
-use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::ConnectomeReshapeStepMemoryInputRemove;
+use crate::feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
+use crate::feagi_genome::basis::cortical_area::processing::memory::CSTProcessingMemory;
+use crate::feagi_genome::basis::cortical_area::CorticalSubType;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::replay::MOST_REPLAY_TWINS;
+use crate::feagi_connectome::connectome_burst::burst_basis::connectome_editing::{ConnectomeEditQueryMemoryArea, MemoryAreaReport};
+use crate::feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::ConnectomeReshapeStepMemoryInputRemove;
 
 /// Why a memory input could not be made. After each except `Connectome` the genome is as it was
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum CreateMemoryInputError<FIQ: FeagiIndexQuantization> {
+pub(in crate::feagi_genome) enum CreateMemoryInputError<FIQ: FeagiIndexQuantization> {
     #[error("Cortical area of ID {0} does not exist")]
     CorticalAreaNotFound(CorticalIdentifier),
     #[error(transparent)]
@@ -41,7 +41,7 @@ pub(crate) enum CreateMemoryInputError<FIQ: FeagiIndexQuantization> {
 
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// Asks the connectome, without pausing it, what a memory area holds. `None` if the area doesn't exist or is not a memory area
-    pub(crate) async fn query_memory_area(&mut self, area: &CorticalIdentifier) -> Result<Option<MemoryAreaReport>, GenomeConnectomeEditError<FIQ>> {
+    pub(in crate::feagi_genome) async fn query_memory_area(&mut self, area: &CorticalIdentifier) -> Result<Option<MemoryAreaReport>, GenomeConnectomeEditError<FIQ>> {
         let Some((_, context)) = self.cortical_areas.get(area) else {
             return Ok(None);
         };
@@ -61,7 +61,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// Makes `source` feed patterns to memory area `memory`, with a twin for an Interconnect source; an existing input is left as is.
     /// Returns whether anything was made; if the input is refused the twin goes again.
-    pub(crate) async fn create_memory_input(
+    pub(in crate::feagi_genome) async fn create_memory_input(
         &mut self,
         source: CorticalIdentifier,
         memory: CorticalIdentifier,

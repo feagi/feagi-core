@@ -2,8 +2,8 @@
 
 use super::genome::{connected_builder, count_motor, proximity, servo, DEPTH};
 use super::*;
-use feagi_agent_loop::agent::FeagiAgent;
-use feagi_genome::basis::cortical_unit::MotorUnit;
+use crate::feagi_agent_loop::agent::FeagiAgent;
+use crate::feagi_genome::basis::cortical_unit::MotorUnit;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::TcpStream;

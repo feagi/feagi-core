@@ -1,44 +1,44 @@
-use crate::data::containers::GenomeObjectMetadata;
-use crate::genome_worker::genome_server::change_log::ChangeLog;
-use crate::data::genomes::designer::GenomeDesigner;
-use crate::data::genomes::storage::GenomeStorageLiteOrFull;
-use crate::genome_worker::genome_server::brain_summary::{
+use crate::feagi_genome::data::containers::GenomeObjectMetadata;
+use crate::feagi_genome::genome_worker::genome_server::change_log::ChangeLog;
+use crate::feagi_genome::data::genomes::designer::GenomeDesigner;
+use crate::feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
+use crate::feagi_genome::genome_worker::genome_server::brain_summary::{
     answer_brain_summary, brain_numbers, BrainSummary, BrainSummaryResponder,
 };
-use crate::genome_worker::genome_server::learned_synapse_counts::LearnedSynapseCountsAsker;
-use crate::genome_worker::genome_server::burst_metrics::BurstMetricsAsker;
-use crate::genome_worker::genome_server::genome_copy::{answer_genome_copy, GenomeCopyResponder};
-use crate::genome_worker::genome_load::{LoadStep, LoadStepDone, LoadStepResponder};
-use crate::genome_worker::genome_server::brain_access::BrainAccess;
-use crate::genome_worker::genome_server::requests::categories::genome_file::{GenomeLoadError, GenomePart};
-use crate::genome_worker::genome_server::requests::categories::prelude::*;
-use crate::genome_worker::genome_server::learned_mapping_log::LearnedMappingLog;
-use crate::genome_worker::genome_server::requests::category_structs::GenomeManagerResponders;
-use crate::genome_worker::genome_server::response_processing::agent::agent_response;
-use crate::genome_worker::genome_server::response_processing::amalgamation::Amalgamations;
-use crate::genome_worker::genome_server::response_processing::burst_engine::burst_engine_response;
-use crate::genome_worker::genome_server::response_processing::connectome::connectome_response;
-use crate::genome_worker::genome_server::response_processing::cortical_area::cortical_area_response;
-use crate::genome_worker::genome_server::response_processing::cortical_mapping::cortical_mapping_response;
-use crate::genome_worker::genome_server::response_processing::genome::genome_response;
-use crate::genome_worker::genome_server::response_processing::modulator::modulator_response;
-use crate::genome_worker::genome_server::response_processing::morphology::morphology_response;
-use crate::genome_worker::genome_server::response_processing::region::region_response;
-use crate::genome_worker::genome_server::response_processing::stubs::{feagi_genome::feagi_genome_response, neuroplasticity::neuroplasticity_response};
-use crate::genome_worker::genome_server::unit_areas::{LookWithoutBrain, UnitAreasResponder};
+use crate::feagi_genome::genome_worker::genome_server::learned_synapse_counts::LearnedSynapseCountsAsker;
+use crate::feagi_genome::genome_worker::genome_server::burst_metrics::BurstMetricsAsker;
+use crate::feagi_genome::genome_worker::genome_server::genome_copy::{answer_genome_copy, GenomeCopyResponder};
+use crate::feagi_genome::genome_worker::genome_load::{LoadStep, LoadStepDone, LoadStepResponder};
+use crate::feagi_genome::genome_worker::genome_server::brain_access::BrainAccess;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_file::{GenomeLoadError, GenomePart};
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
+use crate::feagi_genome::genome_worker::genome_server::learned_mapping_log::LearnedMappingLog;
+use crate::feagi_genome::genome_worker::genome_server::requests::category_structs::GenomeManagerResponders;
+use crate::feagi_genome::genome_worker::genome_server::response_processing::agent::agent_response;
+use crate::feagi_genome::genome_worker::genome_server::response_processing::amalgamation::Amalgamations;
+use crate::feagi_genome::genome_worker::genome_server::response_processing::burst_engine::burst_engine_response;
+use crate::feagi_genome::genome_worker::genome_server::response_processing::connectome::connectome_response;
+use crate::feagi_genome::genome_worker::genome_server::response_processing::cortical_area::cortical_area_response;
+use crate::feagi_genome::genome_worker::genome_server::response_processing::cortical_mapping::cortical_mapping_response;
+use crate::feagi_genome::genome_worker::genome_server::response_processing::genome::genome_response;
+use crate::feagi_genome::genome_worker::genome_server::response_processing::modulator::modulator_response;
+use crate::feagi_genome::genome_worker::genome_server::response_processing::morphology::morphology_response;
+use crate::feagi_genome::genome_worker::genome_server::response_processing::region::region_response;
+use crate::feagi_genome::genome_worker::genome_server::response_processing::stubs::{feagi_genome::feagi_genome_response, neuroplasticity::neuroplasticity_response};
+use crate::feagi_genome::genome_worker::genome_server::unit_areas::{LookWithoutBrain, UnitAreasResponder};
 use core::ops::ControlFlow;
-use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryResponder, FeagiRequestCategory};
-use feagi_basis::feagi_error;
-use feagi_basis::observability::component;
-use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{FeagiRequestResponseChannelsAllocBackend, FeagiResponderAlloc};
-use feagi_basis::parallelism::feagi_signal::implementations::std_signal::{FeagiSignalListenerStd, FeagiSignalNotifierStd};
-use feagi_basis::parallelism::feagi_signal::signal_traits::{FeagiSignalListener, FeagiSignalNotifier};
-use feagi_basis::parallelism::feagi_worker::worker_commands::{FeagiWorkerRequest, FeagiWorkerResponse};
-use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_processor::FeagiWorkerCommandProcessor;
-use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_router::FeagiWorkerCommandRouter;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_burst::burst_basis::multi_engine::SingleEngineIndexing;
-use feagi_connectome::connectome_burst::worker_commands::{ConnectomeRequester, NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
+use crate::basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryResponder, FeagiRequestCategory};
+use crate::basis::feagi_error;
+use crate::basis::observability::component;
+use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::{FeagiRequestResponseChannelsAllocBackend, FeagiResponderAlloc};
+use crate::basis::parallelism::feagi_signal::implementations::std_signal::{FeagiSignalListenerStd, FeagiSignalNotifierStd};
+use crate::basis::parallelism::feagi_signal::signal_traits::{FeagiSignalListener, FeagiSignalNotifier};
+use crate::basis::parallelism::feagi_worker::worker_commands::{FeagiWorkerRequest, FeagiWorkerResponse};
+use crate::basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_processor::FeagiWorkerCommandProcessor;
+use crate::basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_router::FeagiWorkerCommandRouter;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_connectome::connectome_burst::burst_basis::multi_engine::SingleEngineIndexing;
+use crate::feagi_connectome::connectome_burst::worker_commands::{ConnectomeRequester, NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
 
 /// How long the genome manager sleeps when no command or request is waiting. Bounds how late a
 /// request is answered while idle
@@ -225,7 +225,7 @@ async fn without_brain<Category: FeagiRequestCategory>(responder: &FeagiCategory
 }
 
 /// What the genome manager is started with, next to its channels
-pub(crate) struct GenomeManagerStart<FIQ: FeagiIndexQuantization> {
+pub(in crate::feagi_genome) struct GenomeManagerStart<FIQ: FeagiIndexQuantization> {
     pub initial_genome: GenomeStorageLiteOrFull<FIQ>,
     pub connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>,
     pub unit_areas: Option<UnitAreasResponder<FIQ>>,
@@ -241,7 +241,7 @@ pub(crate) struct GenomeManagerStart<FIQ: FeagiIndexQuantization> {
 
 /// The actual genome manager loop. Listens for various requests on the state of the genome, or
 /// for edits, and then acts upon them. Starts by loading `initial_genome`. If that fails there is no brain
-pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
+pub(in crate::feagi_genome) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
     responder: FeagiResponderAlloc<FeagiWorkerRequest<()>, FeagiWorkerResponse<()>>,
     genome_request_responders: GenomeManagerResponders<FeagiRequestResponseChannelsAllocBackend>,
     start: GenomeManagerStart<FIQ>,

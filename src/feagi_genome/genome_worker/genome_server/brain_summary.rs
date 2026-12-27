@@ -1,21 +1,21 @@
 //! The size and state of the running brain in one small answer, for whatever reports on the health of FEAGI. Not a request
 //! category, as programs outside read it as part of the health check
 
-use crate::genome_worker::genome_server::requests::categories::genome::AmalgamationPendingSummary;
-use crate::basis::brain_region::BrainRegionID;
-use crate::data::genomes::designer::GenomeDesigner;
-use crate::genome_worker::genome_server::brain_access::BrainAccess;
-use crate::genome_worker::genome_server::burst_metrics::BurstMetricsAsker;
-use crate::genome_worker::genome_server::change_hashes::ChangeHashes;
-use crate::genome_worker::genome_server::response_processing::cortical_area::neuron_count_of;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome::AmalgamationPendingSummary;
+use crate::feagi_genome::basis::brain_region::BrainRegionID;
+use crate::feagi_genome::data::genomes::designer::GenomeDesigner;
+use crate::feagi_genome::genome_worker::genome_server::brain_access::BrainAccess;
+use crate::feagi_genome::genome_worker::genome_server::burst_metrics::BurstMetricsAsker;
+use crate::feagi_genome::genome_worker::genome_server::change_hashes::ChangeHashes;
+use crate::feagi_genome::genome_worker::genome_server::response_processing::cortical_area::neuron_count_of;
 use core::time::Duration;
 // The module of the designer is private, and the summary carries its state
-pub use crate::data::genomes::designer::DesignerGenomeState;
-use feagi_basis::parallelism::feagi_channel::recycling::Recyclable;
-use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{
+pub use crate::feagi_genome::data::genomes::designer::DesignerGenomeState;
+use crate::basis::parallelism::feagi_channel::recycling::Recyclable;
+use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::{
     FeagiRequestResponseChannelsAllocBackend, FeagiRequesterAlloc, FeagiResponderAlloc,
 };
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use std::time::SystemTime;
 
 /// How many questions can wait. Whoever asks has one open at a time
@@ -90,12 +90,12 @@ pub fn create_brain_summary_channels() -> (BrainSummaryRequester, BrainSummaryRe
 }
 
 /// Answers the next question, if there is one. Returns whether one was answered
-pub(crate) async fn answer_brain_summary(responder: &BrainSummaryResponder, summary: impl FnOnce() -> BrainSummary) -> bool {
+pub(in crate::feagi_genome) async fn answer_brain_summary(responder: &BrainSummaryResponder, summary: impl FnOnce() -> BrainSummary) -> bool {
     responder.try_process_next(async |_question| summary()).await.is_ok()
 }
 
 /// The numbers of the brain that runs
-pub(crate) fn brain_numbers<FIQ: FeagiIndexQuantization>(
+pub(in crate::feagi_genome) fn brain_numbers<FIQ: FeagiIndexQuantization>(
     genome: &GenomeDesigner<FIQ>,
     burst_metrics: &BurstMetricsAsker<FIQ>,
     genome_loaded_at: SystemTime,

@@ -248,61 +248,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72f5acc6cb2ba439de613abc23857ec3d78374d8ed5ac84e9d11336e87da8649"
 
 [[package]]
-name = "burst-basis"
-version = "0.1.1"
-dependencies = [
- "connectome-basis",
- "feagi-basis",
- "half",
- "heapless 0.9.3",
- "paste",
- "rayon",
- "serde",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "burst-cpu"
-version = "0.1.1"
-dependencies = [
- "burst-basis",
- "connectome-basis",
- "criterion",
- "feagi-basis",
- "half",
- "heapless 0.9.3",
- "libm",
- "paste",
- "pollster",
- "rayon",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "burst-esp32"
-version = "0.1.1"
-dependencies = [
- "bump-into",
- "burst-basis",
- "burst-cpu",
- "burst-esp32",
- "connectome-basis",
- "crc32fast",
- "critical-section",
- "embassy-sync",
- "embassy-time",
- "feagi-basis",
- "half",
- "heapless 0.9.3",
- "paste",
- "postcard",
- "serde",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "bytemuck"
 version = "1.25.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -464,33 +409,6 @@ checksum = "cfc320937d09e6de266b31b9afb480f197d7a861be86be7cb2ea7e5d1bfffc5e"
 dependencies = [
  "bytes",
  "memchr",
-]
-
-[[package]]
-name = "connectome-basis"
-version = "0.1.1"
-dependencies = [
- "feagi-basis",
- "half",
- "heapless 0.9.3",
- "libm",
- "paste",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "connectome-burst"
-version = "0.1.1"
-dependencies = [
- "burst-basis",
- "burst-cpu",
- "burst-esp32",
- "connectome-basis",
- "criterion",
- "feagi-basis",
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1056,44 +974,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "feagi-agent-loop"
-version = "0.1.1"
-dependencies = [
- "feagi-basis",
- "feagi-interop",
- "feagi-io-units",
- "heapless 0.9.3",
- "postcard",
- "serde",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "feagi-basis"
-version = "0.1.1"
-dependencies = [
- "ahash",
- "base64 0.23.1",
- "critical-section",
- "defmt",
- "delegate",
- "embassy-sync",
- "feagi-basis-proc-common",
- "half",
- "heapless 0.9.3",
- "paste",
- "rand 0.10.3",
- "rayon",
- "serde",
- "serde_arrays",
- "serde_json",
- "thingbuf",
- "thiserror 2.0.21",
- "tracing",
- "uuid",
-]
-
-[[package]]
 name = "feagi-basis-proc-common"
 version = "0.1.1"
 dependencies = [
@@ -1105,36 +985,42 @@ dependencies = [
 ]
 
 [[package]]
-name = "feagi-connectome"
-version = "0.1.1"
-dependencies = [
- "connectome-basis",
- "connectome-burst",
- "feagi-basis",
- "rayon",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "feagi-core"
 version = "0.1.1"
 dependencies = [
- "feagi-agent-loop",
- "feagi-basis",
- "feagi-connectome",
- "feagi-genome",
- "feagi-interop",
- "feagi-io-units",
- "feagi-migrator",
- "feagi-pns",
+ "ahash",
+ "base64 0.23.1",
+ "bump-into",
+ "crc32fast",
+ "criterion",
+ "critical-section",
+ "defmt",
+ "delegate",
+ "embassy-sync",
+ "embassy-time",
+ "feagi-basis-proc-common",
+ "feagi-evolutionary",
  "flate2",
+ "half",
  "heapless 0.9.3",
+ "libm",
+ "paste",
+ "picoserve",
+ "pollster",
  "postcard",
+ "rand 0.10.3",
+ "rayon",
  "serde",
+ "serde-json-core",
+ "serde_arrays",
  "serde_json",
+ "sha2",
+ "thingbuf",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
+ "uuid",
+ "zenoh",
 ]
 
 [[package]]
@@ -1178,54 +1064,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "feagi-genome"
-version = "0.1.1"
-dependencies = [
- "base64 0.23.1",
- "crc32fast",
- "feagi-basis",
- "feagi-connectome",
- "feagi-io-units",
- "half",
- "heapless 0.9.3",
- "paste",
- "postcard",
- "rand 0.10.3",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "uuid",
-]
-
-[[package]]
-name = "feagi-interop"
-version = "0.1.1"
-dependencies = [
- "base64 0.23.1",
- "feagi-basis",
- "heapless 0.9.3",
- "paste",
- "picoserve",
- "serde",
- "serde-json-core",
- "serde_json",
- "thingbuf",
- "thiserror 2.0.21",
- "zenoh",
-]
-
-[[package]]
-name = "feagi-io-units"
-version = "0.1.1"
-dependencies = [
- "feagi-basis",
- "heapless 0.9.3",
- "postcard",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "feagi-macro-components"
 version = "0.1.1"
 dependencies = [
@@ -1234,19 +1072,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.6",
-]
-
-[[package]]
-name = "feagi-migrator"
-version = "0.1.1"
-dependencies = [
- "feagi-basis",
- "feagi-connectome",
- "feagi-genome",
- "flate2",
- "migrator-legacy-v7",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -1275,20 +1100,6 @@ dependencies = [
  "thiserror 1.0.69",
  "tracing",
  "tracing-subscriber",
-]
-
-[[package]]
-name = "feagi-pns"
-version = "0.1.1"
-dependencies = [
- "feagi-basis",
- "feagi-genome",
- "feagi-interop",
- "heapless 0.9.3",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "zenoh",
 ]
 
 [[package]]
@@ -2172,22 +1983,6 @@ name = "memchr"
 version = "2.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8ca58f447f06ed17d5fc4043ce1b10dd205e060fb3ce5b979b8ed8e59ff3f79"
-
-[[package]]
-name = "migrator-legacy-v7"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "feagi-basis",
- "feagi-connectome",
- "feagi-evolutionary",
- "feagi-genome",
- "feagi-io-units",
- "serde",
- "serde_json",
- "sha2",
- "thiserror 2.0.21",
-]
 
 [[package]]
 name = "minimal-lexical"

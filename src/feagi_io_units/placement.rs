@@ -1,13 +1,13 @@
 //! Where the areas of a new unit go: units of one kind stack in Y, and the areas of one unit
 //! line up in X.
 
-use crate::definition::{AreaDefinition, OwnPlace, UnitDefinition};
-use crate::request::MAX_AREAS;
+use crate::feagi_io_units::definition::{AreaDefinition, OwnPlace, UnitDefinition};
+use crate::feagi_io_units::request::MAX_AREAS;
 
 /// The smallest vertical distance between two units of one kind.
-pub(crate) const MIN_ROW_STRIDE: i32 = 20;
+pub(in crate::feagi_io_units) const MIN_ROW_STRIDE: i32 = 20;
 /// Empty voxels kept between neighbouring areas, and below the tallest area of a row.
-pub(crate) const AREA_GAP: i32 = 10;
+pub(in crate::feagi_io_units) const AREA_GAP: i32 = 10;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum Chain {
@@ -16,7 +16,7 @@ enum Chain {
 }
 
 /// The vertical distance between one unit of a kind and the next.
-pub(crate) fn row_stride(definition: &UnitDefinition) -> i32 {
+pub(in crate::feagi_io_units) fn row_stride(definition: &UnitDefinition) -> i32 {
     let tallest = definition
         .areas
         .iter()
@@ -46,7 +46,7 @@ fn chain(areas: &[AreaDefinition]) -> Option<Chain> {
 }
 
 /// The place of every area of the unit in row `row`. `widths` are the widths of the whole areas.
-pub(crate) fn area_positions(
+pub(in crate::feagi_io_units) fn area_positions(
     definition: &UnitDefinition,
     row: u16,
     widths: [i32; MAX_AREAS],

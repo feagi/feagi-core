@@ -1,14 +1,14 @@
 //! Input slots for learned mappings: one per destination neuron per entry in `learned_incoming`.
 //! Slot `k` of neuron `n` is `neuron_inputs[n].start + k`, ahead of the ordinary synapse slots.
 
-use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
-use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
-use crate::parallel_burst_engines::rayon_engine::mapping_allocator::{bytes_of_new_rings, InputSlotsPlan};
-use crate::parallel_burst_engines::rayon_engine::memory_limit::{bytes_per_input_slot, Estimate};
-use burst_basis::connectome_reshaping::ConnectomeReshapeError;
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::mapping_allocator::{bytes_of_new_rings, InputSlotsPlan};
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::memory_limit::{bytes_per_input_slot, Estimate};
+use crate::burst_basis::connectome_reshaping::ConnectomeReshapeError;
+use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 
 impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
     /// Adds a learned mapping into an area, with its delay, and lays the area out again. Returns the place of its entry, which is the

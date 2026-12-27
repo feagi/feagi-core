@@ -1,28 +1,28 @@
 //! Answers what each memory of a memory area is, what it saw and what it is linked to, between bursts. Changes nothing
 
-use crate::neuron_model_dynamics::feagi_legacy_memory::replay::ReplayPool;
-use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
-use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
-use crate::parallel_burst_engines::rayon_engine::learned_links::RayonLearnedMapping;
-use crate::parallel_burst_engines::rayon_engine::learned_pieces::LearnedPiece;
-use crate::parallel_burst_engines::rayon_engine::memory::{MemoryNeuronData, RayonMemoryArea, RayonMemoryModel, RayonMemoryReplay};
-use burst_basis::connectome_editing::{ConnectomeEditError, ConnectomeEditHandler, ConnectomeEditStep};
-use burst_basis::memory_inspection::{
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::replay::ReplayPool;
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::learned_links::RayonLearnedMapping;
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::learned_pieces::LearnedPiece;
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::memory::{MemoryNeuronData, RayonMemoryArea, RayonMemoryModel, RayonMemoryReplay};
+use crate::burst_basis::connectome_editing::{ConnectomeEditError, ConnectomeEditHandler, ConnectomeEditStep};
+use crate::burst_basis::memory_inspection::{
     ConnectomeEditQueryMemories, ConnectomeEditQueryMemory, ConnectomeEditQueryMemoryLinks, ConnectomeEditQueryMemoryNeurons,
     ConnectomeEditResultantQueryMemories, ConnectomeEditResultantQueryMemory, ConnectomeEditResultantQueryMemoryLinks,
     ConnectomeEditResultantQueryMemoryNeurons, MemoriesInSlots, MemoryAnswer, MemoryLink, MemoryLinkEnd, MemoryLinkRange, MemoryLinksInRange,
     MemoryLinksQuantEnum, MemoryNeuronsInRange, MemoryPatternNeuron, MemoryReport, MEMORIES_REPLY_CAPACITY, MEMORY_LINKS_REPLY_CAPACITY,
     MEMORY_NEURONS_REPLY_CAPACITY,
 };
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::lifecycle::{MemoryCounters, MemoryNeuron};
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind;
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticDefinition;
-use crate::neuron_model_dynamics::feagi_legacy_memory::learned_links::{LearnedLinkStore, LearnedLinkVisit};
+use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::lifecycle::{MemoryCounters, MemoryNeuron};
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticDefinition;
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::learned_links::{LearnedLinkStore, LearnedLinkVisit};
 use core::ops::Range;
-use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedDecimalUnwrappedTrait, QuantizedUnsignedIntegerTrait};
+use crate::basis::prelude::{QuantizedDecimalTrait, QuantizedDecimalUnwrappedTrait, QuantizedUnsignedIntegerTrait};
 
 type Area<FIQ> = EngineCorticalIndex<<FIQ as FeagiIndexQuantization>::CorticalAreaIndexCountQuant>;
 

@@ -1,21 +1,21 @@
 //! The settings a new area of a unit starts with, written in one place.
 
-use crate::basis::cortical_area::motor::unit_area::CSTMotorUnitArea;
-use crate::basis::cortical_area::sensor::unit_area::CSTSensorUnitArea;
-use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM, CorticalTypedSpawningRequest};
-use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
-use feagi_basis::neurons::{CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
-use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::NeuronModel;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::{
+use crate::feagi_genome::basis::cortical_area::motor::unit_area::CSTMotorUnitArea;
+use crate::feagi_genome::basis::cortical_area::sensor::unit_area::CSTSensorUnitArea;
+use crate::feagi_genome::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM, CorticalTypedSpawningRequest};
+use crate::basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
+use crate::basis::neurons::{CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
+use crate::feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::NeuronModel;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::{
     NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyDataCorticalVariance, NMFeagiLegacyDataNeuronInternal,
 };
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_io_units::UnitAreaRole;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_io_units::UnitAreaRole;
 
 type Generator<FIQ> = <NMFeagiLegacyQuantStandard32Bit as NeuronModel>::NeurogenesisByGenerator<FIQ>;
 
@@ -56,7 +56,7 @@ fn generator<FIQ: FeagiIndexQuantization>(mut generator: Generator<FIQ>, size: [
 }
 
 /// The request to make one new area of a sensor or a motor unit
-pub(crate) fn spawning_request<FIQ: FeagiIndexQuantization>(role: UnitAreaRole, size: [u32; 3], firing_threshold: f32) -> CorticalTypedSpawningRequest<FIQ> {
+pub(in crate::feagi_genome) fn spawning_request<FIQ: FeagiIndexQuantization>(role: UnitAreaRole, size: [u32; 3], firing_threshold: f32) -> CorticalTypedSpawningRequest<FIQ> {
     match role {
         UnitAreaRole::Sensor { .. } => {
             let base = <NMFeagiLegacyQuantStandard32Bit as CorticalSubTypeNM<CSTSensorUnitArea>>::spawn_neurogenesis_generator::<

@@ -1,4 +1,4 @@
-use crate::neuron_models::neuron_models::exclusive_power::NMExclusivePowerTrait;
+use crate::connectome_basis::neuron_models::neuron_models::exclusive_power::NMExclusivePowerTrait;
 
 //region Cortical Properties
 
@@ -20,13 +20,13 @@ impl<NM: NMExclusivePowerTrait> NMExclusivePowerDataCorticalProperties<NM> {
     #[doc = r" infinite or NaN"]
     pub fn requantize<To: NMExclusivePowerTrait>(
         &self,
-    ) -> ::core::result::Result<NMExclusivePowerDataCorticalProperties<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError>
+    ) -> ::core::result::Result<NMExclusivePowerDataCorticalProperties<To>, crate::basis::quantization::quantizable::DataValueQuantizationError>
     {
         Ok(NMExclusivePowerDataCorticalProperties::new())
     }
 }
 
-impl<NM: NMExclusivePowerTrait> crate::neuron_models::model_basis::model_data::CorticalDataPropertiesSpecification<NM>
+impl<NM: NMExclusivePowerTrait> crate::connectome_basis::neuron_models::model_basis::model_data::CorticalDataPropertiesSpecification<NM>
     for NMExclusivePowerDataCorticalProperties<NM>
 {
 }
@@ -53,12 +53,12 @@ impl<NM: NMExclusivePowerTrait> NMExclusivePowerDataCorticalInternal<NM> {
     #[doc = r" infinite or NaN"]
     pub fn requantize<To: NMExclusivePowerTrait>(
         &self,
-    ) -> ::core::result::Result<NMExclusivePowerDataCorticalInternal<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError> {
+    ) -> ::core::result::Result<NMExclusivePowerDataCorticalInternal<To>, crate::basis::quantization::quantizable::DataValueQuantizationError> {
         Ok(NMExclusivePowerDataCorticalInternal::new())
     }
 }
 
-impl<NM: NMExclusivePowerTrait> crate::neuron_models::model_basis::model_data::CorticalDataInternalSpecification<NM>
+impl<NM: NMExclusivePowerTrait> crate::connectome_basis::neuron_models::model_basis::model_data::CorticalDataInternalSpecification<NM>
     for NMExclusivePowerDataCorticalInternal<NM>
 {
 }
@@ -85,12 +85,12 @@ impl<NM: NMExclusivePowerTrait> NMExclusivePowerDataCorticalScratch<NM> {
     #[doc = r" infinite or NaN"]
     pub fn requantize<To: NMExclusivePowerTrait>(
         &self,
-    ) -> ::core::result::Result<NMExclusivePowerDataCorticalScratch<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError> {
+    ) -> ::core::result::Result<NMExclusivePowerDataCorticalScratch<To>, crate::basis::quantization::quantizable::DataValueQuantizationError> {
         Ok(NMExclusivePowerDataCorticalScratch::new())
     }
 }
 
-impl<NM: NMExclusivePowerTrait> crate::neuron_models::model_basis::model_data::CorticalDataScratchSpecification<NM>
+impl<NM: NMExclusivePowerTrait> crate::connectome_basis::neuron_models::model_basis::model_data::CorticalDataScratchSpecification<NM>
     for NMExclusivePowerDataCorticalScratch<NM>
 {
 }
@@ -117,7 +117,7 @@ impl<NM: NMExclusivePowerTrait> NMExclusivePowerDataCorticalVariance<NM> {
     #[doc = r" infinite or NaN"]
     pub fn requantize<To: NMExclusivePowerTrait>(
         &self,
-    ) -> ::core::result::Result<NMExclusivePowerDataCorticalVariance<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError> {
+    ) -> ::core::result::Result<NMExclusivePowerDataCorticalVariance<To>, crate::basis::quantization::quantizable::DataValueQuantizationError> {
         Ok(NMExclusivePowerDataCorticalVariance::new())
     }
 }
@@ -144,12 +144,12 @@ impl<NM: NMExclusivePowerTrait> NMExclusivePowerDataNeuronInternal<NM> {
     #[doc = r" infinite or NaN"]
     pub fn requantize<To: NMExclusivePowerTrait>(
         &self,
-    ) -> ::core::result::Result<NMExclusivePowerDataNeuronInternal<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError> {
+    ) -> ::core::result::Result<NMExclusivePowerDataNeuronInternal<To>, crate::basis::quantization::quantizable::DataValueQuantizationError> {
         Ok(NMExclusivePowerDataNeuronInternal::new())
     }
 }
 
-impl<NM: NMExclusivePowerTrait> crate::neuron_models::model_basis::model_data::NeuronDataInternalSpecification<NM>
+impl<NM: NMExclusivePowerTrait> crate::connectome_basis::neuron_models::model_basis::model_data::NeuronDataInternalSpecification<NM>
     for NMExclusivePowerDataNeuronInternal<NM>
 {
 }
@@ -176,12 +176,12 @@ impl<NM: NMExclusivePowerTrait> NMExclusivePowerDataNeuronScratch<NM> {
     #[doc = r" infinite or NaN"]
     pub fn requantize<To: NMExclusivePowerTrait>(
         &self,
-    ) -> ::core::result::Result<NMExclusivePowerDataNeuronScratch<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError> {
+    ) -> ::core::result::Result<NMExclusivePowerDataNeuronScratch<To>, crate::basis::quantization::quantizable::DataValueQuantizationError> {
         Ok(NMExclusivePowerDataNeuronScratch::new())
     }
 }
 
-impl<NM: NMExclusivePowerTrait> crate::neuron_models::model_basis::model_data::NeuronDataScratchSpecification<NM>
+impl<NM: NMExclusivePowerTrait> crate::connectome_basis::neuron_models::model_basis::model_data::NeuronDataScratchSpecification<NM>
     for NMExclusivePowerDataNeuronScratch<NM>
 {
 }
@@ -207,12 +207,12 @@ impl<NM: NMExclusivePowerTrait> NMExclusivePowerDataNeuronVariance<NM> {
     #[doc = r" infinite or NaN"]
     pub fn requantize<To: NMExclusivePowerTrait>(
         &self,
-    ) -> ::core::result::Result<NMExclusivePowerDataNeuronVariance<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError> {
+    ) -> ::core::result::Result<NMExclusivePowerDataNeuronVariance<To>, crate::basis::quantization::quantizable::DataValueQuantizationError> {
         Ok(NMExclusivePowerDataNeuronVariance::new())
     }
 }
 
-impl<NM: NMExclusivePowerTrait> crate::neuron_models::model_basis::model_data::NeuronDataVarianceSpecification<NM>
+impl<NM: NMExclusivePowerTrait> crate::connectome_basis::neuron_models::model_basis::model_data::NeuronDataVarianceSpecification<NM>
     for NMExclusivePowerDataNeuronVariance<NM>
 {
 }

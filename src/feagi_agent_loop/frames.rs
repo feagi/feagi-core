@@ -48,7 +48,7 @@
 //! Both end padded to 4 bytes, and padding is not looked at. Encoding number 1 is not used
 
 use core::num::NonZeroU8;
-use feagi_io_units::Voxel;
+use crate::feagi_io_units::Voxel;
 
 /// Both sides must have the same. The first two bytes of a frame stay as they are in every version
 pub const FRAME_VERSION: u8 = 4;

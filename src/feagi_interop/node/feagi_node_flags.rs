@@ -1,6 +1,6 @@
 use base64::Engine;
-use crate::node::feagi_node_state::FeagiNodeState;
-use crate::node::feagi_role::FeagiRoles;
+use crate::feagi_interop::node::feagi_node_state::FeagiNodeState;
+use crate::feagi_interop::node::feagi_role::FeagiRoles;
 
 /// The version of a given node
 pub type FeagiNodeVersion = u16;
@@ -127,9 +127,9 @@ impl TryFrom<&str> for FeagiNodeFlags {
     }
 }
 
-impl feagi_basis::feagi_message::feagi_message_path::parameters::FeagiMessagePathParameterElement for FeagiNodeFlags {
-    const KIND: feagi_basis::feagi_message::feagi_message_description::FeagiFieldKind =
-        feagi_basis::feagi_message::feagi_message_description::FeagiFieldKind::String;
+impl crate::basis::feagi_message::feagi_message_path::parameters::FeagiMessagePathParameterElement for FeagiNodeFlags {
+    const KIND: crate::basis::feagi_message::feagi_message_description::FeagiFieldKind =
+        crate::basis::feagi_message::feagi_message_description::FeagiFieldKind::String;
 
     fn write_path_segment<W: core::fmt::Write>(&self, out: &mut W) -> core::fmt::Result {
         out.write_str(self.to_base64().as_str())

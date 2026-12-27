@@ -3,8 +3,8 @@
 
 use super::neuron_block::NeuronMask;
 use super::neuron_model_dynamics::InverseOutgoingConnectionCount;
-use feagi_basis::neurons::CorticalAreaNeuronPotential;
-use feagi_basis::prelude::QuantizedDecimalUnwrappedTrait;
+use crate::basis::neurons::CorticalAreaNeuronPotential;
+use crate::basis::prelude::QuantizedDecimalUnwrappedTrait;
 use half::{bf16, f16};
 
 /// A mask is for a block, so where one is given there are at most as many potentials as a block has

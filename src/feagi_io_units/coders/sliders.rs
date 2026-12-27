@@ -4,7 +4,7 @@ use core::num::NonZeroU32;
 
 use super::percentage::Column;
 use super::{check_depth, require_len, CoderError, Voxel};
-use crate::coding::{Frames, Placement};
+use crate::feagi_io_units::coding::{Frames, Placement};
 
 /// Where a value starts before any voxel came.
 const START_VALUE: f32 = 0.5;
@@ -102,7 +102,7 @@ impl Default for SlidersState {
 }
 
 /// The columns of an area of sliders with these frames.
-pub(crate) const fn columns_of(frames: Frames) -> usize {
+pub(in crate::feagi_io_units) const fn columns_of(frames: Frames) -> usize {
     match frames {
         Frames::Absolute => ABSOLUTE_COLUMNS,
         Frames::Incremental => INCREMENTAL_COLUMNS,

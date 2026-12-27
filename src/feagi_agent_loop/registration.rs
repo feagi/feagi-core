@@ -1,11 +1,11 @@
 //! What an agent and a brain say to each other when the agent registers. Sent as `postcard`, which needs no heap
 
-use crate::description::ReadDescriptionError;
-use crate::frames::areas_bytes;
+use crate::feagi_agent_loop::description::ReadDescriptionError;
+use crate::feagi_agent_loop::frames::areas_bytes;
 use core::num::NonZeroU32;
-use feagi_interop::node::feagi_node_id::FeagiNodeID;
-pub use feagi_interop::registration::{FeagiAgentIdentifier, FeagiAgentIdentifierError};
-use feagi_io_units::{CorticalUnitSpawnRequest, CreationFailure, RequestError, MAX_AREAS};
+use crate::feagi_interop::node::feagi_node_id::FeagiNodeID;
+pub use crate::feagi_interop::registration::{FeagiAgentIdentifier, FeagiAgentIdentifierError};
+use crate::feagi_io_units::{CorticalUnitSpawnRequest, CreationFailure, RequestError, MAX_AREAS};
 use serde::{Deserialize, Serialize};
 
 /// Changes with the request and the reply, apart from the version of the frames. Lower ones were in use before
@@ -14,7 +14,7 @@ pub const REGISTRATION_VERSION: u8 = 5;
 pub const MAX_UNITS_OF_AGENT: usize = 32;
 pub const MAX_AREAS_OF_AGENT: usize = 96;
 /// A set of areas of an agent holds all of them
-const _: () = assert!(MAX_AREAS_OF_AGENT <= crate::frames::AreaSet::NUMBERS as usize);
+const _: () = assert!(MAX_AREAS_OF_AGENT <= crate::feagi_agent_loop::frames::AreaSet::NUMBERS as usize);
 
 /// How many areas an agent can stimulate besides the ones of its units
 pub const MAX_STIMULATED_AREAS_OF_AGENT: usize = 16;
@@ -24,8 +24,8 @@ pub const MAX_VOXELS_OF_AGENT: u64 = 2_000_000;
 
 /// The same holds with the repeats of a brain frame
 const _: () = assert!(
-    crate::frames::brain_area_bytes(MAX_VOXELS_OF_AGENT as u32, u16::MAX)
-        + MAX_AREAS_OF_AGENT as u32 * crate::frames::brain_area_bytes(0, u16::MAX)
+    crate::feagi_agent_loop::frames::brain_area_bytes(MAX_VOXELS_OF_AGENT as u32, u16::MAX)
+        + MAX_AREAS_OF_AGENT as u32 * crate::feagi_agent_loop::frames::brain_area_bytes(0, u16::MAX)
         < 17_000_000
 );
 
@@ -43,7 +43,7 @@ pub type CorticalIdBytes = [u8; 8];
 
 pub type StimulatedAreas = heapless::Vec<CorticalIdBytes, MAX_STIMULATED_AREAS_OF_AGENT>;
 
-/// Sent by an agent to register with a brain. After it can come what [`crate::description`] writes
+/// Sent by an agent to register with a brain. After it can come what [`crate::feagi_agent_loop::description`] writes
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AgentRegistrationRequest {
     /// Stays the first field in every version
@@ -78,7 +78,7 @@ impl AgentRegistrationRequest {
     }
 
     /// Reads a request that can come from anywhere, and checks all that can be without the brain. Gives the rest too, for
-    /// [`crate::description::Description::read`]
+    /// [`crate::feagi_agent_loop::description::Description::read`]
     pub fn read(bytes: &[u8]) -> Result<(Self, &[u8]), RegistrationRefusal> {
         match bytes.first() {
             Some(&REGISTRATION_VERSION) => {}

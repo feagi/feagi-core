@@ -1,9 +1,9 @@
 use std::cmp::max;
-use connectome_basis::synapse_models::voxel_to_voxel::SynapseCount;
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_basis::{create_wrapped_quantized_decimal, create_wrapped_quantized_unsigned_integer};
-use feagi_basis::feagi_basis_proc_common::bit_struct_builder;
-use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedElementBase};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::SynapseCount;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::basis::{create_wrapped_quantized_decimal, create_wrapped_quantized_unsigned_integer};
+use crate::basis::feagi_basis_proc_common::bit_struct_builder;
+use crate::basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedElementBase};
 
 //region Cortical Area
 
@@ -181,7 +181,7 @@ impl PerNeuronUbiquitousFlags {
     /// Makes the neuron fire in the next burst with a potential of its own, which the caller then sets in place of the charge. False if
     /// it was forced already: the first one wins, so the potential stays as it is
     #[inline(always)]
-    pub(crate) fn force_to_fire(&mut self) -> bool {
+    pub(in crate::burst_cpu) fn force_to_fire(&mut self) -> bool {
         if self.scratch_is_forced_to_fire() {
             return false;
         }

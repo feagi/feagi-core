@@ -1,6 +1,6 @@
 //! The old interface's neuroplasticity calls that a program still makes. Both are answered as not implemented
 
-use feagi_basis::feagi_basis_proc_common::define_request_message_category;
+use crate::basis::feagi_basis_proc_common::define_request_message_category;
 
 define_request_message_category! {
     category_name: "Neuroplasticity",

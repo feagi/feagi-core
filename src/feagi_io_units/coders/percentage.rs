@@ -3,12 +3,12 @@
 
 use core::num::{NonZeroU16, NonZeroU32};
 
-use feagi_basis::quantization::quantizable::{
+use crate::basis::quantization::quantizable::{
     PercentageSigned, PercentageUnsigned, QuantizedSignedPercentageTrait, QuantizedUnsignedPercentageTrait,
 };
 
 use super::{check_depth, require_len, CoderError, SinkFull, Voxel};
-use crate::coding::{Placement, ValueCount};
+use crate::feagi_io_units::coding::{Placement, ValueCount};
 
 /// The first power of one half that is below the smallest 32-bit number.
 const FIRST_WEIGHTLESS_POWER: u32 = 150;
@@ -34,7 +34,7 @@ pub struct Column {
 
 impl Column {
     /// Forgets everything read so far.
-    pub(crate) fn clear(&mut self) {
+    pub(in crate::feagi_io_units) fn clear(&mut self) {
         *self = Self::default();
     }
 
@@ -47,7 +47,7 @@ impl Column {
         self.count = self.count.saturating_add(1);
     }
 
-    pub(crate) fn add(&mut self, placement: Placement, z: u32) {
+    pub(in crate::feagi_io_units) fn add(&mut self, placement: Placement, z: u32) {
         self.count_voxel();
         match placement {
             Placement::Linear => self.sum = self.sum.saturating_add(z),
@@ -64,7 +64,7 @@ impl Column {
     }
 
     /// The value of a column of an unsigned percentage. Only for a column with voxels.
-    pub(crate) fn unsigned_value(&self, placement: Placement, depth: u32) -> f32 {
+    pub(in crate::feagi_io_units) fn unsigned_value(&self, placement: Placement, depth: u32) -> f32 {
         match placement {
             Placement::Linear => {
                 let last = depth.saturating_sub(1);
@@ -79,7 +79,7 @@ impl Column {
 
     /// The value of one of the two columns of a signed percentage, linear. An empty column
     /// counts as 0.
-    pub(crate) fn side_value(&self, depth: u32) -> f32 {
+    pub(in crate::feagi_io_units) fn side_value(&self, depth: u32) -> f32 {
         if self.count == 0 {
             return 0.0;
         }
@@ -87,7 +87,7 @@ impl Column {
     }
 
     /// The value of the single column of a signed linear percentage: Z 0 is +1, the last Z is -1.
-    pub(crate) fn along_depth_value(&self, depth: u32) -> f32 {
+    pub(in crate::feagi_io_units) fn along_depth_value(&self, depth: u32) -> f32 {
         let last = depth.saturating_sub(1) as f32;
         if last <= 0.0 {
             return 0.0;
@@ -98,7 +98,7 @@ impl Column {
 }
 
 /// The columns of one channel for these settings.
-pub(crate) const fn columns_of(values: ValueCount, signed: bool, placement: Placement) -> u32 {
+pub(in crate::feagi_io_units) const fn columns_of(values: ValueCount, signed: bool, placement: Placement) -> u32 {
     if signed && values.count() == 1 && matches!(placement, Placement::Linear) {
         1
     } else if signed {
@@ -320,7 +320,7 @@ impl PercentageLayout {
 
     /// Clears the columns and adds up the voxels of one burst in them. `columns` is scratch with
     /// one entry per column of the area.
-    pub(crate) fn read_columns<'v>(&self, voxels: impl Iterator<Item = &'v Voxel> + Clone, columns: &mut [Column]) -> Result<(), CoderError> {
+    pub(in crate::feagi_io_units) fn read_columns<'v>(&self, voxels: impl Iterator<Item = &'v Voxel> + Clone, columns: &mut [Column]) -> Result<(), CoderError> {
         let columns_total = self.scratch_columns();
         require_len(columns.len(), columns_total)?;
         let columns = columns.get_mut(..columns_total).ok_or(CoderError::BadLayout)?;
@@ -355,7 +355,7 @@ impl PercentageLayout {
     }
 
     /// The value at `index` of a channel, or `None` when its columns have no voxels.
-    pub(crate) fn read_value(&self, columns: &[Column], index: usize) -> Option<f32> {
+    pub(in crate::feagi_io_units) fn read_value(&self, columns: &[Column], index: usize) -> Option<f32> {
         let depth = self.depth.get();
         if !self.signed {
             let column = columns.get(index)?;

@@ -4,13 +4,13 @@ use super::area_removal_tests::{
     compare_runs, id, refusals, some_fire_everywhere, Brain, Bundle, Kind, RemoveError, Refusals, FREE_SOURCE, GAIN_FROM, GAIN_TO,
 };
 use super::plastic_synapses_tests::Fiq;
-use burst_basis::burst_engine::BurstEngine;
-use burst_basis::connectome_editing::{AxonBundleRemovalRefusal, ConnectomeEditCheckAxonBundleRemoval, ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditResultantEnum};
-use burst_basis::connectome_reshaping::{ConnectomeReshapeError, ConnectomeReshapeStepAxonBundleRemove, ConnectomeReshapeStepResultantEnum};
-use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-use connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
-use feagi_basis::parallelism::block_on_thread;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::burst_basis::burst_engine::BurstEngine;
+use crate::burst_basis::connectome_editing::{AxonBundleRemovalRefusal, ConnectomeEditCheckAxonBundleRemoval, ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditResultantEnum};
+use crate::burst_basis::connectome_reshaping::{ConnectomeReshapeError, ConnectomeReshapeStepAxonBundleRemove, ConnectomeReshapeStepResultantEnum};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
+use crate::basis::parallelism::block_on_thread;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
 
 //region Removing from a brain made from a list
 

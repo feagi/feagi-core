@@ -6,9 +6,9 @@ pub mod modulator;
 
 // TODO we should make containers part of the type its containing, like we already did for connectivity rules
 
-use feagi_basis::collections::spatial::integer_signed::SignedIntegerSpatial;
+use crate::basis::collections::spatial::integer_signed::SignedIntegerSpatial;
 use serde::{Deserialize, Serialize};
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 //region Positioning
 
 /// Specifies that a given genome object has positioning context in 2D and 3D space

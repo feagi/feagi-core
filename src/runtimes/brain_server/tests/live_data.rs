@@ -51,23 +51,23 @@ use super::ports;
 
 use crate::runtimes::brain_server::designer_brain_server::{DesignerBrainServerWorker, DesignerBrainServerWorkerBuilder};
 use core::time::Duration;
-use feagi_agent_loop::agent::{AgentEvent, BurstReport, FeagiAgent, LostReason};
-use feagi_agent_loop::connection::{Connection, ConnectionError};
-use feagi_agent_loop::frames::is_newer;
-use feagi_agent_loop::frames::{read_brain_frame, FrameError, FrameWriter, SensorHeader};
-use feagi_agent_loop::registration::{AgentRegistrationReply, CorticalIdBytes, FeagiAgentIdentifier, RegistrationRefusal, REGISTRATION_VERSION};
-use feagi_agent_loop::safe_stop::SafeStop;
-use feagi_basis::parallelism::block_on_thread;
-use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelReceiver;
-use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
-use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
-use feagi_genome::basis::cortical_unit::{CorticalUnitSpawnRequest, SensorUnit, Unit};
-use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
-use feagi_interop::node::feagi_node_flags::FeagiNodeFlags;
-use feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
-use feagi_interop::transport::zenoh::zenoh_configuration::{ZenohConfiguration, ZenohConfigurationBuilder};
-use feagi_interop::transport::zenoh::zenoh_worker_builder::{ZenohWorkerBuilder, ZenohWorkerRequests};
-use feagi_interop::transport::zenoh::zenoh_worker_requests::ZenohQueryReply;
+use crate::feagi_agent_loop::agent::{AgentEvent, BurstReport, FeagiAgent, LostReason};
+use crate::feagi_agent_loop::connection::{Connection, ConnectionError};
+use crate::feagi_agent_loop::frames::is_newer;
+use crate::feagi_agent_loop::frames::{read_brain_frame, FrameError, FrameWriter, SensorHeader};
+use crate::feagi_agent_loop::registration::{AgentRegistrationReply, CorticalIdBytes, FeagiAgentIdentifier, RegistrationRefusal, REGISTRATION_VERSION};
+use crate::feagi_agent_loop::safe_stop::SafeStop;
+use crate::basis::parallelism::block_on_thread;
+use crate::basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelReceiver;
+use crate::basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
+use crate::basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
+use crate::feagi_genome::basis::cortical_unit::{CorticalUnitSpawnRequest, SensorUnit, Unit};
+use crate::feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
+use crate::feagi_interop::node::feagi_node_flags::FeagiNodeFlags;
+use crate::feagi_interop::transport::rest::server::web_page_access::WebPageAccess;
+use crate::feagi_interop::transport::zenoh::zenoh_configuration::{ZenohConfiguration, ZenohConfigurationBuilder};
+use crate::feagi_interop::transport::zenoh::zenoh_worker_builder::{ZenohWorkerBuilder, ZenohWorkerRequests};
+use crate::feagi_interop::transport::zenoh::zenoh_worker_requests::ZenohQueryReply;
 use genome::{count_motor, proximity, sensor_to_motor_genome, servo, Fiq, DEPTH};
 use ports::free_address;
 use std::collections::HashMap;
@@ -738,9 +738,9 @@ fn wrong_messages_are_refused_and_harm_nothing() {
         let mut registration_keys = vec![];
         while let Ok(node) = FeagiChannelReceiver::async_recv(&nodes).await {
             let node = node.into_inner().unwrap().node_id;
-            registration_keys.push(feagi_agent_loop::keys::registration_key(node));
-            keys.push(feagi_agent_loop::keys::registration_key(node));
-            keys.push(feagi_agent_loop::keys::sensor_key(node, node));
+            registration_keys.push(crate::feagi_agent_loop::keys::registration_key(node));
+            keys.push(crate::feagi_agent_loop::keys::registration_key(node));
+            keys.push(crate::feagi_agent_loop::keys::sensor_key(node, node));
         }
         let sender = foreign.get_sender().await.unwrap();
         for round in 0..200u32 {
@@ -942,7 +942,7 @@ fn two_agents_get_the_same_motor_values() {
 /// His agent's messages differ from ours, so neither brain side may get the other's
 #[test]
 fn the_two_registrations_have_addresses_of_their_own() {
-    let brain = feagi_interop::node::feagi_node_id::FeagiNodeID::from_id_bytes([1; 8]);
-    let ours = feagi_agent_loop::keys::registration_key(brain);
-    assert_ne!(ours.as_str(), feagi_pns::registration::registration_key(brain));
+    let brain = crate::feagi_interop::node::feagi_node_id::FeagiNodeID::from_id_bytes([1; 8]);
+    let ours = crate::feagi_agent_loop::keys::registration_key(brain);
+    assert_ne!(ours.as_str(), crate::feagi_pns::registration::registration_key(brain));
 }

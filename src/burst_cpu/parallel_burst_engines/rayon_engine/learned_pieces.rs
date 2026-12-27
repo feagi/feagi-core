@@ -1,13 +1,13 @@
 //! Pieces of a learned mapping, cut by destination neuron: neuron `d` is in piece `(d / block) % pieces`, so each input slot has one writer.
 //! The piece count depends only on the areas and the limit, never on threads or learning.
 
-use crate::parallel_burst_engines::rayon_engine::learned_links::LearnedNotes;
-use crate::modulator_dynamics::ModulatedStrength;
-use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedUnsignedIntegerTrait};
-use crate::neuron_model_dynamics::feagi_legacy_memory::learned_links::{LearnedLinkSource, LearnedLinkStore};
-use crate::neuron_model_dynamics::feagi_legacy_memory::learned_link::LearnedLink;
-use connectome_basis::synapse_models::plasticity::PlasticityWindow;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticDataAxonBundleInternal;
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::learned_links::LearnedNotes;
+use crate::burst_cpu::modulator_dynamics::ModulatedStrength;
+use crate::basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedUnsignedIntegerTrait};
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::learned_links::{LearnedLinkSource, LearnedLinkStore};
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::learned_link::LearnedLink;
+use crate::connectome_basis::synapse_models::plasticity::PlasticityWindow;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticDataAxonBundleInternal;
 
 /// The links a piece is meant to hold, at the most, before another piece is made
 const LINKS_PER_PIECE: u64 = 65_536;
@@ -193,7 +193,7 @@ impl<N: QuantizedUnsignedIntegerTrait, S: QuantizedUnsignedIntegerTrait, W: Quan
             if let Ok(place) = destination.binary_search_by_key(&key, |other| other.key) {
                 reached[place] = true;
             }
-            crate::neuron_model_dynamics::feagi_legacy_memory::learned_links::LearnedLinkVisit::Keep
+            crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::learned_links::LearnedLinkVisit::Keep
         });
         reached.iter().filter(|was_reached| !**was_reached).count() as u64
     }

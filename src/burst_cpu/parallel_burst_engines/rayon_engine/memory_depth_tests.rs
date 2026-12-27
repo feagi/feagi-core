@@ -7,16 +7,16 @@ use super::memory_clear_tests::{
     brain_with_depth, APART, FIRST, LEARNED, ORDINARY, OTHER_SOURCE, OTHER_TWIN, SECOND, SOURCE, TWIN_FIRST, WATCHES_FIRST,
 };
 use super::plastic_synapses_tests::Fiq;
-use burst_basis::burst_engine::BurstEngine;
-use burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditResultantEnum};
-use burst_basis::connectome_reshaping::{
+use crate::burst_basis::burst_engine::BurstEngine;
+use crate::burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditResultantEnum};
+use crate::burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeStepMemoryTemporalDepthSet, ConnectomeReshapeStepResultantEnum,
 };
-use connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
-use connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
-use connectome_basis::neuron_models::neuron_models::NMEnum;
-use feagi_basis::parallelism::block_on_thread;
+use crate::connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
+use crate::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
+use crate::connectome_basis::neuron_models::neuron_models::NMEnum;
+use crate::basis::parallelism::block_on_thread;
 
 /// Shorter and longer than the 3 the area has, and longer than one word of a spike train
 const DEPTHS: [u16; 5] = [1, 2, 4, 5, 40];

@@ -5,7 +5,7 @@ use core::num::{NonZeroU16, NonZeroU32};
 
 use super::blocks::first_x;
 use super::{require_len, CoderError, Column, PercentageLayout, SinkFull, Voxel};
-use crate::coding::{Placement, ValueCount};
+use crate::feagi_io_units::coding::{Placement, ValueCount};
 
 /// The strength of a note is its firing strength divided by this, and the other way round.
 const FULL_STRENGTH: f32 = 255.0;

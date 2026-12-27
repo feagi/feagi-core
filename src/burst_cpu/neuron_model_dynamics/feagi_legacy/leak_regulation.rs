@@ -2,17 +2,17 @@
 //! Pure functions of one neuron, with the same bits on every platform and thread count. They compute in `f32`, and the drain of a
 //! constant leak in `f64`, as the old core did: its recordings compare bit for bit
 
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
     LeakHomeostatSettings, LeakNeuronState, LeakRegulationError, LeakRule, LeakSetPoint,
     LeakTarget, SilentNeurons,
 };
 use super::FeagiLegacyAreaState;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::{NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyTrait};
-use connectome_basis::spike_train::SpikeTrain;
-use feagi_basis::neurons::CorticalAreaNeuronPotential;
-use feagi_basis::prelude::QuantizedDecimalTrait;
-use feagi_basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::{NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyTrait};
+use crate::connectome_basis::spike_train::SpikeTrain;
+use crate::basis::neurons::CorticalAreaNeuronPotential;
+use crate::basis::prelude::QuantizedDecimalTrait;
+use crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait;
 
 /// Checks the settings and derives the shares of the running averages
 pub fn leak_homeostat<NM: NMFeagiLegacyTrait>(
@@ -485,7 +485,7 @@ fn power_f64(base: f64, exponent: u64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit as Legacy;
+    use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit as Legacy;
     use serde::Deserialize;
 
     #[derive(Deserialize)]

@@ -1,8 +1,8 @@
 //! REST JSON codes for sensor and motor units and codings, from the old core's IDs. The migrator's table is compared by its test.
 
-use crate::basis::brain_region_ports::PortKind;
-use crate::basis::cortical_unit::{choices_that_fit, AreaCoding, Frames, MotorUnit, Placement, SensorUnit, Unit};
-use feagi_io_units::PoseSchema;
+use crate::feagi_genome::basis::brain_region_ports::PortKind;
+use crate::feagi_genome::basis::cortical_unit::{choices_that_fit, AreaCoding, Frames, MotorUnit, Placement, SensorUnit, Unit};
+use crate::feagi_io_units::PoseSchema;
 
 /// The number of a coding has the frames in this bit, set if incremental
 const FRAMES_BIT: u16 = 1 << 8;

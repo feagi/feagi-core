@@ -1,9 +1,9 @@
-use crate::neuron_layout::{NeuronLayoutParameters, NeuronLayoutOf};
-use crate::neuron_models::model_basis::{NeuronModel};
-use crate::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::neuron_layout::{NeuronLayoutParameters, NeuronLayoutOf};
+use crate::connectome_basis::neuron_models::model_basis::{NeuronModel};
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use core::fmt::Debug;
-use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 

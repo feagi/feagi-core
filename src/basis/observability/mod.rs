@@ -15,3 +15,10 @@ pub mod __log_backend {
     #[cfg(feature = "log-tracing")]
     pub use tracing;
 }
+
+pub(crate) use log_macros::__feagi_log_off;
+pub(crate) use log_macros::feagi_debug;
+pub(crate) use log_macros::feagi_error;
+pub(crate) use log_macros::feagi_info;
+pub(crate) use log_macros::feagi_trace;
+pub(crate) use log_macros::feagi_warn;

@@ -1,15 +1,15 @@
 //! Answers what one memory of a memory area is, what it learned from and what it is linked to
 
 use super::cortical_mapping::find_cortical_id;
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::data::genomes::designer::{GenomeDesigner, InspectMemoryError, MemoryLinksWith, MemorySourceSeen};
-use crate::genome_worker::genome_server::requests::categories::connectome::{
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::feagi_genome::data::genomes::designer::{GenomeDesigner, InspectMemoryError, MemoryLinksWith, MemorySourceSeen};
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::connectome::{
     MemoryLinkItem, MemoryLinksItem, MemoryPatternNeuronItem, MemorySourceItem,
 };
-use crate::genome_worker::genome_server::requests::categories::cortical_area::MemoryItem;
-use crate::genome_worker::genome_server::requests::categories::prelude::*;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_burst::burst_basis::memory_inspection::{MemoryLink, MemoryLinkEnd, MemoryReport};
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::MemoryItem;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_connectome::connectome_burst::burst_basis::memory_inspection::{MemoryLink, MemoryLinkEnd, MemoryReport};
 use std::cmp::Reverse;
 
 /// The most memories, neurons or links on a page

@@ -1,7 +1,7 @@
 //! Monitoring: system monitoring, metrics, telemetry, and cortical activity sampling.
 //! Converted from the old `monitoring` endpoints (`/v1/monitoring/*`).
 
-use feagi_basis::feagi_basis_proc_common::define_request_message_category;
+use crate::basis::feagi_basis_proc_common::define_request_message_category;
 
 /// Aggregated system health values returned inside monitoring data.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]

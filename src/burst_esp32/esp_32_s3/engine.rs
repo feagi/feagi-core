@@ -10,16 +10,16 @@ use super::neuron_model_dynamics::NeuronS3Dynamics;
 use super::saving::S3SavedBrain;
 use super::seeded_random::SeededRandom;
 #[cfg(all(target_os = "none", not(feature = "allow-reshape-edits")))]
-use burst_basis::burst_engine::BurstEngine;
-use burst_basis::multi_engine::BurstEngineIndex;
-use burst_basis::neuron_io::{BurstEngineNeuronIo, NeuronIoError, NeuronSignal};
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::NMKind;
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::burst_basis::burst_engine::BurstEngine;
+use crate::burst_basis::multi_engine::BurstEngineIndex;
+use crate::burst_basis::neuron_io::{BurstEngineNeuronIo, NeuronIoError, NeuronSignal};
+use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use crate::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use crate::connectome_basis::neuron_models::neuron_models::NMKind;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::basis::neurons::CorticalAreaNeuronLocalIndex;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
 
 /// Keeps the chance of neurons apart from anything else worked out from the same seed. The same number as in `burst-cpu`, so
 /// that the same neurons fire

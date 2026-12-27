@@ -5,16 +5,16 @@ pub mod feagi_legacy;
 pub mod feagi_simple;
 pub mod feagi_legacy_memory;
 
-use burst_basis::neuron_io::NeuronSignal;
-use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
-use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedUnsignedIntegerTrait};
-use feagi_basis::{BurstDelta, BurstIndex};
-use crate::modulator_dynamics::ModulatorList;
-use connectome_basis::neuron_models::model_basis::{NeuronModel};
-use connectome_basis::neuron_layout::NeuronLayoutOf;
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::spike_train::SpikeTrain;
-use crate::shared_structs::{CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, NeuronOverride, NeuronRandom, PerNeuronUbiquitousFlags};
+use crate::burst_basis::neuron_io::NeuronSignal;
+use crate::basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
+use crate::basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedUnsignedIntegerTrait};
+use crate::basis::{BurstDelta, BurstIndex};
+use crate::burst_cpu::modulator_dynamics::ModulatorList;
+use crate::connectome_basis::neuron_models::model_basis::{NeuronModel};
+use crate::connectome_basis::neuron_layout::NeuronLayoutOf;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::spike_train::SpikeTrain;
+use crate::burst_cpu::shared_structs::{CorticalAreaUbiquitousFlags, InverseOutgoingConnectionCount, NeuronOverride, NeuronRandom, PerNeuronUbiquitousFlags};
 
 /// Adds signals from outside to what the neurons of an area hold, in the order they came
 fn add_signals<FIQ: FeagiIndexQuantization, Q: QuantizedDecimalUnwrappedTrait>(

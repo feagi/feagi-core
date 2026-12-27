@@ -1,6 +1,6 @@
 //! The `FeagiLegacyMemory` neuron model: its generated quantization items, reached through
 //! `connectome_basis::neuron_model::feagi_legacy_memory`, and its burst engine dynamics
-use crate::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind;
 
 pub mod data;
 pub mod neurogenesis;
@@ -11,9 +11,9 @@ pub mod replay;
 
 
 pub use data::*;
-use crate::modulation::ModulatorKind;
-use crate::neuron_layout::linear::NeuronLayoutTagLinear;
-use crate::neuron_models::model_basis::NeuronModel;
+use crate::connectome_basis::modulation::ModulatorKind;
+use crate::connectome_basis::neuron_layout::linear::NeuronLayoutTagLinear;
+use crate::connectome_basis::neuron_models::model_basis::NeuronModel;
 
 /// The kinds of modulators a memory area of this model can list
 pub const MODULATOR_KINDS: &[ModulatorKind] = &[ModulatorKind::MemoryFormation, ModulatorKind::MemoryFreeze];
@@ -33,11 +33,11 @@ pub trait NMFeagiLegacyMemoryTrait:
 >
 {
     #[doc = " For handling timing, lifespans included, which are whole numbers no higher than its `MAX_CONSECUTIVE_INTEGER`"]
-    type Period: ::feagi_basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait;
+    type Period: crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait;
 
     #[doc = " For how many times in a row a neuron fired when recalled"]
-    type FireCount: ::feagi_basis::quantization::quantizable::QuantizedUnsignedIntegerUnwrappedTrait;
+    type FireCount: crate::basis::quantization::quantizable::QuantizedUnsignedIntegerUnwrappedTrait;
 
     #[doc = " For the most neurons an area is set to hold"]
-    type NeuronCount: ::feagi_basis::quantization::quantizable::QuantizedUnsignedIntegerUnwrappedTrait;
+    type NeuronCount: crate::basis::quantization::quantizable::QuantizedUnsignedIntegerUnwrappedTrait;
 }

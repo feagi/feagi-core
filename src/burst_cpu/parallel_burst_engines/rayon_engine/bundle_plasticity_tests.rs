@@ -4,23 +4,23 @@
 use super::area_removal_tests::{Brain, Bundle, Kind, Link, RemoveError};
 use super::combined_tests::{learns, modulate, modulator};
 use super::connectome::RayonDataAxonBundleModelElement;
-use crate::synapse_cpu_parallel_dynamics::plasticity::PlasticBundleState;
+use crate::burst_cpu::synapse_cpu_parallel_dynamics::plasticity::PlasticBundleState;
 use super::memory_limit::bytes_per_spike_train;
 use super::plastic_synapses_tests::{add_plastic_mapping_by, all_to_all, Fiq};
-use burst_basis::burst_engine::BurstEngine;
-use burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditResultantEnum};
-use burst_basis::connectome_reshaping::{
+use crate::burst_basis::burst_engine::BurstEngine;
+use crate::burst_basis::connectome_editing::{ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditResultantEnum};
+use crate::burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeStepAxonBundlePlasticityReplace, ConnectomeReshapeStepResultantEnum,
 };
-use connectome_basis::modulation::{ModulatorKind, ModulatorListIndex, ModulatorStrength, ModulatorTiming};
-use connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleError, PlasticityRuleSettings, PlasticityWindow};
-use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
+use crate::connectome_basis::modulation::{ModulatorKind, ModulatorListIndex, ModulatorStrength, ModulatorTiming};
+use crate::connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleError, PlasticityRuleSettings, PlasticityWindow};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
     PlasticityMode, SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticPropertiesError, SMV2VPlasticQuantEnum,
 };
-use feagi_basis::parallelism::block_on_thread;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::basis::parallelism::block_on_thread;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
 
 type Props = SMV2VPlasticDataAxonBundleProperties;
 type Def = SMV2VPlasticFloat32Definition;

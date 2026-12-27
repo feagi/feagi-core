@@ -2,10 +2,10 @@ use std::fmt::Debug;
 use std::task::Context;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
-use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
-use feagi_connectome::connectome_basis::neuron_layout::{NeuronLayoutParameters};
-use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::basis::neurons::DimensionalCorticalAreaDimensions;
+use crate::feagi_connectome::connectome_basis::neuron_layout::{NeuronLayoutParameters};
+use crate::feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 
 /// Genome level property that defines how a cortical area lays out its neurons
 pub trait CorticalNeuronArrangement<FIQ: FeagiIndexQuantization>:

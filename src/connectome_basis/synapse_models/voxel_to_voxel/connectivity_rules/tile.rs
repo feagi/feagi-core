@@ -1,12 +1,12 @@
-use feagi_basis::prelude::{QuantizedElementBase, QuantizedUnsignedIntegerTrait};
-use crate::neuron_layout::voxel::NeuronLayoutVoxel;
-use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::basis::{every_voxel, only, positions, voxel_count};
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::{
+use crate::basis::prelude::{QuantizedElementBase, QuantizedUnsignedIntegerTrait};
+use crate::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::basis::{every_voxel, only, positions, voxel_count};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{
     block_synapses, checked_pair_count, voxel_size_and_density, ConnectedBlock, ConnectivityRuleMapper, ConnectivityRuleMapperEnum,
     ConnectivityRuleMapperInitError, VoxelToVoxelGeneratedSynapseMapping,
 };
-use crate::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, SynapseCount};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, SynapseCount};
 
 /// Voxel to voxel rule filling the destination with the source: a larger source folds over, a smaller repeats side by side. No user parameters.
 #[derive(Debug, Clone)]

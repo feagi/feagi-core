@@ -4,17 +4,17 @@
 use super::cortical_area::{cortical_area_info, neuron_count_of};
 use super::learning::learning_frozen;
 use super::memory_inspection::memory_neuron;
-use crate::data::genomes::designer::GenomeDesigner;
-use crate::genome_worker::genome_server::requests::categories::prelude::*;
-use crate::genome_worker::genome_server::requests::unit_codes;
+use crate::feagi_genome::data::genomes::designer::GenomeDesigner;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
+use crate::feagi_genome::genome_worker::genome_server::requests::unit_codes;
 // Other categories have stats of their own, so this name is not unique in the prelude
-use crate::genome_worker::genome_server::requests::categories::connectome::{ConnectomeCorticalTypeGroup, ReadStatsFeagiRequestMessageResponse};
-use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryResponder, FeagiRequestCategory};
-use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::connectome::{ConnectomeCorticalTypeGroup, ReadStatsFeagiRequestMessageResponse};
+use crate::basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryResponder, FeagiRequestCategory};
+use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use std::collections::HashMap;
 
-pub(crate) async fn connectome_response<FIQ: FeagiIndexQuantization>(
+pub(in crate::feagi_genome) async fn connectome_response<FIQ: FeagiIndexQuantization>(
     responder: &FeagiCategoryResponder<ConnectomeRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
     graph: &mut GenomeDesigner<FIQ>,
 ) -> bool {

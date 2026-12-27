@@ -2,7 +2,7 @@
 //! fire ledger and sampler configuration of the neural processing loop.
 //! Converted from the old `burst_engine` endpoints (reference only).
 
-use feagi_basis::feagi_basis_proc_common::define_request_message_category;
+use crate::basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;
 
 /// Action for the burst engine control message.
@@ -34,7 +34,7 @@ pub enum BurstNotRespondingError {
     NotImplemented,
 }
 
-impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for BurstNotRespondingError {
+impl crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for BurstNotRespondingError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
 }
 
@@ -49,7 +49,7 @@ pub enum CreateSimulationTimestepFeagiRequestMessageError {
     NotImplemented,
 }
 
-impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for CreateSimulationTimestepFeagiRequestMessageError {
+impl crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for CreateSimulationTimestepFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
 }
 
@@ -64,7 +64,7 @@ pub enum EditConfigFeagiRequestMessageError {
     NotImplemented,
 }
 
-impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditConfigFeagiRequestMessageError {
+impl crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditConfigFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
 }
 

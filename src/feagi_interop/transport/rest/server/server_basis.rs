@@ -1,12 +1,12 @@
 //! Systems (largely) common to both STD and Embassy
 
-use feagi_basis::feagi_message::request::feagi_request_message_grouping::FeagiRequestCategoryGroup;
-use feagi_basis::parallelism::feagi_channel::request_response_channel::FeagiRequestResponseChannelBackend;
+use crate::basis::feagi_message::request::feagi_request_message_grouping::FeagiRequestCategoryGroup;
+use crate::basis::parallelism::feagi_channel::request_response_channel::FeagiRequestResponseChannelBackend;
 use routing::{FeagiRestGroupRouter, RestCategoryRoutes};
-use feagi_basis::feagi_message::request::feagi_request_descriptor::{FeagiMessageEnum, FeagiRequestMessageDescriptor};
-use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiRequestCategory, FeagiRequestPayloadDecoder};
-use feagi_basis::feagi_message::request::feagi_request_message_grouping::{NMDes, NNull};
-use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError;
+use crate::basis::feagi_message::request::feagi_request_descriptor::{FeagiMessageEnum, FeagiRequestMessageDescriptor};
+use crate::basis::feagi_message::request::feagi_request_message_category::{FeagiRequestCategory, FeagiRequestPayloadDecoder};
+use crate::basis::feagi_message::request::feagi_request_message_grouping::{NMDes, NNull};
+use crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError;
 pub use picoserve::url_encoded::UrlEncodedString;
 use serde::de::DeserializeOwned;
 
@@ -29,7 +29,7 @@ pub trait RestServerWorkerBuilder<Channels: FeagiRequestResponseChannelBackend>:
 /// One slot of a server: waits for `accept`, serves the connection it gives to its end, and waits again.
 /// Returns when `accept` gives none. A server polls a fixed number of these together, each on its own socket
 /// and with the timer of its platform
-pub(crate) async fn serve_slot<Runtime, Router, Socket, Timer>(
+pub(in crate::feagi_interop) async fn serve_slot<Runtime, Router, Socket, Timer>(
     router: &picoserve::Router<Router>,
     config: &picoserve::Config,
     timer: Timer,
@@ -230,17 +230,17 @@ where
 /// `routes`, plus the predefined routes enabled by crate features. `open_api_json` is the
 /// document served at `OPEN_API_JSON_PATH`, built with `feagi_open_api_json!`. Without one, that
 /// path is answered with 404
-pub(crate) fn build_router_with_routes<Forms, Refusals, Routes: RestCategoryRoutes<Forms, Refusals>>(
+pub(in crate::feagi_interop) fn build_router_with_routes<Forms, Refusals, Routes: RestCategoryRoutes<Forms, Refusals>>(
     forms: Forms,
     routes: Routes,
     refusals: Refusals,
     max_body_len: Option<usize>,
-    #[cfg(feature = "open_api_endpoint")] open_api_json: Option<&'static str>,
+    #[cfg(feature = "rest_open_api")] open_api_json: Option<&'static str>,
 ) -> picoserve::Router<impl picoserve::routing::PathRouter> {
     let router = picoserve::Router::from_service(FeagiRestGroupRouter::new(forms, routes, refusals, max_body_len));
 
     // OpenAPI / Swagger
-    #[cfg(feature = "open_api_endpoint")]
+    #[cfg(feature = "rest_open_api")]
     let router = {
         use super::open_api_builder::OPEN_API_JSON_PATH;
         use picoserve::routing::get_service;
@@ -248,14 +248,14 @@ pub(crate) fn build_router_with_routes<Forms, Refusals, Routes: RestCategoryRout
         let router = router.route(OPEN_API_JSON_PATH, get_service(OpenApiDocumentService { open_api_json }));
 
         // Serves the Swagger UI page and the CSS and JS files it loads beside that page.
-        #[cfg(feature = "swagger_web_ui")]
+        #[cfg(feature = "rest_swagger_ui")]
         let router = {
             use picoserve::response::{File, StatusCode};
             use picoserve::routing::get;
 
-            pub const HTML: &str = include_str!("../../../../resources_swagger/feagi-server.html");
-            pub const CSS: &[u8] = include_bytes!("../../../../resources_swagger/swagger-ui.css");
-            pub const JS: &[u8] = include_bytes!("../../../../resources_swagger/swagger-ui-bundle.js");
+            pub const HTML: &str = include_str!("../../../resources_swagger/feagi-server.html");
+            pub const CSS: &[u8] = include_bytes!("../../../resources_swagger/swagger-ui.css");
+            pub const JS: &[u8] = include_bytes!("../../../resources_swagger/swagger-ui-bundle.js");
 
             // TODO CDN link on our cloud for deployments where we cannot fit the above data in the library
 
@@ -279,16 +279,16 @@ pub(crate) fn build_router_with_routes<Forms, Refusals, Routes: RestCategoryRout
 }
 
 /// Where the server shows its API documentation page
-#[cfg(feature = "swagger_web_ui")]
+#[cfg(feature = "rest_swagger_ui")]
 pub const SWAGGER_HTML_PATH: &str = "/swagger-ui/feagi-server.html";
 
 /// Answers with the OpenAPI document it holds, or 404 if it holds none
-#[cfg(feature = "open_api_endpoint")]
+#[cfg(feature = "rest_open_api")]
 struct OpenApiDocumentService {
     open_api_json: Option<&'static str>,
 }
 
-#[cfg(feature = "open_api_endpoint")]
+#[cfg(feature = "rest_open_api")]
 impl<State, PathParameters> picoserve::routing::RequestHandlerService<State, PathParameters> for OpenApiDocumentService {
     async fn call_request_handler_service<R: picoserve::io::Read, W: picoserve::response::ResponseWriter<Error = R::Error>>(
         &self,
@@ -315,10 +315,10 @@ impl<State, PathParameters> picoserve::routing::RequestHandlerService<State, Pat
 /// `AsMessages`: Read messages take their payload from the URL query, all others from a json body, and responses are
 /// json: the response payload on success, or the message's error
 pub mod routing {
-    use feagi_basis::feagi_message::request::feagi_request_descriptor::FeagiMessageEnum;
-    use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiRequestCategory};
-    use feagi_basis::feagi_message::request::feagi_request_message_grouping::{FeagiConfiguredCategoryRequester, NCat, NNull};
-    use feagi_basis::parallelism::feagi_channel::request_response_channel::FeagiRequestResponseChannelBackend;
+    use crate::basis::feagi_message::request::feagi_request_descriptor::FeagiMessageEnum;
+    use crate::basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiRequestCategory};
+    use crate::basis::feagi_message::request::feagi_request_message_grouping::{FeagiConfiguredCategoryRequester, NCat, NNull};
+    use crate::basis::parallelism::feagi_channel::request_response_channel::FeagiRequestResponseChannelBackend;
     use picoserve::io::Read;
     use picoserve::request::{Path, Request};
     use picoserve::response::{IntoResponse, Json, ResponseWriter, StatusCode};

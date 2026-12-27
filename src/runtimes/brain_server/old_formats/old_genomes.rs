@@ -7,8 +7,8 @@ pub(super) use converting::convert;
 
 #[cfg(not(feature = "legacy-genomes"))]
 pub(super) fn convert(_bytes: &[u8]) -> Result<(Vec<u8>, ConversionSummary), UploadError> {
-    feagi_basis::feagi_error!(
-        feagi_basis::observability::component::GENOME,
+    crate::basis::feagi_error!(
+        crate::basis::observability::component::GENOME,
         "A file that is not a genome file was sent, and FEAGI is built without the converter of old genomes (feature legacy-genomes)"
     );
     Err(UploadError::OldGenomesNotSupported)
@@ -18,14 +18,14 @@ pub(super) fn convert(_bytes: &[u8]) -> Result<(Vec<u8>, ConversionSummary), Upl
 mod converting {
     use super::{ConversionSummary, UploadError};
     use crate::runtimes::brain_server::old_formats::genome_upload::ConversionStep;
-    use feagi_basis::feagi_error;
-    use feagi_basis::observability::component;
-    use feagi_genome::genome_worker::genome_server::requests::categories::genome_file::GenomeLoadError;
-    use feagi_migrator::MigrateError;
+    use crate::basis::feagi_error;
+    use crate::basis::observability::component;
+    use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_file::GenomeLoadError;
+    use crate::feagi_migrator::MigrateError;
     use std::collections::BTreeMap;
 
     pub(in super::super) fn convert(bytes: &[u8]) -> Result<(Vec<u8>, ConversionSummary), UploadError> {
-        let migrated = feagi_migrator::migrate_genome(bytes).map_err(|error| {
+        let migrated = crate::feagi_migrator::migrate_genome(bytes).map_err(|error| {
             let refused = step_of(&error);
             feagi_error!(component::GENOME, "The file can't be converted. {refused:?}: {error}");
             refused

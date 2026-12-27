@@ -1,5 +1,5 @@
 use alloc::{vec, vec::Vec};
-use crate::quantization::quantizable::QuantizedUnsignedIntegerTrait;
+use crate::basis::quantization::quantizable::QuantizedUnsignedIntegerTrait;
 
 pub struct IndexManager<Q: QuantizedUnsignedIntegerTrait> {
     minimum_index: Q,

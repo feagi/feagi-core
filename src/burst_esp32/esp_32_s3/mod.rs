@@ -6,7 +6,7 @@ pub mod burst_loop;
 pub mod connectome;
 pub mod edits;
 pub mod engine;
-#[cfg(all(test, feature = "allow-reshape-edits"))]
+#[cfg(all(test, feature = "allow-reshape-edits", feature = "burst-cpu", feature = "embassy"))]
 mod engine_matches_burst_cpu_tests;
 pub mod input_output;
 pub mod memory_pieces;
@@ -32,7 +32,7 @@ pub mod seeded_random;
 pub mod spike_train;
 pub mod synapse_dynamics;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
-#[path = "../../tests/common/mod.rs"]
+#[path = "../../../crates/feagi-connectome/connectome-burst/burst-esp32/tests/common/mod.rs"]
 mod test_brains;
 #[cfg(esp_32_s3_vector_instructions)]
 mod vector_instructions;

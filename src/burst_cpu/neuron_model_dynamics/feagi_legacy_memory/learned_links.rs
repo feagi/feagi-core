@@ -1,9 +1,9 @@
 //! The links a memory area makes while a brain runs, one list per source, over borrowed slices. A walk keeps the order made.
 //! A link names place and birth number, so one to a replaced memory can be freed. The engine decides limits and growth
-use crate::neuron_model_dynamics::feagi_legacy_memory::record_pool::{no_record, PoolRecord, RecordPool};
-use crate::neuron_model_dynamics::feagi_legacy_memory::learned_link::LearnedLink;
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::record_pool::{no_record, PoolRecord, RecordPool};
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::learned_link::LearnedLink;
 use serde::{Deserialize, Serialize};
-use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedElementBase, QuantizedUnsignedIntegerTrait};
+use crate::basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedElementBase, QuantizedUnsignedIntegerTrait};
 
 // A link is made without a next one, which is how the pool ends its lists: `LearnedLink::NO_NEXT` is `no_record`
 impl<N: QuantizedUnsignedIntegerTrait, S: QuantizedUnsignedIntegerTrait, W: QuantizedDecimalUnwrappedTrait> PoolRecord for LearnedLink<N, S, W> {
@@ -189,7 +189,7 @@ impl<'a, N: QuantizedUnsignedIntegerTrait, S: QuantizedUnsignedIntegerTrait, W: 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use connectome_basis::synapse_models::plasticity::SynapseLearning;
+    use crate::connectome_basis::synapse_models::plasticity::SynapseLearning;
 
     type LearnedLink = super::LearnedLink<u32, u32, f32>;
     type LearnedLinkSource = super::LearnedLinkSource<u32>;

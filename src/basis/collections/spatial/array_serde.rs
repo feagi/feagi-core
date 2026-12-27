@@ -1,5 +1,5 @@
 //! Serde for `[T; N]` with a generic `N`, which serde does not support natively.
-//! Use with `#[serde(with = "crate::collections::spatial::array_serde")]`, or call directly.
+//! Use with `#[serde(with = "crate::basis::collections::spatial::array_serde")]`, or call directly.
 
 use core::marker::PhantomData;
 use serde::de::{self, IgnoredAny, SeqAccess, Visitor};

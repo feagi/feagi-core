@@ -113,13 +113,13 @@ impl ZenohSTDConfigurationBuilder {
     }
 
     /// Continues as a peer.
-    #[cfg(feature = "std")]
+    #[cfg(feature = "zenoh")]
     pub fn into_peer(self) -> ZenohNodeBuilder {
         self.into_mode(ZenohNodeMode::Peer)
     }
 
     /// Continues as a router.
-    #[cfg(feature = "std")]
+    #[cfg(feature = "zenoh")]
     pub fn into_router(self) -> ZenohNodeBuilder {
         self.into_mode(ZenohNodeMode::Router)
     }

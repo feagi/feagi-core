@@ -3,11 +3,11 @@
 
 // TODO Equal check with epsilon
 
-use crate::quantization::prelude::{QuantizedSignedIntegerTrait, QuantizedUnsignedIntegerTrait};
-use crate::quantization::quantizable::base_traits::sealed::QuantizedUnwrappedSeal;
-use crate::quantization::quantizable::data_value_quantization_error::DataValueQuantizationError;
-use crate::quantization::quantizable::quantization_level_packing::QuantizationLevelPacking;
-use crate::quantization::quantizable::{PercentageUnsigned, QuantizedElementBase, QuantizedUnsignedPercentageTrait};
+use crate::basis::quantization::prelude::{QuantizedSignedIntegerTrait, QuantizedUnsignedIntegerTrait};
+use crate::basis::quantization::quantizable::base_traits::sealed::QuantizedUnwrappedSeal;
+use crate::basis::quantization::quantizable::data_value_quantization_error::DataValueQuantizationError;
+use crate::basis::quantization::quantizable::quantization_level_packing::QuantizationLevelPacking;
+use crate::basis::quantization::quantizable::{PercentageUnsigned, QuantizedElementBase, QuantizedUnsignedPercentageTrait};
 use half::{bf16, f16};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -404,7 +404,6 @@ pub trait WrappedQuantizedDecimalEnum:
 }
 
 /// Creates a wrapper for quantized decimal values
-#[macro_export]
 macro_rules! create_wrapped_quantized_decimal {
     (
         $(#[$meta:meta])*
@@ -414,11 +413,11 @@ macro_rules! create_wrapped_quantized_decimal {
         #[repr(transparent)]
         #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, ::serde::Serialize, ::serde::Deserialize)]
         #[serde(bound(deserialize = "Q: ::serde::de::DeserializeOwned"))]
-        $vis struct $struct_name<Q: $crate::quantization::quantizable::QuantizedDecimalUnwrappedTrait>(Q);
+        $vis struct $struct_name<Q: $crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait>(Q);
 
-        impl<Q: $crate::quantization::quantizable::QuantizedDecimalUnwrappedTrait> $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait> $struct_name<Q> {
 
-            pub const LEVEL: $crate::quantization::quantizable::DecimalQuantizationLevel = Q::LEVEL;
+            pub const LEVEL: $crate::basis::quantization::quantizable::DecimalQuantizationLevel = Q::LEVEL;
             pub const QUANT_ZERO: Self = Self::const_new(Q::QUANT_ZERO);
             pub const QUANT_ONE: Self = Self::const_new(Q::QUANT_ONE);
 
@@ -445,25 +444,25 @@ macro_rules! create_wrapped_quantized_decimal {
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedDecimalUnwrappedTrait>
-            $crate::quantization::quantizable::QuantizedElementBase for $struct_name<Q>
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait>
+            $crate::basis::quantization::quantizable::QuantizedElementBase for $struct_name<Q>
         {
             const QUANT_ZERO: Self = Self::const_new(Q::QUANT_ZERO);
             const QUANT_ONE: Self = Self::const_new(Q::QUANT_ONE);
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedDecimalUnwrappedTrait>
-            $crate::quantization::quantizable::QuantizedDecimalTrait for $struct_name<Q>
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait>
+            $crate::basis::quantization::quantizable::QuantizedDecimalTrait for $struct_name<Q>
         {
             type QuantType = Q;
-            const LEVEL: $crate::quantization::quantizable::DecimalQuantizationLevel = Q::LEVEL;
+            const LEVEL: $crate::basis::quantization::quantizable::DecimalQuantizationLevel = Q::LEVEL;
             const QUANT_NEGATIVE_ONE: Self = Self::const_new(Q::QUANT_NEGATIVE_ONE);
 
             fn quant_clamp(&self, min: Self, max: Self) -> Self {
                 Self::const_new(self.0.quant_clamp(min.0, max.0))
             }
 
-            fn quant_to_enum(self) -> $crate::quantization::quantizable::DecimalEnum {
+            fn quant_to_enum(self) -> $crate::basis::quantization::quantizable::DecimalEnum {
                 self.0.quant_to_enum()
             }
 
@@ -483,37 +482,37 @@ macro_rules! create_wrapped_quantized_decimal {
                 self.0.quant_to_f64()
             }
 
-            fn from_quantization<FromQuant: $crate::quantization::quantizable::QuantizedDecimalTrait>(
+            fn from_quantization<FromQuant: $crate::basis::quantization::quantizable::QuantizedDecimalTrait>(
                 value: FromQuant,
             ) -> Self {
                 Self::const_new(Q::from_quantization(value))
             }
 
-            fn from_quantized_unsigned_integer<FromQuant: $crate::quantization::quantizable::QuantizedUnsignedIntegerTrait>(value: FromQuant) -> Self {
+            fn from_quantized_unsigned_integer<FromQuant: $crate::basis::quantization::quantizable::QuantizedUnsignedIntegerTrait>(value: FromQuant) -> Self {
                 Self::const_new(Q::from_quantized_unsigned_integer(value))
             }
 
-            fn from_quantized_signed_integer<FromQuant: $crate::quantization::quantizable::QuantizedSignedIntegerTrait>(value: FromQuant) -> Self {
+            fn from_quantized_signed_integer<FromQuant: $crate::basis::quantization::quantizable::QuantizedSignedIntegerTrait>(value: FromQuant) -> Self {
                 Self::const_new(Q::from_quantized_signed_integer(value))
             }
 
-            fn scale_by_unsigned_percentage<OTHER: $crate::quantization::quantizable::QuantizedDecimalTrait>(
+            fn scale_by_unsigned_percentage<OTHER: $crate::basis::quantization::quantizable::QuantizedDecimalTrait>(
                 self,
-                p: $crate::quantization::quantizable::PercentageUnsigned<OTHER>,
+                p: $crate::basis::quantization::quantizable::PercentageUnsigned<OTHER>,
             ) -> Self {
                 Self::const_new(self.0.scale_by_unsigned_percentage(p))
             }
 
             fn scale_by_same_quant_unsigned_percentage(
                 self,
-                p: &$crate::quantization::quantizable::PercentageUnsigned<Self>,
+                p: &$crate::basis::quantization::quantizable::PercentageUnsigned<Self>,
             ) -> Self {
-                self * $crate::quantization::quantizable::QuantizedUnsignedPercentageTrait::get_decimal(*p)
+                self * $crate::basis::quantization::quantizable::QuantizedUnsignedPercentageTrait::get_decimal(*p)
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedDecimalUnwrappedTrait>
-            $crate::quantization::quantizable::QuantizedDecimalWrappedTrait for $struct_name<Q>
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait>
+            $crate::basis::quantization::quantizable::QuantizedDecimalWrappedTrait for $struct_name<Q>
         {
             fn new(value: Q) -> Self {
                 Self(value)
@@ -524,115 +523,115 @@ macro_rules! create_wrapped_quantized_decimal {
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedDecimalUnwrappedTrait> From<Q> for $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait> From<Q> for $struct_name<Q> {
             fn from(value: Q) -> Self {
                 Self(value)
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedDecimalUnwrappedTrait> From<&Q> for &$struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait> From<&Q> for &$struct_name<Q> {
             fn from(value: &Q) -> Self {
                 // tRust me bro
                 unsafe { &*(value as *const Q as *const $struct_name<Q>) }
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedDecimalUnwrappedTrait> From<&mut Q> for &mut $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait> From<&mut Q> for &mut $struct_name<Q> {
             fn from(value: &mut Q) -> Self {
                 // tRust me bro
                 unsafe { &mut *(value as *mut Q as *mut $struct_name<Q>) }
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedDecimalUnwrappedTrait> AsRef<Q> for $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait> AsRef<Q> for $struct_name<Q> {
             fn as_ref(&self) -> &Q {
                 &self.0
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedDecimalUnwrappedTrait> AsMut<Q> for $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait> AsMut<Q> for $struct_name<Q> {
             fn as_mut(&mut self) -> &mut Q {
                 &mut self.0
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedDecimalUnwrappedTrait> core::fmt::Display for $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait> core::fmt::Display for $struct_name<Q> {
             fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
                 core::fmt::Display::fmt(&self.0, f)
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedDecimalUnwrappedTrait> core::ops::Add for $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait> core::ops::Add for $struct_name<Q> {
             type Output = Self;
             fn add(self, rhs: Self) -> Self::Output {
                 Self(self.0 + rhs.0)
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedDecimalUnwrappedTrait> core::ops::Sub for $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait> core::ops::Sub for $struct_name<Q> {
             type Output = Self;
             fn sub(self, rhs: Self) -> Self::Output {
                 Self(self.0 - rhs.0)
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedDecimalUnwrappedTrait> core::ops::Mul for $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait> core::ops::Mul for $struct_name<Q> {
             type Output = Self;
             fn mul(self, rhs: Self) -> Self::Output {
                 Self(self.0 * rhs.0)
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedDecimalUnwrappedTrait> core::ops::Div for $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait> core::ops::Div for $struct_name<Q> {
             type Output = Self;
             fn div(self, rhs: Self) -> Self::Output {
                 Self(self.0 / rhs.0)
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedDecimalUnwrappedTrait> core::ops::AddAssign for $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait> core::ops::AddAssign for $struct_name<Q> {
             fn add_assign(&mut self, rhs: Self) {
                 self.0 += rhs.0;
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedDecimalUnwrappedTrait> core::ops::SubAssign for $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait> core::ops::SubAssign for $struct_name<Q> {
             fn sub_assign(&mut self, rhs: Self) {
                 self.0 -= rhs.0;
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedDecimalUnwrappedTrait> core::ops::MulAssign for $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait> core::ops::MulAssign for $struct_name<Q> {
             fn mul_assign(&mut self, rhs: Self) {
                 self.0 *= rhs.0;
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedDecimalUnwrappedTrait> core::ops::DivAssign for $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait> core::ops::DivAssign for $struct_name<Q> {
             fn div_assign(&mut self, rhs: Self) {
                 self.0 /= rhs.0;
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedDecimalUnwrappedTrait> core::iter::Sum for $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait> core::iter::Sum for $struct_name<Q> {
             fn sum<I: Iterator<Item = Self>>(iter: I) -> Self {
                 Self(
-                    iter.map($crate::quantization::quantizable::QuantizedDecimalWrappedTrait::dewrap)
+                    iter.map($crate::basis::quantization::quantizable::QuantizedDecimalWrappedTrait::dewrap)
                         .sum(),
                 )
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedDecimalUnwrappedTrait> core::iter::Product for $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait> core::iter::Product for $struct_name<Q> {
             fn product<I: Iterator<Item = Self>>(iter: I) -> Self {
                 Self(
-                    iter.map($crate::quantization::quantizable::QuantizedDecimalWrappedTrait::dewrap)
+                    iter.map($crate::basis::quantization::quantizable::QuantizedDecimalWrappedTrait::dewrap)
                         .product(),
                 )
             }
         }
 
-        impl<Q: $crate::quantization::quantizable::QuantizedDecimalUnwrappedTrait> Default for $struct_name<Q> {
+        impl<Q: $crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait> Default for $struct_name<Q> {
             fn default() -> Self {
                 Self(Q::default())
             }
@@ -648,74 +647,74 @@ macro_rules! create_wrapped_quantized_decimal {
             }
 
             impl [<$struct_name Enum>] {
-                pub fn new_from_quantized<FromQuant: $crate::quantization::quantizable::QuantizedDecimalUnwrappedTrait>(
+                pub fn new_from_quantized<FromQuant: $crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait>(
                     value: $struct_name<FromQuant>
                 ) -> Self {
                     match FromQuant::LEVEL {
-                        $crate::quantization::quantizable::DecimalQuantizationLevel::F16 => {
-                            Self::F16($struct_name::<half::f16>::new(<half::f16 as $crate::quantization::quantizable::QuantizedDecimalTrait>::from_quantization(value.deref())))
+                        $crate::basis::quantization::quantizable::DecimalQuantizationLevel::F16 => {
+                            Self::F16($struct_name::<half::f16>::new(<half::f16 as $crate::basis::quantization::quantizable::QuantizedDecimalTrait>::from_quantization(value.deref())))
                         }
-                        $crate::quantization::quantizable::DecimalQuantizationLevel::BF16 => {
-                            Self::BF16($struct_name::<half::bf16>::new(<half::bf16 as $crate::quantization::quantizable::QuantizedDecimalTrait>::from_quantization(value.deref())))
+                        $crate::basis::quantization::quantizable::DecimalQuantizationLevel::BF16 => {
+                            Self::BF16($struct_name::<half::bf16>::new(<half::bf16 as $crate::basis::quantization::quantizable::QuantizedDecimalTrait>::from_quantization(value.deref())))
                         }
-                        $crate::quantization::quantizable::DecimalQuantizationLevel::F32 => {
-                            Self::F32($struct_name::<f32>::new(<f32 as $crate::quantization::quantizable::QuantizedDecimalTrait>::from_quantization(value.deref())))
+                        $crate::basis::quantization::quantizable::DecimalQuantizationLevel::F32 => {
+                            Self::F32($struct_name::<f32>::new(<f32 as $crate::basis::quantization::quantizable::QuantizedDecimalTrait>::from_quantization(value.deref())))
                         }
-                        $crate::quantization::quantizable::DecimalQuantizationLevel::F64 => {
-                            Self::F64($struct_name::<f64>::new(<f64 as $crate::quantization::quantizable::QuantizedDecimalTrait>::from_quantization(value.deref())))
+                        $crate::basis::quantization::quantizable::DecimalQuantizationLevel::F64 => {
+                            Self::F64($struct_name::<f64>::new(<f64 as $crate::basis::quantization::quantizable::QuantizedDecimalTrait>::from_quantization(value.deref())))
                         }
-                        $crate::quantization::quantizable::DecimalQuantizationLevel::StorageF8 => {
+                        $crate::basis::quantization::quantizable::DecimalQuantizationLevel::StorageF8 => {
                             panic!("StorageF8 is not supported by wrapped decimal macro generation")
                         }
                     }
                 }
 
-                pub fn from_decimal_enum(value: $crate::quantization::quantizable::DecimalEnum) -> Self {
+                pub fn from_decimal_enum(value: $crate::basis::quantization::quantizable::DecimalEnum) -> Self {
                     match value {
-                        $crate::quantization::quantizable::DecimalEnum::F16(v) => {
+                        $crate::basis::quantization::quantizable::DecimalEnum::F16(v) => {
                             Self::F16($struct_name::<half::f16>::new(v))
                         }
-                        $crate::quantization::quantizable::DecimalEnum::BF16(v) => {
+                        $crate::basis::quantization::quantizable::DecimalEnum::BF16(v) => {
                             Self::BF16($struct_name::<half::bf16>::new(v))
                         }
-                        $crate::quantization::quantizable::DecimalEnum::F32(v) => {
+                        $crate::basis::quantization::quantizable::DecimalEnum::F32(v) => {
                             Self::F32($struct_name::<f32>::new(v))
                         }
-                        $crate::quantization::quantizable::DecimalEnum::F64(v) => {
+                        $crate::basis::quantization::quantizable::DecimalEnum::F64(v) => {
                             Self::F64($struct_name::<f64>::new(v))
                         }
                     }
                 }
 
-                pub fn into_decimal_enum(self) -> $crate::quantization::quantizable::DecimalEnum {
+                pub fn into_decimal_enum(self) -> $crate::basis::quantization::quantizable::DecimalEnum {
                     match self {
-                        Self::F16(v) => $crate::quantization::quantizable::DecimalEnum::F16(v.deref()),
-                        Self::BF16(v) => $crate::quantization::quantizable::DecimalEnum::BF16(v.deref()),
-                        Self::F32(v) => $crate::quantization::quantizable::DecimalEnum::F32(v.deref()),
-                        Self::F64(v) => $crate::quantization::quantizable::DecimalEnum::F64(v.deref()),
+                        Self::F16(v) => $crate::basis::quantization::quantizable::DecimalEnum::F16(v.deref()),
+                        Self::BF16(v) => $crate::basis::quantization::quantizable::DecimalEnum::BF16(v.deref()),
+                        Self::F32(v) => $crate::basis::quantization::quantizable::DecimalEnum::F32(v.deref()),
+                        Self::F64(v) => $crate::basis::quantization::quantizable::DecimalEnum::F64(v.deref()),
                     }
                 }
 
-                pub fn into_wrapped_quant<Quant: $crate::quantization::quantizable::QuantizedDecimalUnwrappedTrait>(
+                pub fn into_wrapped_quant<Quant: $crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait>(
                     self
                 ) -> $struct_name<Quant> {
                     $struct_name::<Quant>::new(
-                        <Self as $crate::quantization::quantizable::WrappedQuantizedDecimalEnum>::into_quant::<Quant>(self)
+                        <Self as $crate::basis::quantization::quantizable::WrappedQuantizedDecimalEnum>::into_quant::<Quant>(self)
                     )
                 }
             }
 
-            impl $crate::quantization::quantizable::WrappedQuantizedDecimalEnum for [<$struct_name Enum>] {
-                fn get_level(&self) -> $crate::quantization::quantizable::DecimalQuantizationLevel {
+            impl $crate::basis::quantization::quantizable::WrappedQuantizedDecimalEnum for [<$struct_name Enum>] {
+                fn get_level(&self) -> $crate::basis::quantization::quantizable::DecimalQuantizationLevel {
                     match self {
-                        Self::F16(_) => $crate::quantization::quantizable::DecimalQuantizationLevel::F16,
-                        Self::BF16(_) => $crate::quantization::quantizable::DecimalQuantizationLevel::BF16,
-                        Self::F32(_) => $crate::quantization::quantizable::DecimalQuantizationLevel::F32,
-                        Self::F64(_) => $crate::quantization::quantizable::DecimalQuantizationLevel::F64,
+                        Self::F16(_) => $crate::basis::quantization::quantizable::DecimalQuantizationLevel::F16,
+                        Self::BF16(_) => $crate::basis::quantization::quantizable::DecimalQuantizationLevel::BF16,
+                        Self::F32(_) => $crate::basis::quantization::quantizable::DecimalQuantizationLevel::F32,
+                        Self::F64(_) => $crate::basis::quantization::quantizable::DecimalQuantizationLevel::F64,
                     }
                 }
 
-                fn into_quant<Quant: $crate::quantization::quantizable::QuantizedDecimalUnwrappedTrait>(self) -> Quant {
+                fn into_quant<Quant: $crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait>(self) -> Quant {
                     match self {
                         Self::F16(value) => Quant::from_quantization(value.deref()),
                         Self::BF16(value) => Quant::from_quantization(value.deref()),
@@ -727,13 +726,13 @@ macro_rules! create_wrapped_quantized_decimal {
                 fn to_f64(self) -> f64 {
                     match self {
                         Self::F16(value) => {
-                            <half::f16 as $crate::quantization::quantizable::QuantizedDecimalTrait>::quant_to_f64(value.dewrap())
+                            <half::f16 as $crate::basis::quantization::quantizable::QuantizedDecimalTrait>::quant_to_f64(value.dewrap())
                         }
                         Self::BF16(value) => {
-                            <half::bf16 as $crate::quantization::quantizable::QuantizedDecimalTrait>::quant_to_f64(value.dewrap())
+                            <half::bf16 as $crate::basis::quantization::quantizable::QuantizedDecimalTrait>::quant_to_f64(value.dewrap())
                         }
                         Self::F32(value) => {
-                            <f32 as $crate::quantization::quantizable::QuantizedDecimalTrait>::quant_to_f64(value.dewrap())
+                            <f32 as $crate::basis::quantization::quantizable::QuantizedDecimalTrait>::quant_to_f64(value.dewrap())
                         }
                         Self::F64(value) => value.dewrap(),
                     }
@@ -742,3 +741,5 @@ macro_rules! create_wrapped_quantized_decimal {
         }
     };
 }
+
+pub(crate) use create_wrapped_quantized_decimal;

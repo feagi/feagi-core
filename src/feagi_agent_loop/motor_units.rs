@@ -1,6 +1,6 @@
 //! What the brain and an agent have to agree on about motors
 
-use feagi_io_units::{AreaCoding, Frames, MotorUnit};
+use crate::feagi_io_units::{AreaCoding, Frames, MotorUnit};
 
 /// If what this motor gives can move something. Said for each, so that a new kind has to be decided
 pub fn moves(motor: MotorUnit) -> bool {

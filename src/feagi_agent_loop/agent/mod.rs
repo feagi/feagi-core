@@ -6,25 +6,25 @@ mod sensors;
 mod state;
 pub use sensors::{ValueShape, LONGEST_WAIT_FOR_TIME};
 
-pub use crate::agent_loop::{BurstReport, LostReason};
-use feagi_io_units::coders::servo::DEFAULT_STEP;
-use feagi_io_units::GivenName;
-use crate::description::{write_description, Description, DescriptionRecord, UnitDescription, WriteDescriptionError, MAX_DESCRIBED_REGISTRATION_BYTES};
-use crate::connection::{ConnectionError, Node, Registered, BRAIN_FRAME_CAPACITY};
-use crate::frames::{FrameError, SENSOR_HEADER_BYTES};
-use crate::motor_gate::MotorGate;
-use crate::motor_units::{is_in_steps, moves};
-use crate::registration::{check_units, FeagiAgentIdentifier, StimulatedAreas, UnitsError, MAX_UNITS_OF_AGENT};
-use crate::safe_stop::SafeStop;
+pub use crate::feagi_agent_loop::agent_loop::{BurstReport, LostReason};
+use crate::feagi_io_units::coders::servo::DEFAULT_STEP;
+use crate::feagi_io_units::GivenName;
+use crate::feagi_agent_loop::description::{write_description, Description, DescriptionRecord, UnitDescription, WriteDescriptionError, MAX_DESCRIBED_REGISTRATION_BYTES};
+use crate::feagi_agent_loop::connection::{ConnectionError, Node, Registered, BRAIN_FRAME_CAPACITY};
+use crate::feagi_agent_loop::frames::{FrameError, SENSOR_HEADER_BYTES};
+use crate::feagi_agent_loop::motor_gate::MotorGate;
+use crate::feagi_agent_loop::motor_units::{is_in_steps, moves};
+use crate::feagi_agent_loop::registration::{check_units, FeagiAgentIdentifier, StimulatedAreas, UnitsError, MAX_UNITS_OF_AGENT};
+use crate::feagi_agent_loop::safe_stop::SafeStop;
 use core::future::{poll_fn, Future};
 use core::pin::pin;
 use core::task::Poll;
 use core::time::Duration;
-use feagi_basis::parallelism::block_on_thread;
-use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelReceiver;
-use feagi_basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelReceiveError;
-use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfiguration;
-use feagi_io_units::{AreaCoder, BooleanLayout, CoderError, CoderRule, Frames, Column, CorticalUnitSpawnRequest, GazeLayout, GazeState, Joint, JointScratch, MotorUnit, PictureLayout, PointerLayout, PointerState, PoseLayout, ServoLayout, ServoState, SlidersLayout, SlidersState, SpectrumColumn, SpectrumLayout, Unit, UnitCoder};
+use crate::basis::parallelism::block_on_thread;
+use crate::basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelReceiver;
+use crate::basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelReceiveError;
+use crate::feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfiguration;
+use crate::feagi_io_units::{AreaCoder, BooleanLayout, CoderError, CoderRule, Frames, Column, CorticalUnitSpawnRequest, GazeLayout, GazeState, Joint, JointScratch, MotorUnit, PictureLayout, PointerLayout, PointerState, PoseLayout, ServoLayout, ServoState, SlidersLayout, SlidersState, SpectrumColumn, SpectrumLayout, Unit, UnitCoder};
 use motors::{GridMotor, MotorArea, PercentageMotor};
 use sensors::{SensorArea, SensorLayout};
 use state::AgentState;
@@ -856,11 +856,11 @@ impl FeagiAgent {
 mod tests {
     use super::*;
     use core::task::{Context, Waker};
-    use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelTransmitter;
-    use feagi_basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
-    use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
-    use feagi_interop::transport::zenoh::zenoh_worker_requests::{ZenohItem, ZenohSample};
-    use feagi_io_units::{MotorUnit, SensorUnit};
+    use crate::basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelTransmitter;
+    use crate::basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
+    use crate::feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
+    use crate::feagi_interop::transport::zenoh::zenoh_worker_requests::{ZenohItem, ZenohSample};
+    use crate::feagi_io_units::{MotorUnit, SensorUnit};
 
     #[test]
     fn a_death_in_a_burst_that_a_pause_covers_is_said_with_the_next() {

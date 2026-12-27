@@ -5,10 +5,10 @@ pub mod voxel_multiplier;
 
 use super::neuron_block::NeuronMask;
 use super::potential_loops::PotentialLoops;
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
-use feagi_basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
-use feagi_basis::prelude::QuantizedDecimalUnwrappedTrait;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
+use crate::basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
+use crate::basis::prelude::QuantizedDecimalUnwrappedTrait;
 
 /// Marker type the rules of each synapse model are implemented on. `Kind` is the `SM*QuantDefinition` of the model
 pub struct S3SynapseDynamics<FIQ: FeagiIndexQuantization, Kind>(core::marker::PhantomData<(FIQ, Kind)>);

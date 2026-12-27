@@ -2,9 +2,9 @@
 //! what fires, in bursts that the test runs one by one
 
 use super::*;
-use crate::data::containers::modulator::ModulatorListError;
-use crate::data::genomes::designer::regions::{DeleteBrainRegionAndMembersError, MemberRelocation, RegionMember};
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
+use crate::feagi_genome::data::containers::modulator::ModulatorListError;
+use crate::feagi_genome::data::genomes::designer::regions::{DeleteBrainRegionAndMembersError, MemberRelocation, RegionMember};
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
 
 type EditError = EditModulatorError<F>;
 

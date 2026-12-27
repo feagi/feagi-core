@@ -1,23 +1,23 @@
 //! Adding a stored genome to the running brain
 
 use super::*;
-use crate::basis::brain_region_ports::{PortKind, PortSignal, PortSignalSource, RegionPorts};
-use crate::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
-use crate::basis::cortical_area::sensor::unit_area::CSTSensorUnitArea;
-use crate::basis::cortical_area::CorticalSubTypeNM;
-use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::UserDefinedConnectivityRuleID;
-use crate::basis::modulator::ModulatorID;
-use crate::data::containers::{GenomeObjectCoordinate2D, GenomeObjectCoordinate3D};
-use crate::data::genomes::addition::{prepare_addition, AdditionReport};
-use crate::data::genomes::addition::{AdditionError, AdditionRequest};
-use crate::data::genomes::designer::add_block::AddBlockError;
-use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
-use feagi_connectome::connectome_basis::modulation::{ModulatorKind, ModulatorSettings, ModulatorStrength, ModulatorTiming};
-use feagi_connectome::connectome_basis::neuron_layout::{CorticalLayoutContextEnum, NeuronLayoutParameters};
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::single_voxel_map::{
+use crate::feagi_genome::basis::brain_region_ports::{PortKind, PortSignal, PortSignalSource, RegionPorts};
+use crate::feagi_genome::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
+use crate::feagi_genome::basis::cortical_area::sensor::unit_area::CSTSensorUnitArea;
+use crate::feagi_genome::basis::cortical_area::CorticalSubTypeNM;
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::UserDefinedConnectivityRuleID;
+use crate::feagi_genome::basis::modulator::ModulatorID;
+use crate::feagi_genome::data::containers::{GenomeObjectCoordinate2D, GenomeObjectCoordinate3D};
+use crate::feagi_genome::data::genomes::addition::{prepare_addition, AdditionReport};
+use crate::feagi_genome::data::genomes::addition::{AdditionError, AdditionRequest};
+use crate::feagi_genome::data::genomes::designer::add_block::AddBlockError;
+use crate::basis::voxels::CorticalAreaVoxelCoordinates;
+use crate::feagi_connectome::connectome_basis::modulation::{ModulatorKind, ModulatorSettings, ModulatorStrength, ModulatorTiming};
+use crate::feagi_connectome::connectome_basis::neuron_layout::{CorticalLayoutContextEnum, NeuronLayoutParameters};
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::single_voxel_map::{
     ConnectivityRuleMapperSingleVoxelMap, ConnectivityRuleSingleVoxelMapParameters,
 };
-use feagi_io_units::{AreaCoding, Frames, Placement, SensorUnit, UnitArea, UnitAreaRole, ValueCount};
+use crate::feagi_io_units::{AreaCoding, Frames, Placement, SensorUnit, UnitArea, UnitAreaRole, ValueCount};
 use std::collections::BTreeSet;
 
 fn named(name: &str) -> GenomeObjectMetadata {

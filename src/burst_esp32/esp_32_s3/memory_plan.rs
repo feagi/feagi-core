@@ -7,9 +7,9 @@ use super::connectome::{
 use super::memory_sizes::S3MemorySizes;
 use super::neuron_block::NeuronMask;
 use super::neuron_model_dynamics::InverseOutgoingConnectionCount;
-use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-use connectome_basis::quantization_levels::{FeagiIndexQuantization, FeagiIndexQuantizationLow};
+use crate::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use crate::connectome_basis::quantization_levels::{FeagiIndexQuantization, FeagiIndexQuantizationLow};
 use core::cmp::Reverse;
 
 /// Goes up when the bytes or the alignment of an item change, or how [`S3MemoryPlan::new`] decides. A program says which one it follows, so

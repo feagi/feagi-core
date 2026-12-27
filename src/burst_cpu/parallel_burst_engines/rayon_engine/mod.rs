@@ -92,15 +92,15 @@ mod learned_mapping_edits_tests;
 #[cfg(all(test, feature = "allow-reshape-edits"))]
 mod learned_pieces_tests;
 
-use burst_basis::burst_engine::BurstEngine;
-use burst_basis::connectome_editing::{ConnectomeEditHandler, ConnectomeEditStep};
-use burst_basis::multi_engine::BurstEngineIndex;
-use burst_basis::visualization::{BurstEngineVisualizationSupport, BurstEngineVisualizationWriter};
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelTransmitError;
-use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
-use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
-use crate::shared_structs::SeededRandom;
+use crate::burst_basis::burst_engine::BurstEngine;
+use crate::burst_basis::connectome_editing::{ConnectomeEditHandler, ConnectomeEditStep};
+use crate::burst_basis::multi_engine::BurstEngineIndex;
+use crate::burst_basis::visualization::{BurstEngineVisualizationSupport, BurstEngineVisualizationWriter};
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelTransmitError;
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
+use crate::burst_cpu::shared_structs::SeededRandom;
 
 
 pub struct CPURayonBurstEngine<FIQ: FeagiIndexQuantization, VIS: BurstEngineVisualizationSupport> {

@@ -1,6 +1,6 @@
 //! The types of a table entry for a unit.
 
-use crate::coding::{AreaCoding, Frames, Placement, PoseSchema, ValueCount};
+use crate::feagi_io_units::coding::{AreaCoding, Frames, Placement, PoseSchema, ValueCount};
 
 /// Which frames a unit accepts.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -167,7 +167,7 @@ impl CodingRule {
 }
 
 /// A percentage coding that follows the frames of the request.
-pub(crate) const fn percentage(values: ValueCount, signed: SignRule) -> CodingRule {
+pub(in crate::feagi_io_units) const fn percentage(values: ValueCount, signed: SignRule) -> CodingRule {
     CodingRule::Percentage {
         values,
         signed,
@@ -176,7 +176,7 @@ pub(crate) const fn percentage(values: ValueCount, signed: SignRule) -> CodingRu
 }
 
 /// An area with any width within the limits, named by number.
-pub(crate) const fn area(
+pub(in crate::feagi_io_units) const fn area(
     coding: CodingRule,
     position: [i32; 3],
     size_default: [u32; 3],
@@ -226,7 +226,7 @@ impl AreaDefinition {
 }
 
 /// A variant without a place of its own.
-pub(crate) const fn variant(frames: Frames, width: u32) -> AreaVariant {
+pub(in crate::feagi_io_units) const fn variant(frames: Frames, width: u32) -> AreaVariant {
     AreaVariant {
         frames,
         width,
@@ -235,7 +235,7 @@ pub(crate) const fn variant(frames: Frames, width: u32) -> AreaVariant {
 }
 
 /// A variant with a place and name of its own.
-pub(crate) const fn variant_at(frames: Frames, width: u32, x: i32, name: &'static str) -> AreaVariant {
+pub(in crate::feagi_io_units) const fn variant_at(frames: Frames, width: u32, x: i32, name: &'static str) -> AreaVariant {
     AreaVariant {
         frames,
         width,

@@ -1,17 +1,17 @@
 //! Puts the neurons of one area to rest: charges, model state, one-burst marks and what is on its way to them. Weights, spike trains and
 //! whatever a neuron or its area measured stay. Everything between bursts
 
-use crate::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
-use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
-use crate::parallel_burst_engines::rayon_engine::connectome::{with_neuron_model, RayonConnectome, RayonInputSlotQuant, RayonNeuronModel};
-use burst_basis::connectome_editing::{
+use crate::burst_cpu::neuron_model_dynamics::{CPUParallelNeuronDynamics, NeuronCPUParallelDynamics};
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::connectome::{with_neuron_model, RayonConnectome, RayonInputSlotQuant, RayonNeuronModel};
+use crate::burst_basis::connectome_editing::{
     ConnectomeEditAreaReset, ConnectomeEditError, ConnectomeEditHandler, ConnectomeEditResultantAreaReset, ConnectomeEditStep,
 };
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use connectome_basis::neuron_models::neuron_models::NMKind;
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_basis::neurons::CorticalAreaNeuronPotential;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use crate::connectome_basis::neuron_models::neuron_models::NMKind;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::basis::neurons::CorticalAreaNeuronPotential;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
 
 impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditAreaReset<FIQ>, RayonConnectome<FIQ>> for RayonConnectomeAllocator<FIQ> {
     async fn handle_edit(

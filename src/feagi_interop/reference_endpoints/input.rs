@@ -1,7 +1,7 @@
 //! Input: sensory input sources, vision configuration, and a runtime tap of sensory input.
 //! Converted from the old `input` endpoints (`/v1/input/*`).
 
-use feagi_basis::feagi_basis_proc_common::define_request_message_category;
+use crate::basis::feagi_basis_proc_common::define_request_message_category;
 
 /// Single voxel sample in a sensory area.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]

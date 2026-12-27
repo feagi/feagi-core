@@ -2,7 +2,7 @@
 //! readers go on finding them, with what this FEAGI does not have marked as not enabled
 
 use crate::runtimes::brain_server::request_network::ReadConnectionInfoFeagiRequestMessageResponse;
-use feagi_interop::transport::zenoh::zenoh_reached_at::ZenohReachedAt;
+use crate::feagi_interop::transport::zenoh::zenoh_reached_at::ZenohReachedAt;
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -42,7 +42,7 @@ struct StreamStatus {
 }
 
 #[cfg(feature = "rest_swagger_ui")]
-const API_DOCUMENTATION_PATH: Option<&str> = Some(feagi_interop::transport::rest::server::server_basis::SWAGGER_HTML_PATH);
+const API_DOCUMENTATION_PATH: Option<&str> = Some(crate::feagi_interop::transport::rest::server::server_basis::SWAGGER_HTML_PATH);
 #[cfg(not(feature = "rest_swagger_ui"))]
 const API_DOCUMENTATION_PATH: Option<&str> = None;
 

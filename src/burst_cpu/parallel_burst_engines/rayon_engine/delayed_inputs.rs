@@ -2,14 +2,14 @@
 //! written only by that neuron. Each area keeps which place is the current burst; nothing depends on a burst count.
 
 use super::connectome::{RayonDataNeuronInputSlotsCollection, RayonInputSlotQuant};
-use crate::shared_structs::{NeuronInputSlotIndex, NeuronInputSlots};
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-use feagi_basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
-use feagi_basis::create_wrapped_quantized_unsigned_integer;
-use feagi_basis::neurons::CorticalAreaNeuronPotential;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_basis::quantization::quantizable::DecimalQuantizationLevel;
+use crate::burst_cpu::shared_structs::{NeuronInputSlotIndex, NeuronInputSlots};
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use crate::basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
+use crate::basis::create_wrapped_quantized_unsigned_integer;
+use crate::basis::neurons::CorticalAreaNeuronPotential;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::basis::quantization::quantizable::DecimalQuantizationLevel;
 
 create_wrapped_quantized_unsigned_integer!(
     /// Index of an area within those with delayed inputs

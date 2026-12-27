@@ -1,15 +1,15 @@
 //! Brain regions: hierarchical groupings of cortical areas (and child regions), with their
 //! layout coordinates and IO designations. Converted from the old `region` endpoints.
 
-use crate::basis::error_words::ErrorWords;
-use crate::basis::brain_region_ports::PortSizes;
-use feagi_basis::feagi_basis_proc_common::define_request_message_category;
+use crate::feagi_genome::basis::error_words::ErrorWords;
+use crate::feagi_genome::basis::brain_region_ports::PortSizes;
+use crate::basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::{BTreeMap, HashMap};
-use crate::basis::brain_region_ports::PortKind;
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
-use feagi_io_units::{Frames, Placement};
+use crate::feagi_genome::basis::brain_region_ports::PortKind;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
+use crate::feagi_io_units::{Frames, Placement};
 use super::cortical_area::ModulatorsWithoutDriver;
-use crate::genome_worker::genome_server::requests::unread::{Unread, UnknownKeys};
+use crate::feagi_genome::genome_worker::genome_server::requests::unread::{Unread, UnknownKeys};
 
 /// Summary of one brain region and its members, as listed by `RegionsMembers`
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -416,7 +416,7 @@ pub enum EditRegionError {
     ConnectomeEditFailed,
 }
 
-impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditRegionError {
+impl crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditRegionError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
 }
 
@@ -429,7 +429,7 @@ pub enum ReadRegionFeagiRequestMessageError {
     NotImplemented,
 }
 
-impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for ReadRegionFeagiRequestMessageError {
+impl crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for ReadRegionFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
 }
 

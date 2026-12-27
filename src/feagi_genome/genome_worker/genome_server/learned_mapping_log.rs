@@ -1,33 +1,33 @@
 //! Warns once for each learned mapping that ran full, querying the engine only when its count changes, never inside a burst.
 
-use crate::basis::cortical_mapping::learned_mapping::CorticalMappingLearnedMappingIdentifier;
-use crate::data::genomes::designer::GenomeDesigner;
-use feagi_basis::feagi_warn;
-use feagi_basis::observability::component;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_genome::basis::cortical_mapping::learned_mapping::CorticalMappingLearnedMappingIdentifier;
+use crate::feagi_genome::data::genomes::designer::GenomeDesigner;
+use crate::basis::feagi_warn;
+use crate::basis::observability::component;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use std::collections::HashSet;
 
 /// A learned mapping that ran full, as the log names it
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct FullLearnedMapping {
-    pub(crate) source_name: String,
-    pub(crate) destination_name: String,
+pub(in crate::feagi_genome) struct FullLearnedMapping {
+    pub(in crate::feagi_genome) source_name: String,
+    pub(in crate::feagi_genome) destination_name: String,
     /// The most links it holds
-    pub(crate) most_links: u32,
+    pub(in crate::feagi_genome) most_links: u32,
 }
 
 /// What the genome manager remembers of the learned mappings it has named
 #[derive(Debug, Default)]
-pub(crate) struct LearnedMappingLog {
+pub(in crate::feagi_genome) struct LearnedMappingLog {
     /// How many mappings were ever full in the newest metrics at the last look, which is none for a brain that was just loaded
-    pub(crate) last_filled: u32,
+    pub(in crate::feagi_genome) last_filled: u32,
     /// The mappings that were named. Once per mapping while the brain is loaded: one that is removed and made again is new
-    pub(crate) named: HashSet<CorticalMappingLearnedMappingIdentifier>,
+    pub(in crate::feagi_genome) named: HashSet<CorticalMappingLearnedMappingIdentifier>,
 }
 
 impl LearnedMappingLog {
     /// Call on every genome manager pass with `learned_mappings_filled`; warns once per newly full mapping and returns those.
-    pub(crate) async fn look<FIQ: FeagiIndexQuantization>(
+    pub(in crate::feagi_genome) async fn look<FIQ: FeagiIndexQuantization>(
         &mut self,
         filled: Option<u32>,
         designer: &mut GenomeDesigner<FIQ>,

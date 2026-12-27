@@ -3,21 +3,21 @@
 
 use super::area_removal_tests::detach;
 use super::plastic_synapses_tests::{add_area, add_mapping, add_plastic_mapping_by, all_to_all, burst_index_before_end, fire, new_engine, run_burst, Area, Engine, Fiq};
-use burst_basis::burst_engine::BurstEngine;
-use burst_basis::connectome_reshaping::{ConnectomeReshapeStepCorticalAreaRemove, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd};
-use connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow};
-use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{
+use crate::burst_basis::burst_engine::BurstEngine;
+use crate::burst_basis::connectome_reshaping::{ConnectomeReshapeStepCorticalAreaRemove, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd};
+use crate::connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{
     SMV2VMultiplierDataAxonBundleProperties, SMV2VMultiplierQuantEnum, V2VMultiplier,
 };
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{PlasticityMode, SMV2VPlasticDataAxonBundleProperties};
-use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::{
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{PlasticityMode, SMV2VPlasticDataAxonBundleProperties};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::{
     VoxelToVoxelSynaptogenesisGenerator, VoxelToVoxelSynaptogenesisGeneratorParameters,
 };
-use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
-use feagi_basis::parallelism::block_on_thread;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
+use crate::basis::parallelism::block_on_thread;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
 
 fn delay(bursts: usize) -> SynapticDelay {
     SynapticDelay::new(bursts as u8).unwrap()

@@ -1,8 +1,8 @@
 //! The genome as a file: what a file needs beside the messages of the genome category. A genome file is binary, while the
 //! `Download` of that category is declared to carry the genome as a JSON value
 
-use feagi_basis::feagi_basis_proc_common::define_request_message_category;
-use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError;
+use crate::basis::feagi_basis_proc_common::define_request_message_category;
+use crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError;
 
 /// Why a file request wasn't carried out. In all cases but `EngineGone` the brain is as it was
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error, serde::Serialize, serde::Deserialize)]

@@ -5,8 +5,8 @@ use super::area_locks::Brain;
 use super::genome::connected_genome;
 use super::*;
 use core::num::NonZeroU16;
-use feagi_genome::basis::cortical_unit::MotorUnit;
-use feagi_agent_loop::agent::ValueShape;
+use crate::feagi_genome::basis::cortical_unit::MotorUnit;
+use crate::feagi_agent_loop::agent::ValueShape;
 use serde_json::json;
 
 const NUMBER_CLASSES: u32 = 19;

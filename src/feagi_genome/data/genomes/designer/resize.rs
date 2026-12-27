@@ -2,53 +2,53 @@
 
 use super::{GenomeConnectomeEditError, GenomeDesigner};
 use super::modulators::LeftOut;
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::basis::cortical_area::motor::CTMotorEnum;
-use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
-use crate::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
-use crate::basis::cortical_area::processing::CTProcessingEnum;
-use crate::basis::cortical_area::sensor::CTSensorEnum;
-use crate::basis::cortical_area::{CorticalSubType, CorticalTypedEnum, CorticalTypedGenerator};
-use crate::basis::cortical_mapping::learned_mapping::CorticalMappingLearnedMappingIdentifier;
-use crate::basis::cortical_mapping::memory_input::CorticalMappingMemoryInputIdentifier;
-use crate::basis::cortical_mapping::voxel_to_voxel::container::CorticalMappingEntryContainer;
-use crate::basis::cortical_mapping::voxel_to_voxel::{CorticalMappingVoxelToVoxelIdentifier, MappingEntryID};
-use crate::basis::cortical_unit::{request_of_area, RequestError, UnitArea};
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::feagi_genome::basis::cortical_area::motor::CTMotorEnum;
+use crate::feagi_genome::basis::cortical_area::processing::memory::CSTProcessingMemory;
+use crate::feagi_genome::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
+use crate::feagi_genome::basis::cortical_area::processing::CTProcessingEnum;
+use crate::feagi_genome::basis::cortical_area::sensor::CTSensorEnum;
+use crate::feagi_genome::basis::cortical_area::{CorticalSubType, CorticalTypedEnum, CorticalTypedGenerator};
+use crate::feagi_genome::basis::cortical_mapping::learned_mapping::CorticalMappingLearnedMappingIdentifier;
+use crate::feagi_genome::basis::cortical_mapping::memory_input::CorticalMappingMemoryInputIdentifier;
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::container::CorticalMappingEntryContainer;
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::{CorticalMappingVoxelToVoxelIdentifier, MappingEntryID};
+use crate::feagi_genome::basis::cortical_unit::{request_of_area, RequestError, UnitArea};
 use core::num::NonZeroU16;
-use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
-use feagi_basis::feagi_warn;
-use feagi_basis::neurons::{CorticalAreaNeuronCount, DimensionalCorticalAreaDimensions};
-use feagi_basis::observability::component;
-use feagi_basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
-use feagi_connectome::connectome_basis::neuron_layout::{CorticalLayoutContextEnum, NeuronLayoutParameters};
-use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::NMFeagiAdvancedQuantEnum;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::NMFeagiSimpleQuantEnum;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMEnum;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleMapperEnum, ConnectivityRuleMapperInitError};
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::{voxel_multiplier::SMV2VMultiplierQuantEnum, voxel_plastic::SMV2VPlasticQuantEnum, SMV2VData};
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisGeneratorTag;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
-use feagi_connectome::connectome_basis::visualization::CorticalAreaVisualizationContext;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::SynapseCount;
-use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{
+use crate::basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
+use crate::basis::feagi_warn;
+use crate::basis::neurons::{CorticalAreaNeuronCount, DimensionalCorticalAreaDimensions};
+use crate::basis::observability::component;
+use crate::basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use crate::feagi_connectome::connectome_basis::neuron_layout::{CorticalLayoutContextEnum, NeuronLayoutParameters};
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_advanced::quantizations::NMFeagiAdvancedQuantEnum;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::NMFeagiSimpleQuantEnum;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::NMEnum;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleMapperEnum, ConnectivityRuleMapperInitError};
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::{voxel_multiplier::SMV2VMultiplierQuantEnum, voxel_plastic::SMV2VPlasticQuantEnum, SMV2VData};
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisGeneratorTag;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
+use crate::feagi_connectome::connectome_basis::visualization::CorticalAreaVisualizationContext;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::SynapseCount;
+use crate::feagi_connectome::connectome_burst::burst_basis::connectome_editing::{
     ConnectomeEditCorticalAreaProperties, ConnectomeEditLearningSwitch, ConnectomeEditResultantEnum, LearnedMappingReport,
     LearningTarget,
 };
-use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
+use crate::feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
     AreaRoom, ConnectomeReshapeStepCheckRoom, ConnectomeReshapeStepCorticalAreaResize, ConnectomeReshapeStepMemoryTemporalDepthSet, ConnectomeReshapeStepResultantEnum,
     ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
 };
-use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMCorticalPropertiesTag;
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMCorticalPropertiesTag;
 
 /// The most memory areas that a resize, or a new temporal depth, may have forget. It bounds how long bursting stands still
-pub(crate) const MOST_AREAS_PER_RESIZE: usize = 32;
+pub(in crate::feagi_genome) const MOST_AREAS_PER_RESIZE: usize = 32;
 
 /// The most areas one resize takes: the area and its twins. The engine resizes one per step, so this only bounds how long bursting
 /// stands still. The number is that of the memory areas that can forget, as one reply names both
@@ -57,7 +57,7 @@ const MOST_AREAS_RESIZED_TOGETHER: usize = MOST_AREAS_PER_RESIZE;
 /// What an edit does with memories that can't stay. For a resize, those of the memory areas that watch an area it resizes, as they name its
 /// neurons by place. For a new temporal depth, those of the memory area itself, as none would be recognised again
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ResizeMemories {
+pub(in crate::feagi_genome) enum ResizeMemories {
     /// Refuse the edit
     Refuse,
     /// Forget every memory of those areas, and of the memory areas that watch them in turn, with everything learned at either end of them
@@ -66,13 +66,13 @@ pub(crate) enum ResizeMemories {
 
 /// The dimensions of an area with a single neuron per voxel. None if any are zero, or if there would be more neurons than can be
 /// indexed
-pub(crate) fn voxel_dimensions<FIQ: FeagiIndexQuantization>([x, y, z]: [u32; 3]) -> Option<DimensionalCorticalAreaDimensions<FIQ::NeuronIndexCountQuant>> {
+pub(in crate::feagi_genome) fn voxel_dimensions<FIQ: FeagiIndexQuantization>([x, y, z]: [u32; 3]) -> Option<DimensionalCorticalAreaDimensions<FIQ::NeuronIndexCountQuant>> {
     NeuronLayoutVoxel::<FIQ>::checked_dimensions([x, y, z, 1]).ok()
 }
 
 /// Why a cortical area could not be resized. Each, except `Connectome`, `TakenBack` and `NotTakenBack`, is found before anything is changed
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum ResizeCorticalAreaError<FIQ: FeagiIndexQuantization> {
+pub(in crate::feagi_genome) enum ResizeCorticalAreaError<FIQ: FeagiIndexQuantization> {
     #[error("Cortical area of ID {0} does not exist")]
     CorticalAreaNotFound(CorticalIdentifier),
     #[error("Cortical area {0} is a core area")]
@@ -130,7 +130,7 @@ impl<FIQ: FeagiIndexQuantization> From<GenomeConnectomeEditError<FIQ>> for Resiz
 
 /// What resizing an area comes to
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ResizeNeeded {
+pub(in crate::feagi_genome) enum ResizeNeeded {
     /// The area is as asked for
     Nothing,
     /// It has the size, shared by another number of channels, which only the genome knows of
@@ -141,7 +141,7 @@ pub(crate) enum ResizeNeeded {
 
 /// A memory area that forgets if an area is resized, or if a memory area gets another temporal depth
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ForgettingMemoryArea {
+pub(in crate::feagi_genome) struct ForgettingMemoryArea {
     pub memory: CorticalIdentifier,
     /// The twin it has of the area, or of another twin of it
     pub twin: Option<CorticalIdentifier>,
@@ -151,16 +151,16 @@ pub(crate) struct ForgettingMemoryArea {
 
 /// What was done along with the resize of an area that feeds memory areas. Empty for any other
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct ResizedForMemories {
+pub(in crate::feagi_genome) struct ResizedForMemories {
     /// The twins of the area, which got its size
-    pub(crate) twins: Vec<CorticalIdentifier>,
+    pub(in crate::feagi_genome) twins: Vec<CorticalIdentifier>,
     /// The memory areas that forgot, and how many memories each held
-    pub(crate) forgotten: Vec<(CorticalIdentifier, u32)>,
+    pub(in crate::feagi_genome) forgotten: Vec<(CorticalIdentifier, u32)>,
 }
 
 impl ResizedForMemories {
     /// Takes in what another resize did. An area that forgot for both is there once, with all it forgot, and so is a twin
-    pub(crate) fn add(&mut self, other: Self) {
+    pub(in crate::feagi_genome) fn add(&mut self, other: Self) {
         for (memory, memories) in other.forgotten {
             match self.forgotten.iter_mut().find(|(known, _)| *known == memory) {
                 Some((_, sum)) => *sum = sum.saturating_add(memories),
@@ -222,7 +222,7 @@ struct Resize<FIQ: FeagiIndexQuantization> {
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// Checks a resize without changes; an unchanged request is fine. `channels` is for unit areas only and shares the width evenly.
     /// Forbidden forgetting (`memories`) is the last thing refused.
-    pub(crate) fn check_resize(
+    pub(in crate::feagi_genome) fn check_resize(
         &self,
         id: &CorticalIdentifier,
         dimensions: [u32; 3],
@@ -316,7 +316,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// The memory areas that forget if the area is resized, those that watch the area itself first
-    pub(crate) fn memories_forgotten_with(&self, id: &CorticalIdentifier) -> Vec<ForgettingMemoryArea> {
+    pub(in crate::feagi_genome) fn memories_forgotten_with(&self, id: &CorticalIdentifier) -> Vec<ForgettingMemoryArea> {
         let resized = self.areas_resized_with(id);
         let twin_of = |memory: &CorticalIdentifier| {
             let twin_from = |source: &CorticalIdentifier| self.memory_inputs.get(&CorticalMappingMemoryInputIdentifier { source: *source, memory: *memory })?.twin;
@@ -333,7 +333,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// The memory areas that forget if this one gets another temporal depth: itself first, then those that learned from it, in turn
-    pub(crate) fn memories_forgotten_with_depth(&self, id: &CorticalIdentifier) -> Vec<ForgettingMemoryArea> {
+    pub(in crate::feagi_genome) fn memories_forgotten_with_depth(&self, id: &CorticalIdentifier) -> Vec<ForgettingMemoryArea> {
         let watches_it = |memory: &CorticalIdentifier| self.memory_inputs.contains_key(&CorticalMappingMemoryInputIdentifier { source: *id, memory: *memory });
         let mut forgetting: Vec<ForgettingMemoryArea> = self
             .with_watching(vec![*id])
@@ -367,7 +367,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// Resizes an area: takes off what is attached to it and its twins, replaces their neurons, and adds it all again. What their mappings
     /// learned is lost. `properties` apply with the new neurons. The genome is unchanged on an error
-    pub(crate) async fn resize_cortical_area(
+    pub(in crate::feagi_genome) async fn resize_cortical_area(
         &mut self,
         id: &CorticalIdentifier,
         dimensions: [u32; 3],
@@ -814,9 +814,9 @@ fn mapper_of<FIQ: FeagiIndexQuantization>(synapse: &SMV2VData<SMVoxelToVoxelSyna
 /// The neurogenesis of an area with another layout, and the settings it has. None if it is not of a kind that can have one
 fn resized_neurogenesis<FIQ: FeagiIndexQuantization>(current: &CorticalTypedGenerator<FIQ>, new_layout: &NeuronLayoutVoxel<FIQ>) -> Option<CorticalTypedGenerator<FIQ>> {
     let mut resized = current.clone();
-    use crate::basis::cortical_area::motor::unit_area::CSTMotorUnitAreaNMEnum as MotorModels;
-    use crate::basis::cortical_area::processing::interconnect::CSTProcessingInterconnectNMEnum as Models;
-    use crate::basis::cortical_area::sensor::unit_area::CSTSensorUnitAreaNMEnum as SensorModels;
+    use crate::feagi_genome::basis::cortical_area::motor::unit_area::CSTMotorUnitAreaNMEnum as MotorModels;
+    use crate::feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnectNMEnum as Models;
+    use crate::feagi_genome::basis::cortical_area::sensor::unit_area::CSTSensorUnitAreaNMEnum as SensorModels;
     let layout = match &mut resized {
         CorticalTypedEnum::Processing(CTProcessingEnum::Interconnect(neurogenesis)) => match neurogenesis {
             Models::FeagiAdvanced(NMFeagiAdvancedQuantEnum::Standard32Bit(generator)) => &mut generator.neuron_layout,

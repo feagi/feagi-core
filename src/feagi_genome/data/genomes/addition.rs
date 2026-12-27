@@ -1,41 +1,41 @@
 //! Making a stored genome (a block) fit a running one: renaming, filtering and moving. No engine is asked anything
 
-use crate::basis::brain_region::BrainRegionID;
-use crate::basis::brain_region_ports::RegionPorts;
-use crate::basis::brain_region_ports::PortSizes;
-use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
-use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierParseError};
-use crate::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
-use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
-use crate::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
-use crate::basis::cortical_area::CorticalSubType;
-use crate::basis::cortical_mapping::learned_mapping::{CorticalMappingLearnedMapping, CorticalMappingLearnedMappingIdentifier};
-use crate::basis::cortical_mapping::memory_input::{CorticalMappingMemoryInput, CorticalMappingMemoryInputIdentifier};
-use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{
+use crate::feagi_genome::basis::brain_region::BrainRegionID;
+use crate::feagi_genome::basis::brain_region_ports::RegionPorts;
+use crate::feagi_genome::basis::brain_region_ports::PortSizes;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierParseError};
+use crate::feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
+use crate::feagi_genome::basis::cortical_area::processing::memory::CSTProcessingMemory;
+use crate::feagi_genome::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
+use crate::feagi_genome::basis::cortical_area::CorticalSubType;
+use crate::feagi_genome::basis::cortical_mapping::learned_mapping::{CorticalMappingLearnedMapping, CorticalMappingLearnedMappingIdentifier};
+use crate::feagi_genome::basis::cortical_mapping::memory_input::{CorticalMappingMemoryInput, CorticalMappingMemoryInputIdentifier};
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{
     ConnectivityRuleIdentifier, ConnectivityRuleMappingContainerEnum, UserDefinedConnectivityRuleID,
 };
-use crate::basis::cortical_mapping::voxel_to_voxel::container::{CorticalMappingEntryContainer, CorticalMappingVoxelToVoxelContainer};
-use crate::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelIdentifier;
-use crate::basis::modulator::ModulatorID;
-use crate::data::containers::brain_region::{BrainRegionContainer, BrainRegionHierarchyContextInner};
-use crate::data::containers::cortical_area::CorticalAreaContainer;
-use crate::data::containers::modulator::{acts_on_mappings, check_modulator_list, ModulatorContainer, ModulatorListError};
-use crate::data::containers::{GenomeObjectCoordinate3D, GenomeObjectMetadata, GenomeObjectPositioning};
-use crate::data::genomes::designer::{free_position, remake_synapses, InsertParts};
-use crate::data::genomes::genome_builder::{is_same_layout, modulator_kinds_of_area};
-use crate::data::genomes::storage::sealed::GenesisDensityGeneratorOnly;
-use crate::data::genomes::storage::{GenomeStorage, GenomeStorageLite};
-use feagi_basis::feagi_warn;
-use feagi_basis::observability::component;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_connectome::connectome_basis::modulation::ModulatorKind;
-use feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMEnum;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisGeneratorTag;
-use feagi_io_units::UnitArea;
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::container::{CorticalMappingEntryContainer, CorticalMappingVoxelToVoxelContainer};
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelIdentifier;
+use crate::feagi_genome::basis::modulator::ModulatorID;
+use crate::feagi_genome::data::containers::brain_region::{BrainRegionContainer, BrainRegionHierarchyContextInner};
+use crate::feagi_genome::data::containers::cortical_area::CorticalAreaContainer;
+use crate::feagi_genome::data::containers::modulator::{acts_on_mappings, check_modulator_list, ModulatorContainer, ModulatorListError};
+use crate::feagi_genome::data::containers::{GenomeObjectCoordinate3D, GenomeObjectMetadata, GenomeObjectPositioning};
+use crate::feagi_genome::data::genomes::designer::{free_position, remake_synapses, InsertParts};
+use crate::feagi_genome::data::genomes::genome_builder::{is_same_layout, modulator_kinds_of_area};
+use crate::feagi_genome::data::genomes::storage::sealed::GenesisDensityGeneratorOnly;
+use crate::feagi_genome::data::genomes::storage::{GenomeStorage, GenomeStorageLite};
+use crate::basis::feagi_warn;
+use crate::basis::observability::component;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::feagi_connectome::connectome_basis::modulation::ModulatorKind;
+use crate::feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::NMEnum;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisGeneratorTag;
+use crate::feagi_io_units::UnitArea;
 use std::collections::{HashMap, HashSet};
 
 type Area<FIQ> = CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>;
@@ -48,7 +48,7 @@ type Rules<FIQ> = HashMap<ConnectivityRuleIdentifier, ConnectivityRuleMappingCon
 /// Where and how a block is added: the title names the new region, the origin is its position, and a block cut from this brain uses its
 /// modulators
 #[derive(Debug, Clone)]
-pub(crate) struct AdditionRequest {
+pub(in crate::feagi_genome) struct AdditionRequest {
     pub title: String,
     pub origin: GenomeObjectCoordinate3D,
     pub parent_region: BrainRegionID,
@@ -57,13 +57,13 @@ pub(crate) struct AdditionRequest {
 }
 
 /// What preparing needs to know of an area of the running genome
-pub(crate) struct RunningArea<FIQ: FeagiIndexQuantization> {
+pub(in crate::feagi_genome) struct RunningArea<FIQ: FeagiIndexQuantization> {
     pub unit_area: Option<UnitArea>,
     pub layout: CorticalLayoutContextEnum<FIQ>,
 }
 
 /// What preparing needs to know of the running genome
-pub(crate) struct RunningGenome<'a, FIQ: FeagiIndexQuantization> {
+pub(in crate::feagi_genome) struct RunningGenome<'a, FIQ: FeagiIndexQuantization> {
     pub root: BrainRegionID,
     pub inner_regions: HashSet<BrainRegionID>,
     pub areas: HashMap<CorticalIdentifier, RunningArea<FIQ>>,
@@ -75,7 +75,7 @@ pub(crate) struct RunningGenome<'a, FIQ: FeagiIndexQuantization> {
 /// What an addition brings. A connection is a pair of areas, counted once whatever connects them. Used areas are those the brain had,
 /// without drivers of modulators
 #[derive(Debug, Default)]
-pub(crate) struct AdditionReport {
+pub(in crate::feagi_genome) struct AdditionReport {
     pub added_areas: Vec<CorticalIdentifier>,
     pub areas_of_block: usize,
     pub new_area_ids: Vec<CorticalIdentifier>,
@@ -93,7 +93,7 @@ pub(crate) struct AdditionReport {
 
 /// Why a block can't be added. All are found before anything changes
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum AdditionError {
+pub(in crate::feagi_genome) enum AdditionError {
     #[error("Brain region {0} is not in this genome")]
     UnknownParent(BrainRegionID),
     #[error("Brain region {0} is in this genome already")]
@@ -153,7 +153,7 @@ impl Modulators {
 }
 
 /// Makes the block fit the running genome. Its refresh rate and the ports of its root are not taken over
-pub(crate) fn prepare_addition<FIQ: FeagiIndexQuantization>(
+pub(in crate::feagi_genome) fn prepare_addition<FIQ: FeagiIndexQuantization>(
     block: GenomeStorageLite<FIQ>,
     running: &RunningGenome<'_, FIQ>,
     request: &AdditionRequest,
@@ -364,7 +364,7 @@ pub(crate) fn prepare_addition<FIQ: FeagiIndexQuantization>(
 
 impl<FIQ: FeagiIndexQuantization> GenomeStorageLite<FIQ> {
     /// The port areas of the region that becomes the new one when this block is added
-    pub(crate) fn port_sizes(&self) -> PortSizes {
+    pub(in crate::feagi_genome) fn port_sizes(&self) -> PortSizes {
         let root = *self.root_brain_region.get_root_id();
         let mut below_root = self.inner_brain_regions.values().filter(|region| region.hierarchy.parent_region == root);
         // More than one region gets a new one above them, which has no ports

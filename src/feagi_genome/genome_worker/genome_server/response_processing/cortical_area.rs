@@ -1,61 +1,61 @@
-use crate::basis::brain_region::BrainRegionID;
-use crate::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
-use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
-use crate::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
-use crate::basis::modulator::ModulatorID;
-use crate::data::containers::modulator::ModulatorListError;
-use crate::data::genomes::genome_builder::has_no_timing_of_its_own;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
-use crate::basis::cortical_area::processing::memory::MEMORIES_OF_AN_UNCAPPED_AREA;
-use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM, CorticalTypedSpawningRequest};
-use crate::basis::cortical_unit::{choices_of_unit, AreaCoding, CorticalUnitSpawnRequest, Frames, Placement, SensorUnit, Unit, UnitArea, UnitAreaRole};
-use crate::data::genomes::designer::{
+use crate::feagi_genome::basis::brain_region::BrainRegionID;
+use crate::feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
+use crate::feagi_genome::basis::cortical_area::processing::memory::CSTProcessingMemory;
+use crate::feagi_genome::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
+use crate::feagi_genome::basis::modulator::ModulatorID;
+use crate::feagi_genome::data::containers::modulator::ModulatorListError;
+use crate::feagi_genome::data::genomes::genome_builder::has_no_timing_of_its_own;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
+use crate::feagi_genome::basis::cortical_area::processing::memory::MEMORIES_OF_AN_UNCAPPED_AREA;
+use crate::feagi_genome::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM, CorticalTypedSpawningRequest};
+use crate::feagi_genome::basis::cortical_unit::{choices_of_unit, AreaCoding, CorticalUnitSpawnRequest, Frames, Placement, SensorUnit, Unit, UnitArea, UnitAreaRole};
+use crate::feagi_genome::data::genomes::designer::{
     free_position, voxel_dimensions, CloneCorticalAreaError, CreateCorticalAreaError, CreateCorticalUnitError, CreateMemoryInputError, DeleteCorticalAreasError, EditModulatorError, ForgettingMemoryArea, GenomeConnectomeEditError, GenomeDesigner, ModulatorUser, MoveGroupsError, NewUnitPlace, ReplaceMappingError, ResizeCorticalAreaError,
     ResizeMemories, ResizeNeeded, ResizedForMemories, SetCorticalPropertiesError, UnitAreasMade, MOST_AREAS_PER_RESIZE,
 };
-use crate::genome_worker::genome_server::requests::unread::{Unread, UnknownKeys};
-use crate::genome_worker::genome_server::requests::unit_codes;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{LeakHomeostatSettings, LeakRegulationSettings};
-use crate::genome_worker::genome_server::requests::categories::stub_errors::LegacyStubError;
-use feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditError;
-use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::ConnectomeReshapeError;
-use crate::data::containers::cortical_area::CorticalAreaContainer;
-use crate::genome_worker::genome_server::requests::categories::prelude::*;
+use crate::feagi_genome::genome_worker::genome_server::requests::unread::{Unread, UnknownKeys};
+use crate::feagi_genome::genome_worker::genome_server::requests::unit_codes;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{LeakHomeostatSettings, LeakRegulationSettings};
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::stub_errors::LegacyStubError;
+use crate::feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditError;
+use crate::feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::ConnectomeReshapeError;
+use crate::feagi_genome::data::containers::cortical_area::CorticalAreaContainer;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
 // Regions can be cloned too, so these names are in the prelude twice
-use crate::genome_worker::genome_server::requests::categories::cortical_area::{CreateCloneFeagiRequestMessage, CreateCloneFeagiRequestMessageError, CreateCloneFeagiRequestMessageResponse};
-use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryResponder, FeagiRequestCategory};
-use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_basis::visualization::CorticalAreaVisualizationContext;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{CreateCloneFeagiRequestMessage, CreateCloneFeagiRequestMessageError, CreateCloneFeagiRequestMessageResponse};
+use crate::basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryResponder, FeagiRequestCategory};
+use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_connectome::connectome_basis::visualization::CorticalAreaVisualizationContext;
 use core::fmt::Write;
 use core::num::{NonZeroU16, NonZeroU32};
 use std::collections::{HashMap, HashSet};
-use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
-use feagi_basis::neurons::{CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
-use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
-use feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::wrapped as memory_wrapped;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMEnum;
-use feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
-use feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMCorticalPropertiesTag, NMNeurogenesisGeneratorTag};
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
-use crate::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelIdentifier;
+use crate::basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
+use crate::basis::neurons::{CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
+use crate::basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::model_data::NeuronModelEditableCorticalProperties;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::wrapped as memory_wrapped;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::NMEnum;
+use crate::feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use crate::feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMCorticalPropertiesTag, NMNeurogenesisGeneratorTag};
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelIdentifier;
 use super::area_parameters::{area_parameters, narrow_to_memory_area, values_out_of_range, AREA_PARAMETER_CATEGORIES};
 use super::learning::{memory_detail, reset_incoming_weights, set_area_frozen};
-use crate::data::genomes::designer::AreaResetError;
+use crate::feagi_genome::data::genomes::designer::AreaResetError;
 use super::cortical_mapping::{find_cortical_id, rules_between, rules_of_mapping};
 use super::learned_rule::learned_pairs;
 use super::memory_rule::memory_input_pairs;
 use super::recording::{area_ids, mapping_pairs, move_and_record, new_areas, record_created_areas, record_mapping, AreasToDelete};
-use crate::genome_worker::genome_server::change_log::{AreaOrigin, ChangeLog, ChangeSnapshot, GenomeChangeID, GenomeChangeOperation};
-use crate::data::containers::{GenomeObjectCoordinate2D, GenomeObjectCoordinate3D, GenomeObjectMetadata, GenomeObjectPositioning};
+use crate::feagi_genome::genome_worker::genome_server::change_log::{AreaOrigin, ChangeLog, ChangeSnapshot, GenomeChangeID, GenomeChangeOperation};
+use crate::feagi_genome::data::containers::{GenomeObjectCoordinate2D, GenomeObjectCoordinate3D, GenomeObjectMetadata, GenomeObjectPositioning};
 
-pub(crate) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
+pub(in crate::feagi_genome) async fn cortical_area_response<FIQ: FeagiIndexQuantization>(
     responder: &FeagiCategoryResponder<CorticalAreaRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
     graph:  &mut GenomeDesigner<FIQ>,
     changes: &mut ChangeLog,
@@ -1917,7 +1917,7 @@ fn dimensions_and_density<FIQ: FeagiIndexQuantization>(area: &CorticalAreaContai
 }
 
 /// How many neurons a cortical area has
-pub(crate) fn neuron_count_of<FIQ: FeagiIndexQuantization>(area: &CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>) -> u64 {
+pub(in crate::feagi_genome) fn neuron_count_of<FIQ: FeagiIndexQuantization>(area: &CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>) -> u64 {
     let (dimensions, neurons_per_voxel) = dimensions_and_density(area);
     // Saturates, as a file can name dimensions that no brain could have
     dimensions.as_arr().map(u64::from).iter().fold(u64::from(neurons_per_voxel), |total, side| total.saturating_mul(*side))
@@ -1930,7 +1930,7 @@ fn neurons_in<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, cortical
 
 /// Everything known of a cortical area. Neural parameters are 0 if its neuron model isn't supported
 /// here yet
-pub(crate) fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, cortical_id: &CorticalIdentifier) -> Option<CorticalAreaInfo> {
+pub(in crate::feagi_genome) fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, cortical_id: &CorticalIdentifier) -> Option<CorticalAreaInfo> {
     let (area, context) = graph.get_cortical_area(cortical_id)?;
     let mut info = area_info(cortical_id, area);
     info.cortical_idx = context.cortical_area_index.quant_to_u32_unchecked();
@@ -1949,7 +1949,7 @@ pub(crate) fn cortical_area_info<FIQ: FeagiIndexQuantization>(graph: &GenomeDesi
 
 /// What [`cortical_area_info`] says of an area that needs nothing but the area itself. The synapse counts, the engine index, the
 /// mappings and the modulators are left empty
-pub(crate) fn area_info<FIQ: FeagiIndexQuantization>(cortical_id: &CorticalIdentifier, area: &CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>) -> CorticalAreaInfo {
+pub(in crate::feagi_genome) fn area_info<FIQ: FeagiIndexQuantization>(cortical_id: &CorticalIdentifier, area: &CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>) -> CorticalAreaInfo {
     let (dimensions, neurons_per_voxel) = dimensions_and_density(area);
     let dimensions = dimensions.as_arr();
     let (x, y, z) = from_coord_3d_to_bv_coord(&area.positioning.position_3d);

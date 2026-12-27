@@ -3,8 +3,8 @@
 
 use super::area_removal_tests::{compare_runs, some_fire_everywhere, Brain, Kind};
 use super::learned_links_tests::{links, memories, props, try_learned};
-use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::PlasticityMode;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::PlasticityMode;
 
 pub(super) const INPUT: usize = 1;
 /// Watched by `FIRST` and `SECOND`, and played back by a twin for each

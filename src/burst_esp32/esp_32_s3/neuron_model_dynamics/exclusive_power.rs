@@ -1,16 +1,16 @@
 use super::{add_signals, NeuronBlock, NeuronS3Dynamics, S3NeuronDynamics};
-use crate::esp_32_s3::connectome::{S3CorticalModelElement, S3NeuronModel, S3NeuronModelCollection, S3NeuronModelCollections};
-use crate::esp_32_s3::memory_plan::{S3ItemLayout, S3Layouts, S3MemoryItem, S3MemoryNeed};
-use crate::esp_32_s3::memory_sizes::{add, S3MemorySizes, S3ModelMemorySizes, S3SizeError};
-use crate::esp_32_s3::neuron_block::NeuronMask;
-use crate::esp_32_s3::potential_loops::PotentialLoops;
-use burst_basis::neuron_io::NeuronSignal;
-use connectome_basis::neuron_models::model_basis::NeuronModel;
-use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
-use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantKind;
-use connectome_basis::neuron_models::neuron_models::exclusive_power::NMExclusivePowerTrait;
-use connectome_basis::quantization_levels::{FeagiIndexQuantization, FeagiIndexQuantizationLow};
-use feagi_basis::neurons::CorticalAreaNeuronPotential;
+use crate::burst_esp32::esp_32_s3::connectome::{S3CorticalModelElement, S3NeuronModel, S3NeuronModelCollection, S3NeuronModelCollections};
+use crate::burst_esp32::esp_32_s3::memory_plan::{S3ItemLayout, S3Layouts, S3MemoryItem, S3MemoryNeed};
+use crate::burst_esp32::esp_32_s3::memory_sizes::{add, S3MemorySizes, S3ModelMemorySizes, S3SizeError};
+use crate::burst_esp32::esp_32_s3::neuron_block::NeuronMask;
+use crate::burst_esp32::esp_32_s3::potential_loops::PotentialLoops;
+use crate::burst_basis::neuron_io::NeuronSignal;
+use crate::connectome_basis::neuron_models::model_basis::NeuronModel;
+use crate::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32;
+use crate::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantKind;
+use crate::connectome_basis::neuron_models::neuron_models::exclusive_power::NMExclusivePowerTrait;
+use crate::connectome_basis::quantization_levels::{FeagiIndexQuantization, FeagiIndexQuantizationLow};
+use crate::basis::neurons::CorticalAreaNeuronPotential;
 
 impl<FIQ: FeagiIndexQuantization, NM: NMExclusivePowerTrait> NeuronS3Dynamics<FIQ, NM> for S3NeuronDynamics<FIQ, NMExclusivePowerQuantKind>
 where

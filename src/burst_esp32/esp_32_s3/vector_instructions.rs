@@ -5,7 +5,7 @@ use super::neuron_block::NeuronMask;
 use super::neuron_model_dynamics::InverseOutgoingConnectionCount;
 use super::potential_loops::{plain, PotentialLoops};
 use core::arch::asm;
-use feagi_basis::neurons::CorticalAreaNeuronPotential;
+use crate::basis::neurons::CorticalAreaNeuronPotential;
 
 type Potential = CorticalAreaNeuronPotential<f32>;
 

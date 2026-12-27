@@ -1,6 +1,6 @@
-use crate::collections::generic_collections::feagi_index_organizer_error::GenericCollectionError;
-use crate::collections::CollectionsError;
-use crate::quantization::QuantizationError;
+use crate::basis::collections::generic_collections::feagi_index_organizer_error::GenericCollectionError;
+use crate::basis::collections::CollectionsError;
+use crate::basis::quantization::QuantizationError;
 use thiserror::Error;
 
 /// The root error for the Basis crate.

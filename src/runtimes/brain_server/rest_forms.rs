@@ -6,21 +6,21 @@ use core::future::pending;
 use crate::runtimes::brain_server::request_agents::{AgentInputRequestCategory, AgentRegistrationRequestCategory, RegisteredAgentsRequestCategory};
 use crate::runtimes::brain_server::request_network::NetworkRequestCategory;
 use crate::runtimes::brain_server::request_system::SystemRequestCategory;
-use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiRequestCategory};
-use feagi_basis::feagi_message::request::feagi_request_message_grouping::NNull;
-use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError;
-use feagi_genome::genome_worker::genome_load::MAX_GENOME_FILE_BYTES;
-use feagi_genome::genome_worker::genome_server::requests::categories::genome::FeagiGenomeRequestCategory;
-use feagi_genome::genome_worker::genome_server::requests::categories::genome_file::GenomeFileRequestCategory;
-use feagi_genome::genome_worker::genome_server::requests::categories::genome_upload::{
+use crate::basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiRequestCategory};
+use crate::basis::feagi_message::request::feagi_request_message_grouping::NNull;
+use crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError;
+use crate::feagi_genome::genome_worker::genome_load::MAX_GENOME_FILE_BYTES;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome::FeagiGenomeRequestCategory;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_file::GenomeFileRequestCategory;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_upload::{
     CreateAmalgamationByPayloadFeagiRequestMessage, CreateAmalgamationByUploadFeagiRequestMessage, CreateUploadFeagiRequestMessage,
     CreateUploadFileFeagiRequestMessage, GenomeUploadPathMatch, GenomeUploadRequestCategory, GenomeUploadRequests, GenomeUploadResponses,
 };
-use feagi_genome::genome_worker::genome_server::requests::categories::neuroplasticity::NeuroplasticityRequestCategory;
-use feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
-use feagi_genome::genome_worker::genome_server::requests::category_structs::GenomeManagerRequesters;
-use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
-use feagi_interop::transport::rest::server::server_basis::{ReadError, Refusal, RestForm, RestReply, SentRequest, WriteRefusal};
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::neuroplasticity::NeuroplasticityRequestCategory;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
+use crate::feagi_genome::genome_worker::genome_server::requests::category_structs::GenomeManagerRequesters;
+use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
+use crate::feagi_interop::transport::rest::server::server_basis::{ReadError, Refusal, RestForm, RestReply, SentRequest, WriteRefusal};
 
 const TOO_LARGE: &str = r#"{"error":"FileTooLarge","message":"The file is larger than the limit of 16 MB. The brain is unchanged"}"#;
 

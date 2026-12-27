@@ -4,7 +4,7 @@
 use core::fmt;
 use core::num::NonZeroU32;
 
-use feagi_basis::voxels::{CorticalAreaVoxelCoordinates, CorticalAreaVoxelLinearIndex, CorticalAreaVoxelPotential};
+use crate::basis::voxels::{CorticalAreaVoxelCoordinates, CorticalAreaVoxelLinearIndex, CorticalAreaVoxelPotential};
 
 mod blocks;
 pub mod boolean;
@@ -57,7 +57,7 @@ impl Voxel {
     }
 
     /// The column and depth of a voxel a decoder reads: in the single row (Y 0) and firing.
-    pub(crate) fn live_xz(&self) -> Option<(u32, u32)> {
+    pub(in crate::feagi_io_units) fn live_xz(&self) -> Option<(u32, u32)> {
         let [x, y, z] = self.xyz();
         (y == 0 && self.strength_value() != 0.0).then_some((x, z))
     }
@@ -170,7 +170,7 @@ impl fmt::Display for CoderError {
 }
 
 /// Checks a buffer is long enough for `needed` entries.
-pub(crate) fn require_len(len: usize, needed: usize) -> Result<(), CoderError> {
+pub(in crate::feagi_io_units) fn require_len(len: usize, needed: usize) -> Result<(), CoderError> {
     if len >= needed {
         Ok(())
     } else {
@@ -181,7 +181,7 @@ pub(crate) fn require_len(len: usize, needed: usize) -> Result<(), CoderError> {
 }
 
 /// A depth of at least 1 and at most `MAX_DEPTH`.
-pub(crate) fn check_depth(depth: u32) -> Result<NonZeroU32, CoderError> {
+pub(in crate::feagi_io_units) fn check_depth(depth: u32) -> Result<NonZeroU32, CoderError> {
     let checked = NonZeroU32::new(depth).ok_or(CoderError::NoDepth)?;
     if depth > MAX_DEPTH {
         return Err(CoderError::TooDeep { depth, largest: MAX_DEPTH });

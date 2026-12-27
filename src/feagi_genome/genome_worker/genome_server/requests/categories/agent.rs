@@ -1,6 +1,6 @@
 //! What programs ask of the brain by hand, under the path the old core had for agents. Agents register elsewhere
 
-use feagi_basis::feagi_basis_proc_common::define_request_message_category;
+use crate::basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;
 
 /// Errors of stimulating by hand. Written by hand, as generated errors have no kind of their own
@@ -16,7 +16,7 @@ pub enum CreateManualStimulationFeagiRequestMessageError {
     NotImplemented,
 }
 
-impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for CreateManualStimulationFeagiRequestMessageError {
+impl crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for CreateManualStimulationFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
 }
 

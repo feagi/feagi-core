@@ -2,15 +2,15 @@
 
 use super::area_removal_tests::{memory_neurogenesis, Brain, Kind, Placed, MEMORY_SLOTS};
 use super::plastic_synapses_tests::{add_cortical_area, fire, run_burst, Area};
-use crate::spike_train::fired_within;
-use burst_basis::connectome_reshaping::{ConnectomeReshapeError, ConnectomeReshapeStepCorticalAreaAdd};
-use connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineNeuronIndex;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
-use connectome_basis::neuron_models::neuron_models::NMEnum;
-use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-use feagi_basis::neurons::CorticalAreaNeuronPotential;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::burst_cpu::spike_train::fired_within;
+use crate::burst_basis::connectome_reshaping::{ConnectomeReshapeError, ConnectomeReshapeStepCorticalAreaAdd};
+use crate::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
+use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineNeuronIndex;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
+use crate::connectome_basis::neuron_models::neuron_models::NMEnum;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use crate::basis::neurons::CorticalAreaNeuronPotential;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
 
 fn delay(bursts: usize) -> SynapticDelay {
     SynapticDelay::new(bursts as u8).unwrap()
@@ -135,7 +135,7 @@ impl Rig {
     fn set_slot(&mut self, slot: usize, value: f32) {
         let slots = &mut self.brain.engine.rayon_data.neuron_input_slots.float_32;
         *slots
-            .get_mut(crate::shared_structs::NeuronInputSlotIndex::quant_from_usize_unchecked(slot))
+            .get_mut(crate::burst_cpu::shared_structs::NeuronInputSlotIndex::quant_from_usize_unchecked(slot))
             .unwrap() = CorticalAreaNeuronPotential::new(value);
     }
 

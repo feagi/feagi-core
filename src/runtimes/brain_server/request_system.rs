@@ -2,7 +2,7 @@
 //! visualization sampler settings and other FEAGI instance level information.
 //! Converted from the old `system` endpoints (reference only).
 
-use feagi_basis::feagi_basis_proc_common::define_request_message_category;
+use crate::basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;
 
 /// Fatigue information reported by the health check.

@@ -1,6 +1,6 @@
-use crate::feagi_message::request::feagi_request_descriptor::FeagiRequestMessageDescriptor;
-use crate::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiRequestCategory};
-use crate::parallelism::feagi_channel::request_response_channel::FeagiRequestResponseChannelBackend;
+use crate::basis::feagi_message::request::feagi_request_descriptor::FeagiRequestMessageDescriptor;
+use crate::basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiRequestCategory};
+use crate::basis::parallelism::feagi_channel::request_response_channel::FeagiRequestResponseChannelBackend;
 
 //region Category
 

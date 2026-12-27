@@ -7,26 +7,26 @@ use crate::runtimes::brain_server::circuit_size::circuit_size;
 use super::old_leak::AreaWithOldLeak;
 use super::registration::LegacyRegistration;
 use super::{area_words, as_sent, OldAreaEditRequestCategory, OldCalls};
-use feagi_genome::genome_worker::genome_server::requests::categories::genome::{
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome::{
     AmalgamationHistoryEntry, AmalgamationPendingSummary, CreateAmalgamationDestinationFeagiRequestMessageResponse,
 };
 use crate::runtimes::brain_server::request_agents::{
     AgentFrameStats, AgentInputRequestCategory, AgentInputResponses, AgentRegistrationResponses, AgentSummary, CreatedArea, RegisteredAgentsResponses,
 };
 use crate::runtimes::brain_server::request_system::{SystemRequestCategory, SystemResponses};
-use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
-use feagi_genome::genome_worker::genome_server::requests::categories::burst_engine::{BurstEngineRequestCategory, BurstEngineResponses};
-use feagi_genome::genome_worker::genome_server::requests::categories::connectome::{ConnectomeRequestCategory, ConnectomeResponses};
-use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{CorticalAreaInfo, CorticalAreaResponses, ForgottenMemories};
-use feagi_genome::genome_worker::genome_server::requests::categories::genome::{
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::burst_engine::{BurstEngineRequestCategory, BurstEngineResponses};
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::connectome::{ConnectomeRequestCategory, ConnectomeResponses};
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{CorticalAreaInfo, CorticalAreaResponses, ForgottenMemories};
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome::{
     FeagiGenomeRequestCategory, GenomeRequestCategory, GenomeResponses,
 };
-use feagi_genome::genome_worker::genome_server::requests::categories::neuroplasticity::NeuroplasticityResponses;
-use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::neuroplasticity::NeuroplasticityResponses;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
     CorticalMappingRequestCategory, CorticalMappingResponses, ModulatorRequestCategory, ModulatorResponses,
     MorphologyResponses, RegionRequestCategory, RegionResponses,
 };
-use feagi_interop::transport::rest::server::server_basis::RestReply;
+use crate::feagi_interop::transport::rest::server::server_basis::RestReply;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 

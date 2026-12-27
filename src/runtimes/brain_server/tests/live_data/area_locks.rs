@@ -1,11 +1,11 @@
 //! An area can't be deleted while an agent uses it, and can be as soon as none does, however the registration ended
 
 use super::*;
-use feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
-use feagi_interop::node::feagi_node_id::FeagiNodeID;
-use feagi_agent_loop::keys::registration_key;
-use feagi_agent_loop::registration::{AgentRegistrationRequest, StimulatedAreas};
-use feagi_agent_loop::registry::MAX_AGENTS;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
+use crate::feagi_interop::node::feagi_node_id::FeagiNodeID;
+use crate::feagi_agent_loop::keys::registration_key;
+use crate::feagi_agent_loop::registration::{AgentRegistrationRequest, StimulatedAreas};
+use crate::feagi_agent_loop::registry::MAX_AGENTS;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 
@@ -179,8 +179,8 @@ fn an_agent_too_many_locks_nothing() {
     let brain_node = {
         let nodes = block_on_thread(worker.find_nodes(LIMIT, 4)).unwrap();
         let mut brains = std::iter::from_fn(|| block_on_thread(FeagiChannelReceiver::async_recv(&nodes)).ok()?.into_inner());
-        let is_brain = |roles: feagi_interop::node::feagi_role::FeagiRoles| {
-            roles.get_role(feagi_interop::node::feagi_role::FeagiRole::FeagiBrainEmbodimentEndpoint)
+        let is_brain = |roles: crate::feagi_interop::node::feagi_role::FeagiRoles| {
+            roles.get_role(crate::feagi_interop::node::feagi_role::FeagiRole::FeagiBrainEmbodimentEndpoint)
         };
         brains.find(|node| is_brain(node.flags.get_roles())).expect("the brain is there").node_id
     };

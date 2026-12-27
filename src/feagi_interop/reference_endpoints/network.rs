@@ -1,7 +1,7 @@
 //! Network: transport configuration and connection details (API, ZMQ, WebSocket, SHM, ...).
 //! Converted from the old `network` endpoints.
 
-use feagi_basis::feagi_basis_proc_common::define_request_message_category;
+use crate::basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;
 
 /// API transport section

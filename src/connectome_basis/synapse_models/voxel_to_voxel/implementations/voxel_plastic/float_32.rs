@@ -1,14 +1,14 @@
-use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow, SynapseLearning};
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
-use crate::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow, SynapseLearning};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
     plastic_generator_parameters, PlasticityMode, SMV2VPlasticDataAxonBundleInternal, SMV2VPlasticDataAxonBundleProperties,
     SMV2VPlasticDefinition, SMV2VPlasticQuantDefinition, SMV2VPlasticQuantEnum,
     SMV2VPlasticSynapseInternalGeneration,
 };
-use crate::synapse_models::voxel_to_voxel::payload_tag::SMV2VDataTag;
-use crate::synapse_models::voxel_to_voxel::synaptogenesis::generator::VoxelToVoxelSynaptogenesisGenerator;
-use crate::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMV2VDataTag;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::VoxelToVoxelSynaptogenesisGenerator;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
 
 #[derive(Clone, Copy, PartialEq, Debug, Eq, Hash, ::serde::Serialize, ::serde::Deserialize)]
 pub struct SMV2VPlasticFloat32Definition;

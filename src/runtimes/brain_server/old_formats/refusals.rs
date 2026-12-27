@@ -3,16 +3,16 @@
 use std::io::Write;
 
 use super::OldFormats;
-use feagi_basis::feagi_message::request::feagi_request_response_payloads::{FeagiMessageError, FeagiUnexpectedError};
-use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
-use feagi_genome::basis::cortical_mapping::MappingEnd;
-use feagi_genome::genome_worker::genome_server::requests::categories::burst_engine::{
+use crate::basis::feagi_message::request::feagi_request_response_payloads::{FeagiMessageError, FeagiUnexpectedError};
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
+use crate::feagi_genome::basis::cortical_mapping::MappingEnd;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::burst_engine::{
     BurstNotRespondingError, CreateSimulationTimestepFeagiRequestMessageError, EditConfigFeagiRequestMessageError,
 };
-use feagi_genome::genome_worker::genome_server::requests::categories::connectome::{
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::connectome::{
     CreateUploadFeagiRequestMessageError, ReadLearningFrozenFeagiRequestMessageError, ReadMemoryNeuronFeagiRequestMessageError,
 };
-use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{
     CreateCloneFeagiRequestMessageError, CreateCorticalAreaFeagiRequestMessageError, CreateCorticalAreaPropertiesFeagiRequestMessageError,
     CreateCustomCorticalAreaFeagiRequestMessageError, CreateMoveGroupsFeagiRequestMessageError, CreateVoxelNeuronsFeagiRequestMessageError,
     DeleteCorticalAreaFeagiRequestMessageError, DeleteMultiCorticalAreaFeagiRequestMessageError, EditCorticalAreaFeagiRequestMessageError,
@@ -20,11 +20,11 @@ use feagi_genome::genome_worker::genome_server::requests::categories::cortical_a
     ModulatorUserInfo, ReadAreaMemoryUsageFeagiRequestMessageError, ReadMemoryFeagiRequestMessageError, ReadParameterSchemaFeagiRequestMessageError,
     ReadVoxelNeuronsFeagiRequestMessageError,
 };
-use feagi_genome::genome_worker::genome_server::requests::categories::genome::{
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome::{
     ApplyChangeError, CreateAmalgamationDestinationFeagiRequestMessageError, ReadChangesFeagiRequestMessageError,
 };
-use feagi_genome::genome_worker::genome_server::requests::categories::genome_file::CreateResetFeagiRequestMessageError;
-use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_file::CreateResetFeagiRequestMessageError;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
     CreateAfferentsFeagiRequestMessageError, CreateEfferentsFeagiRequestMessageError, CreateManualStimulationFeagiRequestMessageError,
     CreateMappingPropertiesFeagiRequestMessageError, CreateMorphologyFeagiRequestMessageError, CreateMorphologyPropertiesFeagiRequestMessageError,
     DeleteMappingFeagiRequestMessageError, DeleteModulatorError, DeleteMorphologyFeagiRequestMessageError,
@@ -33,14 +33,14 @@ use feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
     ReadInfoFeagiRequestMessageError, ReadMappingFeagiRequestMessageError, ReadModulatorFeagiRequestMessageError,
     ReadModulatorUsageFeagiRequestMessageError, ReadPlasticityFrozenFeagiRequestMessageError, WriteModulatorError,
 };
-use feagi_genome::genome_worker::genome_server::requests::categories::region::{
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::region::{
     CreateCloneFeagiRequestMessageError as CreateRegionCloneError, EditRegionError, ReadRegionFeagiRequestMessageError,
 };
 use crate::runtimes::brain_server::request_agents::RegisterAgentError;
-use feagi_genome::genome_worker::genome_server::requests::categories::stub_errors::LegacyStubError;
-use feagi_genome::genome_worker::genome_server::requests::pattern_text::{PatternAxis, PatternTextElementError, PatternTextError};
-use feagi_interop::transport::rest::server::server_basis::{Refusal, WriteRefusal};
-use feagi_io_units::request::{Axis, RequestError};
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::stub_errors::LegacyStubError;
+use crate::feagi_genome::genome_worker::genome_server::requests::pattern_text::{PatternAxis, PatternTextElementError, PatternTextError};
+use crate::feagi_interop::transport::rest::server::server_basis::{Refusal, WriteRefusal};
+use crate::feagi_io_units::request::{Axis, RequestError};
 use serde::Serialize;
 
 //region Registration

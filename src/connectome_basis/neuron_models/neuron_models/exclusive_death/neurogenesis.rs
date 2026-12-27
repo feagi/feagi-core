@@ -3,14 +3,14 @@
 //! `NeuronModel::NeurogenesisByGenerator` is the shared `NeurogenesisGeneratorUniformDefault`
 // TODO these are stubs, fill them in
 
-use crate::neuron_models::model_basis::neurogenesis::scratch_variance_defaults::NeurogenesisScratchVarianceDefaults;
-use crate::neuron_models::neuron_models::exclusive_death::NMExclusiveDeathTrait;
-use crate::neuron_models::neuron_models::exclusive_death::{NMExclusiveDeathDataCorticalVariance, NMExclusiveDeathDataNeuronVariance};
+use crate::connectome_basis::neuron_models::model_basis::neurogenesis::scratch_variance_defaults::NeurogenesisScratchVarianceDefaults;
+use crate::connectome_basis::neuron_models::neuron_models::exclusive_death::NMExclusiveDeathTrait;
+use crate::connectome_basis::neuron_models::neuron_models::exclusive_death::{NMExclusiveDeathDataCorticalVariance, NMExclusiveDeathDataNeuronVariance};
 use core::marker::PhantomData;
-use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
-use crate::neuron_models::model_basis::model_data::CorticalDataVarianceSpecification;
-use crate::neuron_layout::NeuronLayoutOf;
-use crate::quantization_levels::FeagiIndexQuantization;
+use crate::basis::neurons::CorticalAreaNeuronLocalIndex;
+use crate::connectome_basis::neuron_models::model_basis::model_data::CorticalDataVarianceSpecification;
+use crate::connectome_basis::neuron_layout::NeuronLayoutOf;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
 
 //region Scratch Variance Defaults
 

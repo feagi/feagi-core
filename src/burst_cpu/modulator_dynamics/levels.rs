@@ -1,8 +1,8 @@
 //! What the modulators of a list make of their targets in this burst
 
 use super::ModulatedStrength;
-use connectome_basis::modulation::{ModulatorIndex, ModulatorKind, ModulatorListIndex};
-use feagi_basis::quantization::quantizable::{QuantizedUnsignedIntegerTrait, QuantizedUnsignedIntegerUnwrappedTrait};
+use crate::connectome_basis::modulation::{ModulatorIndex, ModulatorKind, ModulatorListIndex};
+use crate::basis::quantization::quantizable::{QuantizedUnsignedIntegerTrait, QuantizedUnsignedIntegerUnwrappedTrait};
 
 /// What a modulator says from the burst its signal was worked out in, until the next one is
 #[derive(Debug, Clone, Copy, PartialEq)]

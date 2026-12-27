@@ -1,20 +1,20 @@
-use crate::basis::brain_region::{BrainRegionID};
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::data::containers::brain_region::{BrainRegionContainer, BrainRegionContainerUniversalMut, BrainRegionHierarchyContextInner, BrainRegionHierarchyContextRoot};
-use crate::data::containers::cortical_area::CorticalAreaContainer;
-use feagi_basis::target_frequency::TargetFrequency;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_genome::basis::brain_region::{BrainRegionID};
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::feagi_genome::data::containers::brain_region::{BrainRegionContainer, BrainRegionContainerUniversalMut, BrainRegionHierarchyContextInner, BrainRegionHierarchyContextRoot};
+use crate::feagi_genome::data::containers::cortical_area::CorticalAreaContainer;
+use crate::basis::target_frequency::TargetFrequency;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use sealed::{GenesisDensityGeneratorOnly, GenesisDensityStorageOrGenerator};
 use std::collections::{HashMap, HashSet};
-use crate::basis::cortical_area::{CorticalSubType, CorticalSubTypeLayoutDefault, CorticalSubTypeNM};
-use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInnerEncoder;
-use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleMappingContainerEnum, ConnectivityRuleIdentifier};
-use crate::basis::cortical_mapping::voxel_to_voxel::container::CorticalMappingVoxelToVoxelContainer;
-use crate::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelIdentifier;
-use crate::basis::cortical_mapping::learned_mapping::{CorticalMappingLearnedMapping, CorticalMappingLearnedMappingIdentifier};
-use crate::basis::cortical_mapping::memory_input::{CorticalMappingMemoryInput, CorticalMappingMemoryInputIdentifier};
-use crate::basis::modulator::ModulatorID;
-use crate::data::containers::modulator::ModulatorContainer;
+use crate::feagi_genome::basis::cortical_area::{CorticalSubType, CorticalSubTypeLayoutDefault, CorticalSubTypeNM};
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInnerEncoder;
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleMappingContainerEnum, ConnectivityRuleIdentifier};
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::container::CorticalMappingVoxelToVoxelContainer;
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelIdentifier;
+use crate::feagi_genome::basis::cortical_mapping::learned_mapping::{CorticalMappingLearnedMapping, CorticalMappingLearnedMappingIdentifier};
+use crate::feagi_genome::basis::cortical_mapping::memory_input::{CorticalMappingMemoryInput, CorticalMappingMemoryInputIdentifier};
+use crate::feagi_genome::basis::modulator::ModulatorID;
+use crate::feagi_genome::data::containers::modulator::ModulatorContainer;
 // TODO naming disagreements with team, settle this asap!
 
 //region External Types
@@ -61,7 +61,7 @@ pub struct GenomeStorage<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDe
 
 impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage<FIQ, Density> {
     /// Names the genome, which is the name of its root region
-    pub(crate) fn set_title(&mut self, title: String) {
+    pub(in crate::feagi_genome) fn set_title(&mut self, title: String) {
         self.root_brain_region.get_metadata_mut().name = title;
     }
 
@@ -103,7 +103,7 @@ impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage
     }
 
     /// Orders inner region records parents first, keeping order within a depth; errors on the first region unreachable from `root_id`.
-    pub(crate) fn inner_regions_parents_first<'a, Extra>(
+    pub(in crate::feagi_genome) fn inner_regions_parents_first<'a, Extra>(
         root_id: &BrainRegionID,
         regions: Vec<(Extra, &'a BrainRegionID, &'a BrainRegionContainer<BrainRegionHierarchyContextInner>)>,
     ) -> Result<Vec<(Extra, &'a BrainRegionID, &'a BrainRegionContainer<BrainRegionHierarchyContextInner>)>, BrainRegionID> {
@@ -187,23 +187,23 @@ impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage
 
 
 // TODO this seems redudant?
-pub(crate) mod sealed {
-    use crate::basis::cortical_area::{CSTNeurogenesisTag, CorticalTypedEnum, CorticalTypedGenerator, CorticalTypedStorageOrGenerator};
-    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
-    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
-    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantEnum;
-    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::{SMV2VInternalDataTag, SMVoxelToVoxelSynaptogenesisPropertiesTag};
-    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::storage::{VoxelToVoxelSynaptogenesisStorage};
-    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::{
+pub(in crate::feagi_genome) mod sealed {
+    use crate::feagi_genome::basis::cortical_area::{CSTNeurogenesisTag, CorticalTypedEnum, CorticalTypedGenerator, CorticalTypedStorageOrGenerator};
+    use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
+    use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
+    use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantEnum;
+    use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::{SMV2VInternalDataTag, SMVoxelToVoxelSynaptogenesisPropertiesTag};
+    use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::storage::{VoxelToVoxelSynaptogenesisStorage};
+    use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::{
         VoxelToVoxelSynaptogenesis, VoxelToVoxelSynaptogenesisStorageOrGenerator, VoxelToVoxelSynaptogenesisValidationError,
     };
     use serde::de::DeserializeOwned;
     use serde::Serialize;
-    use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag};
-    use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMNeurogenesisTagType;
-    use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
-    use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::{SMVoxelToVoxelSynaptogenesisGeneratorTag, SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag, SynaptogenesisTag};
+    use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMNeurogenesisGeneratorTag, NMNeurogenesisStorageOrGeneratorTag};
+    use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::NMNeurogenesisTagType;
+    use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+    use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
+    use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::{SMVoxelToVoxelSynaptogenesisGeneratorTag, SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag, SynaptogenesisTag};
 
     /// Stored synapse data is of another model than its entry, or not one value per synapse of its rule
     pub struct StoredSynapsesMismatch;
@@ -414,11 +414,11 @@ pub(crate) mod sealed {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::basis::brain_region::BrainRegionID;
-    use crate::data::containers::GenomeObjectMetadata;
-    use crate::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder};
-    use feagi_basis::target_frequency::TargetFrequency;
-    use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
+    use crate::feagi_genome::basis::brain_region::BrainRegionID;
+    use crate::feagi_genome::data::containers::GenomeObjectMetadata;
+    use crate::feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder};
+    use crate::basis::target_frequency::TargetFrequency;
+    use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
 
     type Fiq = FeagiIndexQuantizationLegacy;
 

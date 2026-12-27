@@ -1,8 +1,8 @@
 //! What a percentage area voxel means and which bin gives a value, for computer tools. Double precision, to match the old answers.
 
-use crate::coders::percentage::{half_power, Column, PercentageLayout};
-use crate::coders::CoderError;
-use crate::coding::Placement;
+use crate::feagi_io_units::coders::percentage::{half_power, Column, PercentageLayout};
+use crate::feagi_io_units::coders::CoderError;
+use crate::feagi_io_units::coding::Placement;
 
 /// What one voxel of a percentage area stands for.
 #[derive(Copy, Clone, Debug, PartialEq)]

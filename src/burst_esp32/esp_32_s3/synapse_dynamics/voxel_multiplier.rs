@@ -1,13 +1,13 @@
 use super::{AreaInputs, S3Row, S3SynapseDynamics, SynapseS3Dynamics};
-use crate::esp_32_s3::neuron_block::{mark_neuron, mark_neurons, NeuronMask};
-use crate::esp_32_s3::potential_loops::PotentialLoops;
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{
+use crate::burst_esp32::esp_32_s3::neuron_block::{mark_neuron, mark_neurons, NeuronMask};
+use crate::burst_esp32::esp_32_s3::potential_loops::PotentialLoops;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{
     SMV2VMultiplierDataAxonBundleProperties, SMV2VMultiplierDefinition, SMV2VMultiplierQuantDefinition,
 };
 use core::ops::Range;
-use feagi_basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
-use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedDecimalUnwrappedTrait, QuantizedUnsignedIntegerTrait};
+use crate::basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential};
+use crate::basis::prelude::{QuantizedDecimalTrait, QuantizedDecimalUnwrappedTrait, QuantizedUnsignedIntegerTrait};
 
 impl<FIQ: FeagiIndexQuantization, SM: SMV2VMultiplierDefinition> SynapseS3Dynamics<FIQ, SM>
     for S3SynapseDynamics<FIQ, SMV2VMultiplierQuantDefinition>

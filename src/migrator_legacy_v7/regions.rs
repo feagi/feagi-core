@@ -1,13 +1,13 @@
 //! The new region tree: core, sensor and motor areas of no region go to the root, other areas into one added region.
 
-use crate::areas::{AreaKind, classify, pair_or_zero, triple_or_zero};
-use crate::constants::*;
-use crate::ids::{added_region_id, region_id, root_region_id};
-use crate::input::{GenomeV7, OriginalHeader};
-use crate::report::RegionEntry;
-use feagi_basis::collections::spatial::integer_signed::SignedIntegerSpatial;
-use feagi_genome::basis::brain_region::BrainRegionID;
-use feagi_genome::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
+use crate::migrator_legacy_v7::areas::{AreaKind, classify, pair_or_zero, triple_or_zero};
+use crate::migrator_legacy_v7::constants::*;
+use crate::migrator_legacy_v7::ids::{added_region_id, region_id, root_region_id};
+use crate::migrator_legacy_v7::input::{GenomeV7, OriginalHeader};
+use crate::migrator_legacy_v7::report::RegionEntry;
+use crate::basis::collections::spatial::integer_signed::SignedIntegerSpatial;
+use crate::feagi_genome::basis::brain_region::BrainRegionID;
+use crate::feagi_genome::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 /// A region under the root, or under another region
@@ -129,7 +129,7 @@ pub fn plan_regions(genome: &GenomeV7, header: &OriginalHeader) -> RegionsPlan {
         }
     }
 
-    let positioning = |region: &crate::input::RegionV7| GenomeObjectPositioning {
+    let positioning = |region: &crate::migrator_legacy_v7::input::RegionV7| GenomeObjectPositioning {
         position_2d: SignedIntegerSpatial::new_from_array_const(pair_or_zero(region.properties.coordinate_2d.as_deref())),
         position_3d: SignedIntegerSpatial::new_from_array_const(triple_or_zero(region.properties.coordinate_3d.as_deref())),
     };

@@ -1,9 +1,9 @@
 //! What a sensor or motor area is for, kept with the area in the genome.
 
-use crate::coding::AreaCoding;
-use crate::definition::UnitDefinition;
-use crate::motors::MotorUnit;
-use crate::sensors::SensorUnit;
+use crate::feagi_io_units::coding::AreaCoding;
+use crate::feagi_io_units::definition::UnitDefinition;
+use crate::feagi_io_units::motors::MotorUnit;
+use crate::feagi_io_units::sensors::SensorUnit;
 use core::fmt;
 use core::num::NonZeroU16;
 use serde::{Deserialize, Serialize};

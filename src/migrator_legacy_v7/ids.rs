@@ -1,8 +1,8 @@
 //! Old ids to new ids. Every new id is a hash of a label and the old value, cut to the length
 //! the new type needs: no clock and no random numbers, so the same file always gives the same ids.
 
-use crate::constants::{ID_LABEL_ADDED, ID_LABEL_REGION, ID_LABEL_ROOT, ID_LABEL_SEED, MADE_UP_REGION_UNIX_MILLIS, OLD_MAX_SEED};
-use feagi_genome::basis::brain_region::BrainRegionID;
+use crate::migrator_legacy_v7::constants::{ID_LABEL_ADDED, ID_LABEL_REGION, ID_LABEL_ROOT, ID_LABEL_SEED, MADE_UP_REGION_UNIX_MILLIS, OLD_MAX_SEED};
+use crate::feagi_genome::basis::brain_region::BrainRegionID;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -63,7 +63,7 @@ pub fn assign_area_ids_with(old_ids: &[&str], reserved: &[[u8; 6]], hash: impl F
 
 /// The old id given to a replay twin the converter makes; only a name for ids, report and dump.
 pub fn made_twin_old_id(memory: &str, source: &str) -> String {
-    format!("{memory}/{source}/{}", crate::constants::TWIN_OLD_ID_SUFFIX)
+    format!("{memory}/{source}/{}", crate::migrator_legacy_v7::constants::TWIN_OLD_ID_SUFFIX)
 }
 
 /// A seed for a randomizer connection that has none, from the areas at its ends and its position between
@@ -80,10 +80,10 @@ pub fn made_up_seed(source: &str, destination: &str, position: usize) -> u64 {
 /// A region id from the old one: the same if it is a version 7 UUID, else made from its text.
 /// The second value says it was made
 pub fn region_id(old: &str, taken: &mut HashSet<BrainRegionID>) -> (BrainRegionID, bool) {
-    if let Ok(id) = BrainRegionID::try_from_uuid_str(old)
-        && taken.insert(id)
-    {
-        return (id, false);
+    if let Ok(id) = BrainRegionID::try_from_uuid_str(old) {
+        if taken.insert(id) {
+            return (id, false);
+        }
     }
     (made_up_region_id(ID_LABEL_REGION, old.as_bytes(), taken), true)
 }

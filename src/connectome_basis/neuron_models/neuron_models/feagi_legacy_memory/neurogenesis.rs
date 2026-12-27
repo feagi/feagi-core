@@ -1,14 +1,14 @@
 //! Generators of the scratch and variance data of `FeagiLegacyMemory` neurons, for every quantization level
 // TODO these are stubs, fill them in
 
-use crate::neuron_models::model_basis::neurogenesis::scratch_variance_defaults::NeurogenesisScratchVarianceDefaults;
-use crate::neuron_models::neuron_models::feagi_legacy_memory::NMFeagiLegacyMemoryTrait;
-use crate::neuron_models::neuron_models::feagi_legacy_memory::{NMFeagiLegacyMemoryDataCorticalVariance, NMFeagiLegacyMemoryDataNeuronVariance};
+use crate::connectome_basis::neuron_models::model_basis::neurogenesis::scratch_variance_defaults::NeurogenesisScratchVarianceDefaults;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::NMFeagiLegacyMemoryTrait;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::{NMFeagiLegacyMemoryDataCorticalVariance, NMFeagiLegacyMemoryDataNeuronVariance};
 use core::marker::PhantomData;
-use feagi_basis::neurons::CorticalAreaNeuronLocalIndex;
-use crate::neuron_models::model_basis::model_data::CorticalDataVarianceSpecification;
-use crate::neuron_layout::NeuronLayoutOf;
-use crate::quantization_levels::FeagiIndexQuantization;
+use crate::basis::neurons::CorticalAreaNeuronLocalIndex;
+use crate::connectome_basis::neuron_models::model_basis::model_data::CorticalDataVarianceSpecification;
+use crate::connectome_basis::neuron_layout::NeuronLayoutOf;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
 
 //region Scratch Variance Defaults
 

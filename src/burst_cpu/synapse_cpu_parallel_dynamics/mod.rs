@@ -2,11 +2,11 @@ pub mod plasticity;
 pub mod voxel_multiplier;
 pub mod voxel_plastic;
 
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseIndex, SynapseV2VModelDefinition};
-use feagi_basis::neurons::CorticalAreaNeuronPotential;
-use feagi_basis::prelude::QuantizedDecimalUnwrappedTrait;
-use feagi_basis::BurstIndex;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseIndex, SynapseV2VModelDefinition};
+use crate::basis::neurons::CorticalAreaNeuronPotential;
+use crate::basis::prelude::QuantizedDecimalUnwrappedTrait;
+use crate::basis::BurstIndex;
 
 /// A synapse model with what the CPU engine keeps of an axon bundle of it
 pub trait SynapseCPUBundleState: SynapseV2VModelDefinition {

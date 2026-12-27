@@ -1,20 +1,20 @@
 use super::{add_signals, BlockSpikeTrains, NeuronBlock, NeuronS3Dynamics, S3NeuronDynamics};
-use crate::esp_32_s3::connectome::{S3CorticalModelElement, S3NeuronModel, S3NeuronModelCollection, S3NeuronModelCollections};
-use crate::esp_32_s3::memory_plan::{S3ItemLayout, S3Layouts, S3MemoryItem, S3MemoryNeed};
-use crate::esp_32_s3::memory_sizes::{add, S3MemorySizes, S3ModelMemorySizes, S3SizeError};
-use crate::esp_32_s3::neuron_block::NeuronMask;
-use crate::esp_32_s3::potential_loops::PotentialLoops;
-use crate::esp_32_s3::spike_train::{fires_in_a_row, fires_in_a_word, with_fires};
-use burst_basis::neuron_io::NeuronSignal;
-use connectome_basis::neuron_models::model_basis::NeuronModel;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantKind;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::{NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyTrait};
-use connectome_basis::quantization_levels::{FeagiIndexQuantization, FeagiIndexQuantizationLow, MembranePotentialQuantization};
-use connectome_basis::spike_train::BURSTS_PER_WORD;
-use feagi_basis::neurons::CorticalAreaNeuronPotential;
-use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedElementBase, QuantizedUnsignedIntegerTrait};
+use crate::burst_esp32::esp_32_s3::connectome::{S3CorticalModelElement, S3NeuronModel, S3NeuronModelCollection, S3NeuronModelCollections};
+use crate::burst_esp32::esp_32_s3::memory_plan::{S3ItemLayout, S3Layouts, S3MemoryItem, S3MemoryNeed};
+use crate::burst_esp32::esp_32_s3::memory_sizes::{add, S3MemorySizes, S3ModelMemorySizes, S3SizeError};
+use crate::burst_esp32::esp_32_s3::neuron_block::NeuronMask;
+use crate::burst_esp32::esp_32_s3::potential_loops::PotentialLoops;
+use crate::burst_esp32::esp_32_s3::spike_train::{fires_in_a_row, fires_in_a_word, with_fires};
+use crate::burst_basis::neuron_io::NeuronSignal;
+use crate::connectome_basis::neuron_models::model_basis::NeuronModel;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantKind;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::{NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyTrait};
+use crate::connectome_basis::quantization_levels::{FeagiIndexQuantization, FeagiIndexQuantizationLow, MembranePotentialQuantization};
+use crate::connectome_basis::spike_train::BURSTS_PER_WORD;
+use crate::basis::neurons::CorticalAreaNeuronPotential;
+use crate::basis::prelude::{QuantizedDecimalTrait, QuantizedElementBase, QuantizedUnsignedIntegerTrait};
 
 type Potential<NM> = CorticalAreaNeuronPotential<<NM as MembranePotentialQuantization>::MembranePotentialQuant>;
 

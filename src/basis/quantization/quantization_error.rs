@@ -1,4 +1,4 @@
-use crate::quantization::quantizable::DataValueQuantizationError;
+use crate::basis::quantization::quantizable::DataValueQuantizationError;
 use thiserror::Error;
 
 #[derive(Error, Debug)]

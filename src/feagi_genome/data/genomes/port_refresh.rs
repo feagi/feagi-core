@@ -1,16 +1,16 @@
 //! Keeping the ports of the regions right after the brain changed, for the designer and the builder alike
 
-use crate::basis::brain_region::BrainRegionID;
-use crate::basis::brain_region_ports::{PortSignal, PortSignalSource, RegionPorts};
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::basis::cortical_area::motor::unit_area::CSTMotorUnitArea;
-use crate::basis::cortical_area::sensor::unit_area::CSTSensorUnitArea;
-use crate::basis::cortical_area::CorticalSubType;
-use feagi_io_units::AreaCoding;
+use crate::feagi_genome::basis::brain_region::BrainRegionID;
+use crate::feagi_genome::basis::brain_region_ports::{PortSignal, PortSignalSource, RegionPorts};
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::feagi_genome::basis::cortical_area::motor::unit_area::CSTMotorUnitArea;
+use crate::feagi_genome::basis::cortical_area::sensor::unit_area::CSTSensorUnitArea;
+use crate::feagi_genome::basis::cortical_area::CorticalSubType;
+use crate::feagi_io_units::AreaCoding;
 use std::collections::{HashMap, HashSet};
 
 /// A region with its ports, which are changed where they are
-pub(crate) struct RegionToRefresh<'a> {
+pub(in crate::feagi_genome) struct RegionToRefresh<'a> {
     pub id: BrainRegionID,
     /// None for the root
     pub parent: Option<BrainRegionID>,
@@ -19,7 +19,7 @@ pub(crate) struct RegionToRefresh<'a> {
 
 /// What a refresh asks about an area
 #[derive(Clone, Copy)]
-pub(crate) struct AreaToRefresh {
+pub(in crate::feagi_genome) struct AreaToRefresh {
     pub region: BrainRegionID,
     /// Known for areas of sensor and motor units
     pub coding: Option<AreaCoding>,
@@ -44,7 +44,7 @@ fn side_of(area: &CorticalIdentifier) -> Option<Side> {
 
 /// Drops non-ports from port lists (deepest first) and their signal types, then derives port signal types not stated by a person.
 /// `wires` are signal carrying connections: mappings with rules, memory inputs, learned mappings.
-pub(crate) fn refresh_ports(
+pub(in crate::feagi_genome) fn refresh_ports(
     mut regions: Vec<RegionToRefresh<'_>>,
     areas: &HashMap<CorticalIdentifier, AreaToRefresh>,
     wires: &[(CorticalIdentifier, CorticalIdentifier)],

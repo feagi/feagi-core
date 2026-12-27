@@ -159,7 +159,7 @@ fn waiting_for_a_value_that_was_never_set_does_not_call_it_too_old() {
     next_burst(&mut agent);
     assert_eq!(
         agent.send_confirmed(Duration::from_millis(500)).map(|_| ()),
-        Err(feagi_agent_loop::agent::NotConfirmed::NothingNew)
+        Err(crate::feagi_agent_loop::agent::NotConfirmed::NothingNew)
     );
     agent.disconnect();
     stop_brain(brain);

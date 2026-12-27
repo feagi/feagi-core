@@ -2,19 +2,19 @@
 //! files. The words are those of the REST interface. A file is only fully checked by [`check_genome_file`]
 
 use super::*;
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
-use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::ConnectivityRuleIdentifier as RuleId;
-use crate::data::containers::modulator::ModulatorContainer;
-use crate::data::genomes::designer::ports::RegionPortView;
-use crate::genome_worker::genome_load::MAX_GENOME_FILE_BYTES;
-use crate::genome_worker::genome_server::requests::categories::prelude::{MappingRule, ModulatorInfo, MorphologyDefinition, PortEncodingEntry};
-use crate::genome_worker::genome_server::response_processing::cortical_area::area_info;
-use crate::genome_worker::genome_server::response_processing::cortical_mapping::{fixed_rule, plastic_rule, with_modulators};
-use crate::genome_worker::genome_server::response_processing::learned_rule::LEARNED_RULE;
-use crate::genome_worker::genome_server::response_processing::modulator::modulator_info;
-use crate::genome_worker::genome_server::response_processing::morphology::morphology_definition;
-use crate::genome_worker::genome_server::response_processing::region_ports::encoding_entries;
-use feagi_basis::quantization::quantizable::QuantizedDecimalTrait;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::ConnectivityRuleIdentifier as RuleId;
+use crate::feagi_genome::data::containers::modulator::ModulatorContainer;
+use crate::feagi_genome::data::genomes::designer::ports::RegionPortView;
+use crate::feagi_genome::genome_worker::genome_load::MAX_GENOME_FILE_BYTES;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::{MappingRule, ModulatorInfo, MorphologyDefinition, PortEncodingEntry};
+use crate::feagi_genome::genome_worker::genome_server::response_processing::cortical_area::area_info;
+use crate::feagi_genome::genome_worker::genome_server::response_processing::cortical_mapping::{fixed_rule, plastic_rule, with_modulators};
+use crate::feagi_genome::genome_worker::genome_server::response_processing::learned_rule::LEARNED_RULE;
+use crate::feagi_genome::genome_worker::genome_server::response_processing::modulator::modulator_info;
+use crate::feagi_genome::genome_worker::genome_server::response_processing::morphology::morphology_definition;
+use crate::feagi_genome::genome_worker::genome_server::response_processing::region_ports::encoding_entries;
+use crate::basis::quantization::quantizable::QuantizedDecimalTrait;
 use std::collections::BTreeMap;
 
 /// Raised when a field changes its meaning, not when one is added
@@ -341,8 +341,8 @@ pub fn describe_genome_file<FIQ: FeagiIndexQuantization>(bytes: &[u8]) -> Result
 mod tests {
     use super::super::tests::made_up_genome;
     use super::*;
-    use crate::genome_worker::genome_server::response_processing::cortical_area::neuron_count_of;
-    use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
+    use crate::feagi_genome::genome_worker::genome_server::response_processing::cortical_area::neuron_count_of;
+    use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
 
     type Fiq = FeagiIndexQuantizationLegacy;
 

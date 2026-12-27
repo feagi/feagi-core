@@ -1,10 +1,10 @@
 //! The ports of the regions, after edits of the running brain
 
 use super::*;
-use crate::basis::brain_region_ports::{PortKind, PortSignal, PortSignalSource, RegionPorts};
-use crate::basis::cortical_area::motor::unit_area::CSTMotorUnitArea;
-use crate::basis::cortical_area::sensor::unit_area::CSTSensorUnitArea;
-use feagi_io_units::{AreaCoding, Frames, MotorUnit, Placement, SensorUnit, UnitArea, UnitAreaRole, ValueCount};
+use crate::feagi_genome::basis::brain_region_ports::{PortKind, PortSignal, PortSignalSource, RegionPorts};
+use crate::feagi_genome::basis::cortical_area::motor::unit_area::CSTMotorUnitArea;
+use crate::feagi_genome::basis::cortical_area::sensor::unit_area::CSTSensorUnitArea;
+use crate::feagi_io_units::{AreaCoding, Frames, MotorUnit, Placement, SensorUnit, UnitArea, UnitAreaRole, ValueCount};
 
 /// Two sensors in the root that feed A, and B that feeds a motor in the root. A and B are in Inner, which is in Outer.
 /// Both regions list A as input and B as output

@@ -1,9 +1,9 @@
-use crate::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
-use crate::parallelism::feagi_channel::recycling::{Recyclable, RecyclableRecyclePolicy};
-use crate::parallelism::feagi_channel::request_response_channel::channel_backend::FeagiRequestResponseChannelBackend;
-use crate::parallelism::feagi_channel::request_response_channel::requester::{FeagiRequester};
-use crate::parallelism::feagi_channel::request_response_channel::responder::FeagiResponder;
-use crate::parallelism::feagi_channel::request_response_channel::shared_structs::{ReplySlot, RequestSlot};
+use crate::basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
+use crate::basis::parallelism::feagi_channel::recycling::{Recyclable, RecyclableRecyclePolicy};
+use crate::basis::parallelism::feagi_channel::request_response_channel::channel_backend::FeagiRequestResponseChannelBackend;
+use crate::basis::parallelism::feagi_channel::request_response_channel::requester::{FeagiRequester};
+use crate::basis::parallelism::feagi_channel::request_response_channel::responder::FeagiResponder;
+use crate::basis::parallelism::feagi_channel::request_response_channel::shared_structs::{ReplySlot, RequestSlot};
 
 //region Channel Backend
 
@@ -51,13 +51,13 @@ pub type FeagiResponderAlloc<Request, Response> = FeagiResponder<Request, Respon
 //region Request
 
 /// Request transmitter used by alloc requesters
-pub(crate) type FeagiRequestTransmitterAlloc<Request, Response> = thingbuf::mpsc::Sender<
+pub(in crate::basis) type FeagiRequestTransmitterAlloc<Request, Response> = thingbuf::mpsc::Sender<
     RequestSlot<Request, FeagiReplyTransmitterAlloc<Response>>,
     RecyclableRecyclePolicy<RequestSlot<Request, FeagiReplyTransmitterAlloc<Response>>>,
 >;
 
 /// Request receiver used by alloc responders
-pub(crate) type FeagiRequestReceiverAlloc<Request, Response> = thingbuf::mpsc::Receiver<
+pub(in crate::basis) type FeagiRequestReceiverAlloc<Request, Response> = thingbuf::mpsc::Receiver<
     RequestSlot<Request, FeagiReplyTransmitterAlloc<Response>>,
     RecyclableRecyclePolicy<RequestSlot<Request, FeagiReplyTransmitterAlloc<Response>>>,
 >;
@@ -67,9 +67,9 @@ pub(crate) type FeagiRequestReceiverAlloc<Request, Response> = thingbuf::mpsc::R
 //region Reply
 
 /// Reply transmitter carried inside alloc requests
-pub(crate) type FeagiReplyTransmitterAlloc<Response> = thingbuf::mpsc::Sender<ReplySlot<Response>, RecyclableRecyclePolicy<ReplySlot<Response>>>;
+pub(in crate::basis) type FeagiReplyTransmitterAlloc<Response> = thingbuf::mpsc::Sender<ReplySlot<Response>, RecyclableRecyclePolicy<ReplySlot<Response>>>;
 
 /// Reply receiver used by alloc requesters
-pub(crate) type FeagiReplyReceiverAlloc<Response> = thingbuf::mpsc::Receiver<ReplySlot<Response>, RecyclableRecyclePolicy<ReplySlot<Response>>>;
+pub(in crate::basis) type FeagiReplyReceiverAlloc<Response> = thingbuf::mpsc::Receiver<ReplySlot<Response>, RecyclableRecyclePolicy<ReplySlot<Response>>>;
 
 //endregion

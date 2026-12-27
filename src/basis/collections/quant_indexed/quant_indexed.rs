@@ -1,5 +1,5 @@
 use super::QuantIndexedError;
-use crate::quantization::prelude::*;
+use crate::basis::quantization::prelude::*;
 #[cfg(feature = "alloc")]
 use alloc::{vec, vec::Vec};
 use core::marker::PhantomData;
@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QuantIndexed<QI, S> {
-    pub(crate) data: S,
-    pub(crate) _marker: PhantomData<QI>,
+    pub(in crate::basis) data: S,
+    pub(in crate::basis) _marker: PhantomData<QI>,
 }
 
 
@@ -250,7 +250,7 @@ impl<QI: QuantizedUnsignedIntegerTrait, S: QuantContiguousStore> QuantIndexed<QI
     }
 
     /// Rayon parallel iterator
-    #[cfg(feature = "rayon")]
+    #[cfg(feature = "burst-cpu")]
     pub fn rayon_iter(&self) -> rayon::slice::Iter<'_, S::Elem>
     where
         S::Elem: Send + Sync,
@@ -307,7 +307,7 @@ impl<QI: QuantizedUnsignedIntegerTrait, S: QuantContiguousStoreMut> QuantIndexed
         self.data.store_as_mut_slice().iter_mut()
     }
 
-    #[cfg(feature = "rayon")]
+    #[cfg(feature = "burst-cpu")]
     pub fn rayon_iter_mut(&mut self) -> rayon::slice::IterMut<'_, S::Elem>
     where
         S::Elem: Send + Sync,

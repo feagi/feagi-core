@@ -5,7 +5,7 @@ use core::num::{NonZeroU16, NonZeroU32};
 
 use super::percentage::Column;
 use super::{check_depth, require_len, CoderError, Voxel};
-use crate::coding::Placement;
+use crate::feagi_io_units::coding::Placement;
 
 /// The columns of an absolute area with three axes.
 const ABSOLUTE_COLUMNS: u32 = 3;
@@ -34,7 +34,7 @@ pub enum PointerForm {
 
 impl PointerForm {
     /// The columns of one channel in this form.
-    pub(crate) const fn columns(self) -> u32 {
+    pub(in crate::feagi_io_units) const fn columns(self) -> u32 {
         match self {
             Self::Absolute => ABSOLUTE_COLUMNS,
             Self::AbsoluteOneColumn => 1,

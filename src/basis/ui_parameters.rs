@@ -123,7 +123,7 @@ macro_rules! static_parameters_builder {
         #[derive(Debug, Clone, PartialEq)]
         pub struct $parent {
             $(
-                pub $field: ($value_ty, $crate::ui_parameters::TranslationIndex, bool),
+                pub $field: ($value_ty, $crate::basis::ui_parameters::TranslationIndex, bool),
             )*
         }
 
@@ -144,19 +144,19 @@ macro_rules! static_parameters_builder {
             }
 
 
-            pub fn to_general_list(&self) -> $crate::ui_parameters::UIFieldGeneralList {
+            pub fn to_general_list(&self) -> $crate::basis::ui_parameters::UIFieldGeneralList {
                 let parameters = ::std::vec![
                     $(
-                        $crate::ui_parameters::UIFieldGeneralParameter {
+                        $crate::basis::ui_parameters::UIFieldGeneralParameter {
                             default_name: ::std::string::String::from(stringify!($field)),
                             translation_index: self.$field.1,
                             parameter_type:
-                                $crate::ui_parameters::UIParameterValue::to_parameter_type(self.$field.0),
+                                $crate::basis::ui_parameters::UIParameterValue::to_parameter_type(self.$field.0),
                             disabled: self.$field.2,
                         },
                     )*
                 ];
-                $crate::ui_parameters::UIFieldGeneralList::new(
+                $crate::basis::ui_parameters::UIFieldGeneralList::new(
                     ::std::string::String::from(stringify!($parent)),
                     parameters,
                 )
@@ -165,14 +165,14 @@ macro_rules! static_parameters_builder {
 
         impl $change {
             pub fn try_from_change_list(
-                list: $crate::ui_parameters::UIFieldDataChangeList,
+                list: $crate::basis::ui_parameters::UIFieldDataChangeList,
             ) -> ::std::result::Result<Self, ()> {
                 let mut changes = list.optional_changes.into_iter();
                 let result = Self {
                     $(
                         $field: {
                             let change = changes.next().ok_or(  () )?;
-                            <$value_ty as $crate::ui_parameters::UIParameterValue>::try_from_change(change)
+                            <$value_ty as $crate::basis::ui_parameters::UIParameterValue>::try_from_change(change)
                                 .map_err(|_| () )?
                         },
                     )*

@@ -1,8 +1,8 @@
-use crate::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierCollisionPolicy;
-use crate::basis::cortical_area::cortical_identifiers::inner::{
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierCollisionPolicy;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::inner::{
     CorticalIdentifierInner, CorticalIdentifierInnerEncoder, CorticalIdentifierInnerParseError,
 };
-use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNG;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNG;
 
 /// Encodes to the 6 bytes at random. Retries up to eight times on collision. Used by many areas.
 /// Does not contain any relevant data

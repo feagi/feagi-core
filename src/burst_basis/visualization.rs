@@ -1,13 +1,13 @@
 #[cfg(feature = "alloc")]
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
 #[cfg(feature = "alloc")]
-use connectome_basis::visualization::BurstVisualizationData;
+use crate::connectome_basis::visualization::BurstVisualizationData;
 #[cfg(feature = "alloc")]
-use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::{FeagiChannelBuilder, FeagiChannelTransmitter};
+use crate::basis::parallelism::feagi_channel::base_channels::base_channels::{FeagiChannelBuilder, FeagiChannelTransmitter};
 #[cfg(feature = "alloc")]
-use feagi_basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelTransmitError;
+use crate::basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelTransmitError;
 #[cfg(feature = "alloc")]
-use feagi_basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
+use crate::basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
 
 /// Used by a burst engine to indicate visualization support. Only a marker; it never crosses
 /// threads itself, but its transmitter is moved into whatever worker runs the engine

@@ -1,10 +1,10 @@
 //! Cortical mappings: the synaptic connection rules between a source and a destination cortical
 //! area. Converted from the old `cortical_mapping` endpoints.
 
-use crate::basis::error_words::ErrorWords;
-use feagi_basis::feagi_basis_proc_common::define_request_message_category;
+use crate::feagi_genome::basis::error_words::ErrorWords;
+use crate::basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::{BTreeMap, HashMap};
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
 use super::cortical_area::ModulatorsWithoutDriver;
 
 /// A plasticity number of a request. Brain Visualizer writes whole numbers as decimals (5.0), so both forms are read. The reply always
@@ -163,7 +163,7 @@ pub enum EditResetMappingWeightsFeagiRequestMessageError {
     NotImplemented,
 }
 
-impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditResetMappingWeightsFeagiRequestMessageError {
+impl crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditResetMappingWeightsFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
 }
 
@@ -230,7 +230,7 @@ pub enum EditMappingPropertiesFeagiRequestMessageError {
     NotImplemented,
 }
 
-impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditMappingPropertiesFeagiRequestMessageError {
+impl crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditMappingPropertiesFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
 }
 

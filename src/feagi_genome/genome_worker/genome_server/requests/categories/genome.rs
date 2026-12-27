@@ -2,12 +2,12 @@
 //!
 //! Converted from the old `genome` endpoints.
 
-use crate::genome_worker::genome_server::change_log::{ChangeSnapshot, GenomeChange, GenomeChangeID, GenomeChangeOperation};
-use crate::basis::brain_region_ports::PortSizes;
+use crate::feagi_genome::genome_worker::genome_server::change_log::{ChangeSnapshot, GenomeChange, GenomeChangeID, GenomeChangeOperation};
+use crate::feagi_genome::basis::brain_region_ports::PortSizes;
 use super::cortical_area::FieldNames;
 use super::region::PortEncodingEntry;
-use crate::basis::error_words::ErrorWords;
-use feagi_basis::feagi_basis_proc_common::define_request_message_category;
+use crate::feagi_genome::basis::error_words::ErrorWords;
+use crate::basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::{BTreeMap, HashMap};
 use std::time::SystemTime;
 
@@ -71,7 +71,7 @@ pub enum CreateAmalgamationDestinationFeagiRequestMessageError {
     Failed(ErrorWords),
 }
 
-impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError
+impl crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError
     for CreateAmalgamationDestinationFeagiRequestMessageError
 {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
@@ -113,7 +113,7 @@ pub struct CorticalTemplate {
     pub description: String,
 }
 
-use crate::genome_worker::genome_server::requests::categories::stub_errors::LegacyStubError;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::stub_errors::LegacyStubError;
 
 /// What replaying a change did
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -147,7 +147,7 @@ pub enum ApplyChangeError {
     EngineFailed,
 }
 
-impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for ApplyChangeError {
+impl crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for ApplyChangeError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
 }
 

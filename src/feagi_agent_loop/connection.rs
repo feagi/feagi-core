@@ -1,40 +1,40 @@
 //! One connection of an agent to a brain, from finding it to the end of the link. What to do when it ends is up to
-//! [`crate::agent`]
+//! [`crate::feagi_agent_loop::agent`]
 
-use crate::description::{ReadDescriptionError, WriteDescriptionError, MAX_DESCRIBED_REGISTRATION_BYTES};
-use crate::frames::{read_brain_frame, BrainHeader, BrainState, FrameAreas};
-use crate::keys::{brain_frame_keys, motor_key_of_any_brain, registration_key, sensor_key, Key};
-use crate::registration::{
+use crate::feagi_agent_loop::description::{ReadDescriptionError, WriteDescriptionError, MAX_DESCRIBED_REGISTRATION_BYTES};
+use crate::feagi_agent_loop::frames::{read_brain_frame, BrainHeader, BrainState, FrameAreas};
+use crate::feagi_agent_loop::keys::{brain_frame_keys, motor_key_of_any_brain, registration_key, sensor_key, Key};
+use crate::feagi_agent_loop::registration::{
     AcceptedRegistration, AgentRegistrationReply, AgentRegistrationRequest, FeagiAgentIdentifier, RegistrationRefusal, StimulatedAreas,
     MAX_REGISTRATION_BYTES, MAX_UNITS_OF_AGENT,
 };
 use core::cell::Cell;
 use core::time::Duration;
-use feagi_basis::parallelism::block_on_thread;
-use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelReceiver;
-use feagi_basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelReceiveError;
-use feagi_basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
-use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::{FeagiWorkerBuilder, WorkerStartError};
-use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
-use feagi_interop::node::feagi_node_flags::FeagiNodeFlags;
-use feagi_interop::node::feagi_node_id::FeagiNodeID;
-use feagi_interop::node::feagi_role::{FeagiRole, FeagiRoles};
-use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfiguration;
-use feagi_interop::transport::zenoh::zenoh_worker_builder::{FeagiBuildZenohWorkerError, ZenohStdWorker, ZenohWorkerBuilder, ZenohWorkerRequests};
-use feagi_interop::transport::zenoh::zenoh_worker_requests::{ZenohQueryReply, ZenohReceiver, ZenohSample, ZenohSender, ZenohWorkerRequestError};
-use feagi_io_units::CorticalUnitSpawnRequest;
+use crate::basis::parallelism::block_on_thread;
+use crate::basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelReceiver;
+use crate::basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelReceiveError;
+use crate::basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
+use crate::basis::parallelism::feagi_worker::feagi_worker_builder::{FeagiWorkerBuilder, WorkerStartError};
+use crate::basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
+use crate::feagi_interop::node::feagi_node_flags::FeagiNodeFlags;
+use crate::feagi_interop::node::feagi_node_id::FeagiNodeID;
+use crate::feagi_interop::node::feagi_role::{FeagiRole, FeagiRoles};
+use crate::feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfiguration;
+use crate::feagi_interop::transport::zenoh::zenoh_worker_builder::{FeagiBuildZenohWorkerError, ZenohStdWorker, ZenohWorkerBuilder, ZenohWorkerRequests};
+use crate::feagi_interop::transport::zenoh::zenoh_worker_requests::{ZenohQueryReply, ZenohReceiver, ZenohSample, ZenohSender, ZenohWorkerRequestError};
+use crate::feagi_io_units::CorticalUnitSpawnRequest;
 
 const DISCOVERY_CAPACITY: usize = 64;
 const REPLY_CAPACITY: usize = 4;
 
 /// How many brain frames can wait to be read. Newer ones are dropped when it is full
-pub(crate) const BRAIN_FRAME_CAPACITY: usize = 64;
+pub(in crate::feagi_agent_loop) const BRAIN_FRAME_CAPACITY: usize = 64;
 
 const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(2);
 const REGISTRATION_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// An agent's place on the network. Kept over registrations, so that none of them starts or stops a worker
-pub(crate) struct Node {
+pub(in crate::feagi_agent_loop) struct Node {
     /// A handle on the worker's session. Always dropped before the worker: the last handle closes the session where it
     /// is dropped, and Zenoh panics if that is on a runtime with only one thread. So it stays the first field
     sender: ZenohSender,
@@ -45,18 +45,18 @@ pub(crate) struct Node {
 }
 
 /// What one accepted registration gives
-pub(crate) struct Registered {
-    pub(crate) sensor_key: Key,
+pub(in crate::feagi_agent_loop) struct Registered {
+    pub(in crate::feagi_agent_loop) sensor_key: Key,
     /// Where the brain writes to this agent
-    pub(crate) brain_keys: [Key; 2],
-    pub(crate) registration: AcceptedRegistration,
+    pub(in crate::feagi_agent_loop) brain_keys: [Key; 2],
+    pub(in crate::feagi_agent_loop) registration: AcceptedRegistration,
 }
 
 impl Node {
     /// Connects to the network and subscribes to the brain frames. Connecting blocks the thread, and must not happen
     /// on one of a runtime with only one thread, as Zenoh panics there. A future dropped later takes the node with it,
     /// which then leaves the network
-    pub(crate) async fn open(zenoh_config: ZenohConfiguration) -> Result<Self, ConnectionError> {
+    pub(in crate::feagi_agent_loop) async fn open(zenoh_config: ZenohConfiguration) -> Result<Self, ConnectionError> {
         let mut roles = FeagiRoles::new();
         roles.set_role(FeagiRole::FeagiEmbodimentAgent, true);
         let mut flags = FeagiNodeFlags::new();
@@ -90,7 +90,7 @@ impl Node {
 
     /// Finds a brain that accepts bodies and registers with it. May be dropped halfway: the next call asks anew, and
     /// the brain forgets what this node asked before
-    pub(crate) async fn register(
+    pub(in crate::feagi_agent_loop) async fn register(
         &mut self,
         agent_id: Option<&FeagiAgentIdentifier>,
         units: &heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT>,
@@ -128,24 +128,24 @@ impl Node {
     }
 
     /// Never waits. Only fails if the connection was closed, which the missing brain frames show as well
-    pub(crate) fn send(&self, key: &Key, frame: &[u8]) {
+    pub(in crate::feagi_agent_loop) fn send(&self, key: &Key, frame: &[u8]) {
         let _ = self.sender.send(key, frame.to_vec());
     }
 
     /// The channel the brain frames arrive on
-    pub(crate) fn brain_frames(&self) -> &ZenohReceiver<ZenohSample> {
+    pub(in crate::feagi_agent_loop) fn brain_frames(&self) -> &ZenohReceiver<ZenohSample> {
         &self.brain_frames
     }
 
     /// Leaves the network, and waits until that is done
-    pub(crate) fn disconnect(self) {
+    pub(in crate::feagi_agent_loop) fn disconnect(self) {
         let Self { sender, worker, .. } = self;
         drop(sender);
         stop(worker);
     }
 
     /// Like [`Self::disconnect`], without blocking the thread
-    pub(crate) async fn disconnect_async(self) {
+    pub(in crate::feagi_agent_loop) async fn disconnect_async(self) {
         let Self { sender, mut worker, .. } = self;
         drop(sender);
         // The worker closes the session before it answers, so there is no thread to wait for
@@ -154,7 +154,7 @@ impl Node {
 
     /// Ends the worker and leaves the rest of the node, as when the session ends by itself
     #[cfg(test)]
-    pub(crate) fn end_worker(&mut self) {
+    pub(in crate::feagi_agent_loop) fn end_worker(&mut self) {
         let _ = block_on_thread(self.worker.stop());
     }
 }
@@ -200,7 +200,7 @@ impl Connection {
 
     /// Like [`Self::open_with_motor_rate`], with what [`write_description`] wrote for the units
     ///
-    /// [`write_description`]: crate::description::write_description
+    /// [`write_description`]: crate::feagi_agent_loop::description::write_description
     pub fn open_described<'a>(
         zenoh_config: ZenohConfiguration,
         agent_id: impl Into<Option<&'a FeagiAgentIdentifier>>,
@@ -313,8 +313,7 @@ pub enum ConnectionError {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/common/ports.rs"]
-mod ports;
+use crate::test_ports as ports;
 
 #[cfg(test)]
 mod tests {
@@ -323,7 +322,7 @@ mod tests {
     use core::future::Future;
     use core::pin::pin;
     use core::task::{Context, Waker};
-    use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
+    use crate::feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
     use std::time::Instant;
 
     /// How many agent nodes `observer` sees on the network

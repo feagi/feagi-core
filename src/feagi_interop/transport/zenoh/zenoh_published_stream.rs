@@ -1,5 +1,5 @@
-use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelReceiver;
-use feagi_basis::parallelism::feagi_channel::recycling::Recyclable;
+use crate::basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelReceiver;
+use crate::basis::parallelism::feagi_channel::recycling::Recyclable;
 
 /// A channel the zenoh worker publishes everything from, given to it when it is built. Meant for data
 /// where only the latest matters: when several items are waiting only the newest is published, and items

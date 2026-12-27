@@ -1,8 +1,8 @@
 //! The board rule, port lists and moves, on the running brain
 
 use super::*;
-use crate::basis::brain_region_ports::{PortKind, PortSignal, PortSignalSource, RegionPorts};
-use crate::data::genomes::storage::{GenomeStorage, GenomeStorageLiteOrFull as Saved};
+use crate::feagi_genome::basis::brain_region_ports::{PortKind, PortSignal, PortSignalSource, RegionPorts};
+use crate::feagi_genome::data::genomes::storage::{GenomeStorage, GenomeStorageLiteOrFull as Saved};
 
 const REFUSAL: &str = "Rejected: it would add mappings that cross a brain region edge without going through its ports: ";
 

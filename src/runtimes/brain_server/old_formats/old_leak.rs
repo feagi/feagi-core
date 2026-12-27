@@ -2,11 +2,11 @@
 //! edit with one becomes an edit of the genome's own `neuron_leak_homeostat`, and reading an area gives the block beside that
 
 use super::in_properties::InProperties;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{LeakRule, LeakSetPoint, LeakTarget, SilentNeurons};
-use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{LeakRule, LeakSetPoint, LeakTarget, SilentNeurons};
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{
     CorticalAreaInfo, NeuronLeakHomeostat, NeuronLeakHomeostatChanges,
 };
-use feagi_genome::genome_worker::genome_server::requests::unread::{UnknownKeys, Unread};
+use crate::feagi_genome::genome_worker::genome_server::requests::unread::{UnknownKeys, Unread};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// The name of the block

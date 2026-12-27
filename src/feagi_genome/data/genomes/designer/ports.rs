@@ -2,17 +2,17 @@
 //! areas ends with [`GenomeDesigner::refresh_ports`], also one that failed part way
 
 use super::{BoardRuleError, GenomeDesigner};
-use crate::basis::brain_region::BrainRegionID;
-use crate::basis::brain_region_ports::{PortSignal, PortSignalSource, RegionPorts};
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::basis::error_words::{error_words, ErrorWords};
-use crate::data::genomes::port_refresh::{self, AreaToRefresh, RegionToRefresh};
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_genome::basis::brain_region::BrainRegionID;
+use crate::feagi_genome::basis::brain_region_ports::{PortSignal, PortSignalSource, RegionPorts};
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::feagi_genome::basis::error_words::{error_words, ErrorWords};
+use crate::feagi_genome::data::genomes::port_refresh::{self, AreaToRefresh, RegionToRefresh};
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use std::collections::{HashMap, HashSet};
 
 /// What to change of the ports of one region. What is None stays as it is
 #[derive(Clone, Debug, Default)]
-pub(crate) struct RegionPortsEdit {
+pub(in crate::feagi_genome) struct RegionPortsEdit {
     pub inputs: Option<Vec<CorticalIdentifier>>,
     pub outputs: Option<Vec<CorticalIdentifier>>,
     /// Some states the signal type of a port, whatever source it names. None takes a stated one back, so the wiring decides again
@@ -21,7 +21,7 @@ pub(crate) struct RegionPortsEdit {
 
 /// Why the ports of a region could not be changed. Nothing was changed then
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum EditRegionPortsError {
+pub(in crate::feagi_genome) enum EditRegionPortsError {
     #[error("Brain region {0} does not exist")]
     RegionNotFound(BrainRegionID),
     /// Names the area, the region and the side
@@ -39,7 +39,7 @@ pub(crate) enum EditRegionPortsError {
 
 /// The ports of one region, as they are read
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct RegionPortView {
+pub(in crate::feagi_genome) struct RegionPortView {
     /// The members that a connection from another region reaches, in the order of their IDs
     pub inputs: Vec<CorticalIdentifier>,
     /// The members that connect to an area of another region, in the order of their IDs
@@ -54,7 +54,7 @@ pub(crate) struct RegionPortView {
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// Drops the listed areas that are no ports of their region any more, and works out the signal types of the others from
     /// the wiring. What a person stated stays. Doesn't ask the connectome
-    pub(crate) fn refresh_ports(&mut self) {
+    pub(in crate::feagi_genome) fn refresh_ports(&mut self) {
         let areas = self
             .cortical_areas
             .iter()
@@ -87,7 +87,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// Replaces the lists of ports of a region, states signal types of its member ports, or takes stated ones back. All or nothing. An
     /// area that is taken off both lists loses its signal type
-    pub(crate) fn edit_region_ports(&mut self, region: &BrainRegionID, edit: RegionPortsEdit) -> Result<(), EditRegionPortsError> {
+    pub(in crate::feagi_genome) fn edit_region_ports(&mut self, region: &BrainRegionID, edit: RegionPortsEdit) -> Result<(), EditRegionPortsError> {
         use EditRegionPortsError as Error;
         let mut board = self.board();
         let before = board.violations();
@@ -156,7 +156,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// The ports of every region
-    pub(crate) fn region_port_views(&self) -> HashMap<BrainRegionID, RegionPortView> {
+    pub(in crate::feagi_genome) fn region_port_views(&self) -> HashMap<BrainRegionID, RegionPortView> {
         let board = self.board();
         let ports_of = |id: &BrainRegionID| {
             if id == self.get_root_brain_region_id() {

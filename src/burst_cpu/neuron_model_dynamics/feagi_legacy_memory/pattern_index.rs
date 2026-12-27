@@ -1,8 +1,8 @@
 //! Finds the memory neuron of a pattern: a fixed open-addressing table of neuron slots over a borrowed slice, without heap.
 //! The caller gives the pattern of a slot through a closure, as the neuron already holds it
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::PatternId;
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::pattern::PatternId;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
 
 /// A fixed hash table of slots. Linear probing from the low bits of the pattern; removal shifts entries back, so there are no tombstones
 pub struct PatternIndex<'a, FIQ: FeagiIndexQuantization> {

@@ -1,5 +1,5 @@
-use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNG;
-use crate::basis::cortical_area::cortical_identifiers::inner::{
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNG;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::inner::{
     CorticalIdentifierInner, CorticalIdentifierInnerEncoder, CorticalIdentifierInnerParseError,
 };
 use serde::{Deserialize, Serialize};

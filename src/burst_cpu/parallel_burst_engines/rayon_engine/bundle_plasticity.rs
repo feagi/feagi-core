@@ -1,20 +1,20 @@
 //! Gives a plastic axon bundle new plasticity settings in place; weights, traces, freeze and lists stay. Checked by `bundle_plasticity_tests`.
 
-use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
-use crate::parallel_burst_engines::rayon_engine::connectome::{RayonConnectome, RayonSynapseModel};
-use crate::parallel_burst_engines::rayon_engine::mapping_allocator::number_neurons;
-use burst_basis::connectome_reshaping::{
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::connectome::{RayonConnectome, RayonSynapseModel};
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::mapping_allocator::number_neurons;
+use crate::burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeResultantAxonBundlePlasticityReplace, ConnectomeReshapeStep,
     ConnectomeReshapeStepAxonBundlePlasticityReplace, ConnectomeReshapeStepHandler,
 };
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
     plastic_generator_parameters, SMV2VPlasticDataAxonBundleProperties, SMV2VPlasticQuantDefinition, SMV2VPlasticQuantEnum,
 };
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VDefinition;
-use connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VDefinition;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
 
 impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepAxonBundlePlasticityReplace<FIQ>, RayonConnectome<FIQ>>
     for RayonConnectomeAllocator<FIQ>

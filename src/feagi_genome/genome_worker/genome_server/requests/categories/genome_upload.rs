@@ -1,10 +1,10 @@
 //! Loading a brain from an uploaded genome file, and letting one wait to be added to the running brain
 
-use crate::genome_worker::genome_file_worker::{Loaded, NotLoaded, Sent, Upload, UploadCalls};
-use crate::genome_worker::genome_load::GenomeSource;
-use crate::genome_worker::genome_server::requests::categories::genome_file::GenomeLoadError;
+use crate::feagi_genome::genome_worker::genome_file_worker::{Loaded, NotLoaded, Sent, Upload, UploadCalls};
+use crate::feagi_genome::genome_worker::genome_load::GenomeSource;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_file::GenomeLoadError;
 use core::convert::Infallible;
-use feagi_basis::feagi_basis_proc_common::define_request_message_category;
+use crate::basis::feagi_basis_proc_common::define_request_message_category;
 
 define_request_message_category! {
     category_name: "GenomeUpload",

@@ -1,13 +1,13 @@
-use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::voxel_to_voxel::synaptogenesis::synapse_functions::{
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::synapse_functions::{
     VoxelToVoxelSynapseInternalGeneration, VoxelToVoxelSynapseScratchGeneration, VoxelToVoxelSynapseVarianceGeneration,
 };
-use crate::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
 #[cfg(feature = "alloc")]
-use crate::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesisStorageOrGenerator;
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleMapperEnum, VoxelToVoxelGeneratedSynapseMapping};
-use crate::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
-use crate::synapse_models::voxel_to_voxel::AxonBundleLocalSynapseCount;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesisStorageOrGenerator;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleMapperEnum, VoxelToVoxelGeneratedSynapseMapping};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::SynapseV2VModelDefinition;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::AxonBundleLocalSynapseCount;
 
 /// The axon bundle level data of a synaptogenesis generator, as a genome file holds it; the mapper is rebuilt from the rule and layouts.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]

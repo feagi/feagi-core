@@ -1,10 +1,10 @@
 //! A pool of fixed size records, linked by index in a free list, over a slice the caller owns.
 //! The caller may give a longer slice later and link the new records in
 
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
 
 /// What a record holds when there is no next record, and what a list holds when it is empty: the highest number of its link type
-pub(crate) const fn no_record<R: PoolRecord>() -> R::Link {
+pub(in crate::burst_cpu) const fn no_record<R: PoolRecord>() -> R::Link {
     <R::Link as QuantizedUnsignedIntegerTrait>::QUANT_MAX
 }
 

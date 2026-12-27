@@ -5,7 +5,7 @@ use super::area_locks::Brain;
 use super::genome::connected_genome;
 use super::slow_genome_manager::Stand;
 use super::*;
-use feagi_connectome::connectome_burst::burst_basis::neuron_io::BurstLoopState;
+use crate::feagi_connectome::connectome_burst::burst_basis::neuron_io::BurstLoopState;
 use std::io::{Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::thread;

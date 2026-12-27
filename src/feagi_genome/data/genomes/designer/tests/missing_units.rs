@@ -1,7 +1,7 @@
 //! The areas of a body are made all or none, also when the engine refuses one of them
 
 use super::*;
-use crate::basis::cortical_unit::{CreationFailure, CorticalUnitSpawnRequest, MotorUnit, SensorUnit, Unit};
+use crate::feagi_genome::basis::cortical_unit::{CreationFailure, CorticalUnitSpawnRequest, MotorUnit, SensorUnit, Unit};
 
 /// Two units of one area each, so the first area fits and the second can be refused
 fn units() -> [CorticalUnitSpawnRequest; 2] {
@@ -61,9 +61,9 @@ fn an_area_that_cannot_be_taken_away_again_leaves_the_engine_damaged_and_says_so
 
 #[test]
 fn new_areas_take_the_name_the_agent_gave_the_unit_and_others_keep_theirs() {
-    use crate::genome_worker::genome_server::unit_areas::UnitAreasQuestion;
-    use feagi_basis::parallelism::feagi_channel::recycling::Recyclable;
-    use feagi_io_units::GivenName;
+    use crate::feagi_genome::genome_worker::genome_server::unit_areas::UnitAreasQuestion;
+    use crate::basis::parallelism::feagi_channel::recycling::Recyclable;
+    use crate::feagi_io_units::GivenName;
     let mut brain = TestBrain::new(genome().0);
     let units = [
         units()[0],

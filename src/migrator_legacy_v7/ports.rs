@@ -1,14 +1,14 @@
 //! The ports of the regions: the areas the old genome marks as inputs and outputs, and their signal types
 
-use crate::areas::old_id_bytes;
-use crate::constants::*;
-use crate::error::MigrateError;
-use crate::input::{GenomeV7, Lenient, OriginalHeader, OriginalPorts, OriginalRegion, PortEncodingV7, PortSourceV7};
-use crate::report::DroppedPort;
-use feagi_genome::basis::brain_region::BrainRegionID;
-use feagi_genome::basis::brain_region_ports::{PortSignal, PortSignalSource, RegionPorts};
-use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use feagi_genome::data::genomes::genome_builder::GenomeBuilder;
+use crate::migrator_legacy_v7::areas::old_id_bytes;
+use crate::migrator_legacy_v7::constants::*;
+use crate::migrator_legacy_v7::error::MigrateError;
+use crate::migrator_legacy_v7::input::{GenomeV7, Lenient, OriginalHeader, OriginalPorts, OriginalRegion, PortEncodingV7, PortSourceV7};
+use crate::migrator_legacy_v7::report::DroppedPort;
+use crate::feagi_genome::basis::brain_region::BrainRegionID;
+use crate::feagi_genome::basis::brain_region_ports::{PortSignal, PortSignalSource, RegionPorts};
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::feagi_genome::data::genomes::genome_builder::GenomeBuilder;
 use std::collections::{BTreeMap, HashMap};
 
 /// A region whose ports were set, with the old id of every area in them
@@ -21,7 +21,7 @@ struct SetRegion<'a> {
 
 /// Puts the ports of the old regions on the new ones, once every area and mapping is in the genome, and derives what the old file
 /// does not state. Returns every entry that did not make it
-pub(crate) fn convert_ports(
+pub(in crate::migrator_legacy_v7) fn convert_ports(
     builder: &mut GenomeBuilder<Fiq>,
     genome: &GenomeV7,
     header: &OriginalHeader,

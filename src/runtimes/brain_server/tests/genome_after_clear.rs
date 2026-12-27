@@ -1,32 +1,32 @@
 //! A brain loaded into an engine that was cleared fires as in a FEAGI that was started with it. The reference genomes are
 //! outside the repository: `FEAGI_REFERENCE_SET` names their folder
 
-use feagi_basis::parallelism::block_on_thread;
-use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
-use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
-use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
-use feagi_connectome::connectome_burst::burst_basis::burst_engine::BurstEngine;
-use feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditResultantEnum;
-use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{ConnectomeReshapeStepClear, ConnectomeReshapeStepResultantEnum};
-use feagi_connectome::connectome_burst::burst_basis::multi_engine::BurstEngineIndex;
-use feagi_connectome::connectome_burst::burst_basis::neuron_io::{BurstEngineNeuronIo, NeuronSignal};
-use feagi_connectome::connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
-use feagi_connectome::connectome_burst::worker_commands::{NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
-use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
-use feagi_basis::parallelism::feagi_signal::implementations::std_signal::{FeagiSignalListenerStd, FeagiSignalStdBackend};
-use feagi_basis::parallelism::feagi_signal::signal_traits::FeagiSignalListener;
-use feagi_genome::genome_worker::genome_server::brain_access::BrainAccess;
-use feagi_genome::genome_worker::genome_server::worker_builder::GenomeManagerWorkerBuilder;
+use crate::basis::parallelism::block_on_thread;
+use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
+use crate::basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
+use crate::basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
+use crate::feagi_connectome::connectome_burst::burst_basis::burst_engine::BurstEngine;
+use crate::feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditResultantEnum;
+use crate::feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{ConnectomeReshapeStepClear, ConnectomeReshapeStepResultantEnum};
+use crate::feagi_connectome::connectome_burst::burst_basis::multi_engine::BurstEngineIndex;
+use crate::feagi_connectome::connectome_burst::burst_basis::neuron_io::{BurstEngineNeuronIo, NeuronSignal};
+use crate::feagi_connectome::connectome_burst::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
+use crate::feagi_connectome::connectome_burst::worker_commands::{NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
+use crate::feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
+use crate::basis::parallelism::feagi_signal::implementations::std_signal::{FeagiSignalListenerStd, FeagiSignalStdBackend};
+use crate::basis::parallelism::feagi_signal::signal_traits::FeagiSignalListener;
+use crate::feagi_genome::genome_worker::genome_server::brain_access::BrainAccess;
+use crate::feagi_genome::genome_worker::genome_server::worker_builder::GenomeManagerWorkerBuilder;
 use std::path::PathBuf;
 use std::time::Instant;
 
 type FIQ = FeagiIndexQuantizationLegacy;
 type Engine = CPURayonBurstEngine<FIQ, ()>;
 type Area =
-    EngineCorticalIndex<<FIQ as feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization>::CorticalAreaIndexCountQuant>;
+    EngineCorticalIndex<<FIQ as crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization>::CorticalAreaIndexCountQuant>;
 
 const BURSTS: usize = 1000;
 const RUN_SEED: u64 = 7;
@@ -119,7 +119,7 @@ fn fires(brain: &mut Brain) -> Vec<(usize, usize, usize, u32)> {
 
 fn input() -> [NeuronSignal<FIQ>; 1] {
     [NeuronSignal {
-        neuron: feagi_basis::neurons::CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(0),
+        neuron: crate::basis::neurons::CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(0),
         potential: 1000.0,
     }]
 }
@@ -153,7 +153,7 @@ fn reference_genomes() -> Vec<(String, Vec<u8>)> {
 }
 
 fn converted(bytes: &[u8]) -> GenomeStorageLiteOrFull<FIQ> {
-    feagi_migrator::migrate_genome(bytes).unwrap().genome
+    crate::feagi_migrator::migrate_genome(bytes).unwrap().genome
 }
 
 #[test]

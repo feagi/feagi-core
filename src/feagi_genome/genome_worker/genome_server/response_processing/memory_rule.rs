@@ -2,11 +2,11 @@
 //! connectivity rule: the memory area watches the source, and there are no synapses
 
 use super::cortical_mapping::fixed_rule;
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::data::genomes::designer::{CreateMemoryInputError, GenomeDesigner, MappingApplied};
-use crate::genome_worker::genome_server::requests::categories::prelude::*;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::feagi_genome::data::genomes::designer::{CreateMemoryInputError, GenomeDesigner, MappingApplied};
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
 
 /// The rule of a memory input, and of the playback from the memory area to its twin
 pub(super) const MEMORY_INPUT_RULE: &str = "episodic_memory";

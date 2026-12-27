@@ -1,6 +1,6 @@
 //! What the old interface refused in calls that do nothing
 
-use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError;
+use crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError;
 
 /// Refusals of the calls the old interface answered without doing anything, with its words
 #[derive(Clone, Debug, PartialEq, thiserror::Error, serde::Serialize, serde::Deserialize)]

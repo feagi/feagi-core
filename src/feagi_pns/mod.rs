@@ -1,5 +1,5 @@
 pub mod registration;
-#[cfg(feature = "std")]
+#[cfg(feature = "zenoh")]
 pub mod agent;
-#[cfg(feature = "std")]
+#[cfg(feature = "zenoh")]
 pub mod brain_registration;

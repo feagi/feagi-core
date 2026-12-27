@@ -1,6 +1,6 @@
 use core::hash::Hash;
-use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedDecimalUnwrappedTrait};
-use feagi_basis::quantization::quantizable::DecimalQuantizationLevel;
+use crate::basis::prelude::{QuantizedDecimalTrait, QuantizedDecimalUnwrappedTrait};
+use crate::basis::quantization::quantizable::DecimalQuantizationLevel;
 use half::{bf16, f16};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};

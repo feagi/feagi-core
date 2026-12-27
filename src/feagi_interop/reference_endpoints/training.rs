@@ -1,7 +1,7 @@
 //! Training: reinforcement learning signals (reward, punishment, shock) and fitness evaluation.
 //! Converted from the old `training` endpoints (`/v1/training/*`).
 
-use feagi_basis::feagi_basis_proc_common::define_request_message_category;
+use crate::basis::feagi_basis_proc_common::define_request_message_category;
 
 define_request_message_category! {
     category_name: "Training",

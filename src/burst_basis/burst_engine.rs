@@ -1,7 +1,7 @@
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use crate::connectome_editing::{ConnectomeAllocator, ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditResultantEnum, EngineConnectomeData};
-use crate::multi_engine::BurstEngineIndex;
-use crate::visualization::BurstEngineVisualizationSupport;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::burst_basis::connectome_editing::{ConnectomeAllocator, ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditResultantEnum, EngineConnectomeData};
+use crate::burst_basis::multi_engine::BurstEngineIndex;
+use crate::burst_basis::visualization::BurstEngineVisualizationSupport;
 
 /// Some implementation meant to process neurons and synapses in real time. The point of FEAGI
 pub trait BurstEngine<FIQ, VIS>: Sized

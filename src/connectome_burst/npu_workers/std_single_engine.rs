@@ -1,26 +1,26 @@
 //! A single Engine NPU. The NPU / Burst Loop and the engine run on the same thread, as theres
 //! no point taking the performance hit the divide the two.
 
-use crate::timing::std_impls::NPUTimings;
-use crate::worker_commands::{ConnectomeRequester, ConnectomeResponder, NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
-use burst_basis::connectome_editing::{ConnectomeEditError, ConnectomeEditTimeBudget};
-use burst_basis::multi_engine::{BurstEngineIndex, SingleEngineIndexing};
-use burst_basis::visualization::{AllocVisualizationReceiver, AllocVisualizationTransmitter, BurstEngineVisualizationSupport};
-use burst_basis::burst_engine::BurstEngine;
-use burst_basis::neuron_io::{BurstEngineNeuronIo, BurstLoopNeuronIo};
-use crate::npu_workers::neuron_io_stage::NeuronIoStage;
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{FeagiRequestResponseChannelsAllocBackend, FeagiResponderAlloc};
-use feagi_basis::parallelism::feagi_worker::worker_commands::{FeagiWorkerRequest, FeagiWorkerResponse};
-use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_processor::FeagiWorkerCommandProcessor;
-use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_router::{FeagiWorkerCommandRouter, FeagiWorkerExit};
-use feagi_basis::target_frequency::TargetFrequency;
+use crate::connectome_burst::timing::std_impls::NPUTimings;
+use crate::connectome_burst::worker_commands::{ConnectomeRequester, ConnectomeResponder, NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
+use crate::burst_basis::connectome_editing::{ConnectomeEditError, ConnectomeEditTimeBudget};
+use crate::burst_basis::multi_engine::{BurstEngineIndex, SingleEngineIndexing};
+use crate::burst_basis::visualization::{AllocVisualizationReceiver, AllocVisualizationTransmitter, BurstEngineVisualizationSupport};
+use crate::burst_basis::burst_engine::BurstEngine;
+use crate::burst_basis::neuron_io::{BurstEngineNeuronIo, BurstLoopNeuronIo};
+use crate::connectome_burst::npu_workers::neuron_io_stage::NeuronIoStage;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::{FeagiRequestResponseChannelsAllocBackend, FeagiResponderAlloc};
+use crate::basis::parallelism::feagi_worker::worker_commands::{FeagiWorkerRequest, FeagiWorkerResponse};
+use crate::basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_processor::FeagiWorkerCommandProcessor;
+use crate::basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_router::{FeagiWorkerCommandRouter, FeagiWorkerExit};
+use crate::basis::target_frequency::TargetFrequency;
 use std::marker::PhantomData;
 use std::ops::ControlFlow;
-use feagi_basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
-use feagi_basis::parallelism::feagi_worker::feagi_worker::FeagiWorker;
-use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::{FeagiWorkerBuilder, WorkerStartError};
-use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
+use crate::basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
+use crate::basis::parallelism::feagi_worker::feagi_worker::FeagiWorker;
+use crate::basis::parallelism::feagi_worker::feagi_worker_builder::{FeagiWorkerBuilder, WorkerStartError};
+use crate::basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
 
 /// How many commands can be in queue on this worker at one time
 const COMMAND_QUEUE_LENGTH: usize = 2;

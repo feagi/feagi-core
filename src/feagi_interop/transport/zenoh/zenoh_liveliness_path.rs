@@ -5,13 +5,13 @@
 //! which node it is about (announcing itself, checking an ID is free, reading a node's roles),
 //! while the flags are the parameter read back out of the key
 
-use crate::node::feagi_node_flags::{FeagiNodeFlags, NUMBER_OF_BASE_64_BYTES_NODE_FLAGS};
-use crate::node::feagi_node_id::{Base64EncodedFeagiNodeID, FeagiNodeID, NUMBER_OF_BASE_64_BYTES_NODE_ID};
-use feagi_basis::feagi_message::feagi_message_description::{FeagiFieldKind, FeagiMessagePathElementDescription};
-use feagi_basis::feagi_message::feagi_message_path::configurables::{ConfigurableSlot, FeagiMessagePathConfigurables, FeagiMessagePathStaticElement};
-use feagi_basis::feagi_message::feagi_message_path::parameters::{FeagiMessagePathParameterElement, FeagiMessagePathParameters, MessagePathSlotElement};
-use feagi_basis::feagi_message::feagi_message_path::{write_wildcard_message_path, FeagiMessagePath};
-use feagi_basis::feagi_id::base_64::FeagiIDBase64;
+use crate::feagi_interop::node::feagi_node_flags::{FeagiNodeFlags, NUMBER_OF_BASE_64_BYTES_NODE_FLAGS};
+use crate::feagi_interop::node::feagi_node_id::{Base64EncodedFeagiNodeID, FeagiNodeID, NUMBER_OF_BASE_64_BYTES_NODE_ID};
+use crate::basis::feagi_message::feagi_message_description::{FeagiFieldKind, FeagiMessagePathElementDescription};
+use crate::basis::feagi_message::feagi_message_path::configurables::{ConfigurableSlot, FeagiMessagePathConfigurables, FeagiMessagePathStaticElement};
+use crate::basis::feagi_message::feagi_message_path::parameters::{FeagiMessagePathParameterElement, FeagiMessagePathParameters, MessagePathSlotElement};
+use crate::basis::feagi_message::feagi_message_path::{write_wildcard_message_path, FeagiMessagePath};
+use crate::basis::feagi_id::base_64::FeagiIDBase64;
 
 /// First segment of every FEAGI key
 pub const FEAGI_KEY_ROOT: &str = "feagi";

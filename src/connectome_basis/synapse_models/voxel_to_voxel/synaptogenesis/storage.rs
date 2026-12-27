@@ -1,13 +1,13 @@
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
-use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::voxel_to_voxel::synaptogenesis::{VoxelToVoxelSynaptogenesis, VoxelToVoxelSynaptogenesisStorageOrGenerator, VoxelToVoxelSynaptogenesisValidationError};
-use crate::synapse_models::voxel_to_voxel::synaptogenesis::generator::{VoxelToVoxelSynaptogenesisGenerator, VoxelToVoxelSynaptogenesisGeneratorParameters};
-use crate::synapse_models::voxel_to_voxel::synaptogenesis::synapse_functions::{VoxelToVoxelSynapseScratchGeneration, VoxelToVoxelSynapseVarianceGeneration};
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleMapperEnum, VoxelToVoxelGeneratedSynapseMapping};
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use crate::synapse_models::voxel_to_voxel::{SynapseV2VModelDefinition, SynapseV2VModelParameter};
-use crate::synapse_models::voxel_to_voxel::AxonBundleLocalSynapseCount;
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::{VoxelToVoxelSynaptogenesis, VoxelToVoxelSynaptogenesisStorageOrGenerator, VoxelToVoxelSynaptogenesisValidationError};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::{VoxelToVoxelSynaptogenesisGenerator, VoxelToVoxelSynaptogenesisGeneratorParameters};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::synapse_functions::{VoxelToVoxelSynapseScratchGeneration, VoxelToVoxelSynapseVarianceGeneration};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{ConnectivityRuleMapperEnum, VoxelToVoxelGeneratedSynapseMapping};
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::{SynapseV2VModelDefinition, SynapseV2VModelParameter};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::AxonBundleLocalSynapseCount;
 
 #[derive(Debug)]
 pub struct VoxelToVoxelSynaptogenesisStorageParameters<SM: SynapseV2VModelDefinition> {
@@ -166,7 +166,7 @@ VoxelToVoxelSynaptogenesisStorage<FIQ, SM>
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(bound = "")]
 pub struct VoxelToVoxelSynapseInternalStorage<SM: SynapseV2VModelDefinition>(
-    #[serde(with = "crate::zero_size_list_serde")] pub Vec<SM::SynapseDataInternal>,
+    #[serde(with = "crate::connectome_basis::zero_size_list_serde")] pub Vec<SM::SynapseDataInternal>,
 );
 
 impl<SM: SynapseV2VModelDefinition> PartialEq for VoxelToVoxelSynapseInternalStorage<SM> {
@@ -188,15 +188,15 @@ pub struct VoxelToVoxelInternalData<SM: SynapseV2VModelDefinition> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::neuron_layout::voxel::NeuronLayoutVoxel;
-    use crate::quantization_levels::FeagiIndexQuantizationStandard as Fiq;
-    use crate::synapse_models::plasticity::SynapseLearning;
-    use crate::synapse_models::voxel_to_voxel::connectivity_rules::all_to_all::ConnectivityRuleMapperAllToAll;
-    use crate::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapper;
-    use crate::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition as Model;
-    use crate::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticDataAxonBundleInternal;
-    use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
-    use feagi_basis::neurons::DimensionalCorticalAreaDimensions;
+    use crate::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+    use crate::connectome_basis::quantization_levels::FeagiIndexQuantizationStandard as Fiq;
+    use crate::connectome_basis::synapse_models::plasticity::SynapseLearning;
+    use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_all::ConnectivityRuleMapperAllToAll;
+    use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapper;
+    use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition as Model;
+    use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticDataAxonBundleInternal;
+    use crate::basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
+    use crate::basis::neurons::DimensionalCorticalAreaDimensions;
 
     #[test]
     fn keeps_learned_forms_synapse_data_is_kept_and_counted_against_the_rule() {

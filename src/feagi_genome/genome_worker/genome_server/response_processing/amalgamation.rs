@@ -1,21 +1,21 @@
 //! Adding a block in two steps: it is cut out or sent and waits, then it is placed or cancelled
 
 use super::region::region_entries;
-use crate::basis::brain_region::BrainRegionID;
-use crate::basis::error_words::{error_words, ErrorWords};
-use crate::data::containers::brain_region::BrainRegionContainerUniversal;
-use crate::data::containers::GenomeObjectCoordinate3D;
-use crate::data::genomes::addition::{AdditionError, AdditionReport, AdditionRequest};
-use crate::data::genomes::designer::{AddBlockError, GenomeConnectomeEditError, GenomeDesigner};
-use crate::data::genomes::storage::GenomeStorageLite;
-use crate::genome_worker::genome_server::requests::categories::prelude::*;
+use crate::feagi_genome::basis::brain_region::BrainRegionID;
+use crate::feagi_genome::basis::error_words::{error_words, ErrorWords};
+use crate::feagi_genome::data::containers::brain_region::BrainRegionContainerUniversal;
+use crate::feagi_genome::data::containers::GenomeObjectCoordinate3D;
+use crate::feagi_genome::data::genomes::addition::{AdditionError, AdditionReport, AdditionRequest};
+use crate::feagi_genome::data::genomes::designer::{AddBlockError, GenomeConnectomeEditError, GenomeDesigner};
+use crate::feagi_genome::data::genomes::storage::GenomeStorageLite;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
 // Named, as cortical areas have a clone call of their own
-use crate::genome_worker::genome_server::requests::categories::region::{
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::region::{
     CreateCloneFeagiRequestMessage, CreateCloneFeagiRequestMessageError, CreateCloneFeagiRequestMessageResponse,
 };
-use feagi_basis::feagi_warn;
-use feagi_basis::observability::component;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::basis::feagi_warn;
+use crate::basis::observability::component;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 
 type PlaceError = CreateAmalgamationDestinationFeagiRequestMessageError;
 type CloneError = CreateCloneFeagiRequestMessageError;
@@ -35,7 +35,7 @@ const NOT_STARTED: &str = "The circuit was added, but the brain is not running a
 const MAX_HISTORY_ENTRIES: usize = 100;
 
 /// A block that waits to be placed
-pub(crate) struct WaitingBlock<FIQ: FeagiIndexQuantization> {
+pub(in crate::feagi_genome) struct WaitingBlock<FIQ: FeagiIndexQuantization> {
     summary: AmalgamationPendingSummary,
     /// The region it becomes, whose ID is that of the amalgamation
     region: BrainRegionID,
@@ -45,40 +45,40 @@ pub(crate) struct WaitingBlock<FIQ: FeagiIndexQuantization> {
 }
 
 /// At most one waiting block, and what happened to the blocks since FEAGI started
-pub(crate) struct Amalgamations<FIQ: FeagiIndexQuantization> {
+pub(in crate::feagi_genome) struct Amalgamations<FIQ: FeagiIndexQuantization> {
     waiting: Option<WaitingBlock<FIQ>>,
     history: Vec<AmalgamationHistoryEntry>,
 }
 
 impl<FIQ: FeagiIndexQuantization> Amalgamations<FIQ> {
-    pub(crate) fn new() -> Self {
+    pub(in crate::feagi_genome) fn new() -> Self {
         Self {
             waiting: None,
             history: Vec::new(),
         }
     }
 
-    pub(crate) fn waiting(&self) -> Option<&AmalgamationPendingSummary> {
+    pub(in crate::feagi_genome) fn waiting(&self) -> Option<&AmalgamationPendingSummary> {
         self.waiting.as_ref().map(|waiting| &waiting.summary)
     }
 
-    pub(crate) fn history(&self) -> &[AmalgamationHistoryEntry] {
+    pub(in crate::feagi_genome) fn history(&self) -> &[AmalgamationHistoryEntry] {
         &self.history
     }
 
     /// Empties the waiting block without an entry in the history
-    pub(crate) fn drop_waiting(&mut self) {
+    pub(in crate::feagi_genome) fn drop_waiting(&mut self) {
         self.waiting = None;
     }
 
-    pub(crate) fn cancel(&mut self) {
+    pub(in crate::feagi_genome) fn cancel(&mut self) {
         if let Some(waiting) = self.waiting.take() {
             self.record(waiting.summary, "cancelled");
         }
     }
 
     /// Lets the block wait in the place of any other. `region` is the one the amalgamation ID names
-    pub(crate) fn queue(&mut self, summary: AmalgamationPendingSummary, region: BrainRegionID, block: GenomeStorageLite<FIQ>, from_this_brain: bool) {
+    pub(in crate::feagi_genome) fn queue(&mut self, summary: AmalgamationPendingSummary, region: BrainRegionID, block: GenomeStorageLite<FIQ>, from_this_brain: bool) {
         self.record(summary.clone(), "pending");
         self.waiting = Some(WaitingBlock {
             summary,
@@ -104,7 +104,7 @@ impl<FIQ: FeagiIndexQuantization> Amalgamations<FIQ> {
 }
 
 /// Cuts a region out of the running brain and lets it wait
-pub(crate) fn clone_region<FIQ: FeagiIndexQuantization>(
+pub(in crate::feagi_genome) fn clone_region<FIQ: FeagiIndexQuantization>(
     designer: &GenomeDesigner<FIQ>,
     amalgamations: &mut Amalgamations<FIQ>,
     request: &CreateCloneFeagiRequestMessage,
@@ -133,7 +133,7 @@ pub(crate) fn clone_region<FIQ: FeagiIndexQuantization>(
 }
 
 /// Places the waiting block. Once the ID matches, the block stops waiting, whether it could be placed or not
-pub(crate) async fn place_waiting<FIQ: FeagiIndexQuantization>(
+pub(in crate::feagi_genome) async fn place_waiting<FIQ: FeagiIndexQuantization>(
     designer: &mut GenomeDesigner<FIQ>,
     amalgamations: &mut Amalgamations<FIQ>,
     to: &CreateAmalgamationDestinationFeagiRequestMessage,

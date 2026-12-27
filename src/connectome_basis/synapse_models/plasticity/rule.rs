@@ -1,5 +1,5 @@
-use crate::synapse_models::plasticity::window::PlasticityWindow;
-use feagi_basis::prelude::QuantizedDecimalUnwrappedTrait;
+use crate::connectome_basis::synapse_models::plasticity::window::PlasticityWindow;
+use crate::basis::prelude::QuantizedDecimalUnwrappedTrait;
 use serde::{Deserialize, Serialize};
 
 /// What happens to a synapse's trace while only one of its ends fired within the window.

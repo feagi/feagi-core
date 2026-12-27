@@ -1,9 +1,9 @@
 //! The agent's loop without `std` and without a heap. It never waits and reads no clock: it gets the brain frames and
 //! the time, and says what happened. Time is counted from a start that the caller picks
 
-use crate::frames::{is_newer, max_data_age_ms, read_brain_frame, AreaSet, BrainState, FrameAreas, FrameError, SensorNote};
-use crate::motion::Motion;
-use crate::motor_gate::{MotorGate, Slot};
+use crate::feagi_agent_loop::frames::{is_newer, max_data_age_ms, read_brain_frame, AreaSet, BrainState, FrameAreas, FrameError, SensorNote};
+use crate::feagi_agent_loop::motion::Motion;
+use crate::feagi_agent_loop::motor_gate::{MotorGate, Slot};
 use core::time::Duration;
 
 /// The connection is silent when no burst was shown for this long. Under 0.5 s, so that a body is told to stop in time
@@ -64,7 +64,7 @@ pub enum LoopEvent<'a> {
 
 /// The state of one agent's link to a brain. `S` holds the slots of the speed gate, one per servo, pointer axis or step motor
 pub struct AgentLoop<S> {
-    /// Only servos and pointers pass it. Temporary, see [`crate::motor_gate`]
+    /// Only servos and pointers pass it. Temporary, see [`crate::feagi_agent_loop::motor_gate`]
     pub gate: MotorGate<S>,
     /// Without a registration: when to try next, or never
     next_attempt: Option<Duration>,
@@ -414,8 +414,8 @@ pub fn silence_of(microseconds_between_bursts: u32) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::frames::{BrainHeader, FrameWriter, SensorNote};
-    use crate::motor_gate::Command;
+    use crate::feagi_agent_loop::frames::{BrainHeader, FrameWriter, SensorNote};
+    use crate::feagi_agent_loop::motor_gate::Command;
 
     const START: Duration = Duration::from_secs(10);
 

@@ -1,18 +1,18 @@
 //! Converts `associative_memory` rules from memory areas to learned mappings; refused or unsupported ones are skipped with a reason.
 
-use crate::constants::*;
-use crate::input::{ConnectionV7, RuleV7};
-use crate::modulators::ModulatorPlan;
-use crate::plastic::properties_of;
-use crate::rules::read_delay;
-use crate::skip_reason::SkipReason;
-use feagi_connectome::connectome_basis::modulation::ModulatorTarget;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
+use crate::migrator_legacy_v7::constants::*;
+use crate::migrator_legacy_v7::input::{ConnectionV7, RuleV7};
+use crate::migrator_legacy_v7::modulators::ModulatorPlan;
+use crate::migrator_legacy_v7::plastic::properties_of;
+use crate::migrator_legacy_v7::rules::read_delay;
+use crate::migrator_legacy_v7::skip_reason::SkipReason;
+use crate::feagi_connectome::connectome_basis::modulation::ModulatorTarget;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::float_32::SMV2VPlasticFloat32Definition;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
     SMV2VPlasticDataAxonBundleProperties, plastic_generator_parameters,
 };
-use feagi_genome::basis::modulator::ModulatorID;
+use crate::feagi_genome::basis::modulator::ModulatorID;
 use std::collections::BTreeMap;
 
 /// What a learned mapping is made from

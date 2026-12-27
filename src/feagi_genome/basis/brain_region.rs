@@ -1,6 +1,6 @@
 use std::hash::Hash;
 use serde::{Deserialize, Serialize};
-use feagi_basis::feagi_id::feagi_id;
+use crate::basis::feagi_id::feagi_id;
 
 // TODO remove the PartialEQ stuff, as it can cause confusion (or at least have an explicit method)
 

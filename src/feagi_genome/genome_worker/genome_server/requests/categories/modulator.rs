@@ -2,9 +2,9 @@
 //! endpoints, which name a modulator by its `modulator_id`: its name, which users pick
 
 use super::cortical_area::ModulatorUserInfo;
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
-use feagi_basis::feagi_basis_proc_common::define_request_message_category;
-use feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
+use crate::basis::feagi_basis_proc_common::define_request_message_category;
+use crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError;
 use std::collections::HashMap;
 
 /// A modulator as programs see it. What was read can be sent back to change it
@@ -122,7 +122,7 @@ pub enum ReadModulatorFeagiRequestMessageError {
     NotImplemented,
 }
 
-impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for ReadModulatorFeagiRequestMessageError {
+impl crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for ReadModulatorFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
 }
 
@@ -135,7 +135,7 @@ pub enum ReadModulatorUsageFeagiRequestMessageError {
     NotImplemented,
 }
 
-impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for ReadModulatorUsageFeagiRequestMessageError {
+impl crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for ReadModulatorUsageFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
 }
 
@@ -152,7 +152,7 @@ pub enum EditModulatorRenameFeagiRequestMessageError {
     NotImplemented,
 }
 
-impl feagi_basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditModulatorRenameFeagiRequestMessageError {
+impl crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditModulatorRenameFeagiRequestMessageError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
 }
 

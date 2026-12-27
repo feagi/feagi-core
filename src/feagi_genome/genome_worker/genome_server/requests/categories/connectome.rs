@@ -1,9 +1,9 @@
 //! Connectome requests: inspecting, exporting and importing the neurons, synapses and cortical
 //! areas of the running brain. Converted from the old `connectome` endpoints, for reference only
 
-use feagi_basis::feagi_basis_proc_common::define_request_message_category;
+use crate::basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
 use super::cortical_area::{CorticalAreaInfo, MemoryItem};
 
 /// All cortical areas of one cortical subtype
@@ -19,7 +19,7 @@ pub struct ConnectomeCorticalTypeGroup {
 
 /// A neuron of a source that fired in the pattern of a memory
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) struct MemoryPatternNeuronItem {
+pub(in crate::feagi_genome) struct MemoryPatternNeuronItem {
     /// None if the source has no voxels
     pub voxel: Option<[u32; 3]>,
     /// How many bursts before the last one of the pattern it fired
@@ -28,7 +28,7 @@ pub(crate) struct MemoryPatternNeuronItem {
 
 /// What a memory learned from one source
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) struct MemorySourceItem {
+pub(in crate::feagi_genome) struct MemorySourceItem {
     pub cortical_id: CorticalIdentifierBase64,
     pub cortical_name: String,
     /// If the core keeps which neurons fired there. It only does for a source it can play back into a twin. Of any other it keeps a
@@ -42,7 +42,7 @@ pub(crate) struct MemorySourceItem {
 
 /// A learned connection of a memory
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) struct MemoryLinkItem {
+pub(in crate::feagi_genome) struct MemoryLinkItem {
     /// The memory at the other end, if that is a memory area
     pub number: Option<u64>,
     /// The voxel at the other end, if it is any other area
@@ -52,7 +52,7 @@ pub(crate) struct MemoryLinkItem {
 
 /// The learned connections of a memory with one area
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) struct MemoryLinksItem {
+pub(in crate::feagi_genome) struct MemoryLinksItem {
     pub cortical_id: CorticalIdentifierBase64,
     pub cortical_name: String,
     /// All of them, not only those of the page

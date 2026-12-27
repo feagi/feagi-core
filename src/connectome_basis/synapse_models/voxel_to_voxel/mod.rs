@@ -4,10 +4,10 @@ pub mod payload_tag;
 pub mod implementations;
 pub mod delay;
 
-use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
-use crate::synapse_models::voxel_to_voxel::payload_tag::SMV2VDataTag;
-use crate::synapse_models::voxel_to_voxel::synaptogenesis::synapse_functions::{
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMV2VDataTag;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::synapse_functions::{
     VoxelToVoxelSynapseInternalGeneration, VoxelToVoxelSynapseScratchGeneration, VoxelToVoxelSynapseVarianceGeneration,
 };
 use serde::de::DeserializeOwned;
@@ -106,7 +106,7 @@ impl<SMD: SynapseV2VModelDefinition> SynapseV2VModelParameter<SMD> for () {
 
 //region Wrapped Indexes and Counts
 
-use feagi_basis::create_wrapped_quantized_unsigned_integer;
+use crate::basis::create_wrapped_quantized_unsigned_integer;
 
 create_wrapped_quantized_unsigned_integer!(
         /// Represents the index of an axon bundle within a burst engine

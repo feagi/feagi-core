@@ -1,8 +1,8 @@
 use core::fmt::Debug;
 use core::hash::Hash;
-use crate::collections::spatial::{verify_axes_product_fits, verify_non_zero_axis, SpatialIndexerError};
-use crate::collections::spatial::writer::{SpatialIndexWriterEnum, SpatialIndexerWriter, SpatialIndexerWriterDecrementing, SpatialIndexerWriterIncrementing};
-use crate::prelude::QuantizedUnsignedIntegerUnwrappedTrait;
+use crate::basis::collections::spatial::{verify_axes_product_fits, verify_non_zero_axis, SpatialIndexerError};
+use crate::basis::collections::spatial::writer::{SpatialIndexWriterEnum, SpatialIndexerWriter, SpatialIndexerWriterDecrementing, SpatialIndexerWriterIncrementing};
+use crate::basis::prelude::QuantizedUnsignedIntegerUnwrappedTrait;
 
 pub trait SpatialIndexerOf<const NUM_DIMS: usize> {
     type Indexer<QI: QuantizedUnsignedIntegerUnwrappedTrait>: SpatialIndexerCommon<QI, NUM_DIMS> + Send + Sync + serde::Serialize + serde::de::DeserializeOwned;
@@ -322,7 +322,7 @@ impl<QI: QuantizedUnsignedIntegerUnwrappedTrait, const NUM_DIMS: usize> From<Spe
 #[serde(bound = "")]
 struct SpatialIndexerSerial<QI: QuantizedUnsignedIntegerUnwrappedTrait, const NUM_DIMS: usize> {
     order: SpatialIndexWriterEnum,
-    #[serde(with = "crate::collections::spatial::array_serde")]
+    #[serde(with = "crate::basis::collections::spatial::array_serde")]
     dimensions: [QI; NUM_DIMS],
 }
 

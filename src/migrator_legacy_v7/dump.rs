@@ -1,13 +1,13 @@
 //! The `--dump` output: area settings and every connected pair under old ids, read back from the built genome.
 
-use crate::areas::AreaSettings;
-use crate::built::built_connections;
-use crate::constants::Fiq;
-use crate::error::MigrateError;
-use crate::rules::{neuron_place, visit_pairs};
-use crate::{ConvertedArea, ConvertedMemoryInput, Migrated};
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
-use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
+use crate::migrator_legacy_v7::areas::AreaSettings;
+use crate::migrator_legacy_v7::built::built_connections;
+use crate::migrator_legacy_v7::constants::Fiq;
+use crate::migrator_legacy_v7::error::MigrateError;
+use crate::migrator_legacy_v7::rules::{neuron_place, visit_pairs};
+use crate::migrator_legacy_v7::{ConvertedArea, ConvertedMemoryInput, Migrated};
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
+use crate::feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use serde::Serialize;
 use serde::ser::{SerializeSeq, Serializer};
 use std::collections::{BTreeMap, HashMap};
@@ -129,6 +129,6 @@ fn area_dump(area: &ConvertedArea) -> AreaDump<'_> {
 
 /// How many pairs the mapper holds
 fn connection_pairs(mapper: &ConnectivityRuleMapperEnum<Fiq>) -> u64 {
-    use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+    use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
     mapper.number_of_neuron_pairs().quant_to_u64_unchecked()
 }

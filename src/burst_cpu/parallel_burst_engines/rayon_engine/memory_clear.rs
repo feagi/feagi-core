@@ -2,22 +2,22 @@
 //! memory areas behind one that forgot, after a resize of a watched area, as a memory names the neurons of its sources by place, and when
 //! the area is reset. Everything between bursts
 
-use crate::neuron_model_dynamics::feagi_legacy_memory::pattern::FiringFingerprint;
-use crate::neuron_model_dynamics::feagi_legacy_memory::replay::NO_REPLAY_BLOCK;
-use crate::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
-use crate::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
-use crate::parallel_burst_engines::rayon_engine::mapping_allocator::number_neurons;
-use crate::parallel_burst_engines::rayon_engine::memory::{count_as_reported, PatternFire, RayonMemoryAreas, RayonMemoryModel, RayonMemoryReplay};
-use crate::shared_structs::InverseOutgoingConnectionCount;
-use burst_basis::connectome_reshaping::{
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::pattern::FiringFingerprint;
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::replay::NO_REPLAY_BLOCK;
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::connectome::RayonConnectome;
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::mapping_allocator::number_neurons;
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::memory::{count_as_reported, PatternFire, RayonMemoryAreas, RayonMemoryModel, RayonMemoryReplay};
+use crate::burst_cpu::shared_structs::InverseOutgoingConnectionCount;
+use crate::burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeResultantMemoriesForget, ConnectomeReshapeStepHandler, ConnectomeReshapeStepMemoriesForget,
 };
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind;
-use feagi_basis::neurons::CorticalAreaNeuronPotential;
-use feagi_basis::prelude::QuantizedElementBase;
+use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use crate::connectome_basis::quantization_levels::{FeagiIndexQuantization, MembranePotentialQuantization};
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantKind;
+use crate::basis::neurons::CorticalAreaNeuronPotential;
+use crate::basis::prelude::QuantizedElementBase;
 
 type Area<FIQ> = EngineCorticalIndex<<FIQ as FeagiIndexQuantization>::CorticalAreaIndexCountQuant>;
 

@@ -2,23 +2,23 @@
 
 // TODO allow reconfiguring poll rate as a config var?
 
-use crate::transport::rest::server::error::FeagiRestServerError;
-use crate::transport::rest::server::server_basis::routing::RestCategoryRoutes;
-use crate::transport::rest::server::server_basis::{build_router_with_routes, serve_slot, AsMessages, GroupRestRoutes, RestServerWorkerBuilder, NothingRefused};
-use crate::transport::rest::server::web_page_access::{WebPageAccess, WebPageAccessLayer};
+use crate::feagi_interop::transport::rest::server::error::FeagiRestServerError;
+use crate::feagi_interop::transport::rest::server::server_basis::routing::RestCategoryRoutes;
+use crate::feagi_interop::transport::rest::server::server_basis::{build_router_with_routes, serve_slot, AsMessages, GroupRestRoutes, RestServerWorkerBuilder, NothingRefused};
+use crate::feagi_interop::transport::rest::server::web_page_access::{WebPageAccess, WebPageAccessLayer};
 use core::cell::Cell;
 use core::future::{poll_fn, Future};
 use core::marker::PhantomData;
 use core::pin::{pin, Pin};
 use core::task::Poll;
-use feagi_basis::feagi_message::request::feagi_request_message_grouping::FeagiRequestCategoryGroup;
-use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::{FeagiRequestResponseChannelsAllocBackend, FeagiResponderAlloc};
-use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
-use feagi_basis::parallelism::feagi_worker::feagi_worker_builder::{FeagiWorkerBuilder, WorkerStartError};
-use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_processor::FeagiWorkerCommandProcessor;
-use feagi_basis::parallelism::feagi_worker::feagi_worker::FeagiWorker;
-use feagi_basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_router::FeagiWorkerCommandRouter;
-use feagi_basis::parallelism::feagi_worker::worker_commands::{FeagiWorkerRequest, FeagiWorkerResponse};
+use crate::basis::feagi_message::request::feagi_request_message_grouping::FeagiRequestCategoryGroup;
+use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::{FeagiRequestResponseChannelsAllocBackend, FeagiResponderAlloc};
+use crate::basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
+use crate::basis::parallelism::feagi_worker::feagi_worker_builder::{FeagiWorkerBuilder, WorkerStartError};
+use crate::basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_processor::FeagiWorkerCommandProcessor;
+use crate::basis::parallelism::feagi_worker::feagi_worker::FeagiWorker;
+use crate::basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_router::FeagiWorkerCommandRouter;
+use crate::basis::parallelism::feagi_worker::worker_commands::{FeagiWorkerRequest, FeagiWorkerResponse};
 
 //region Local Configs
 
@@ -70,7 +70,7 @@ pub struct StdRestServerBuilder<Group, Forms = AsMessages, Refusals = NothingRef
     pub max_body_len: Option<usize>,
     /// The OpenAPI document served at `OPEN_API_JSON_PATH`, built at compile time with
     /// `feagi_open_api_json!` for the same group. Without one, that path is answered with 404
-    #[cfg(feature = "open_api_endpoint")]
+    #[cfg(feature = "rest_open_api")]
     pub open_api_json: Option<&'static str>,
     forms: Forms,
     refusals: Refusals,
@@ -84,7 +84,7 @@ impl<Group> RestServerWorkerBuilder<FeagiRequestResponseChannelsAllocBackend> fo
             accept_poll_interval: DEFAULT_ACCEPT_POLL_INTERVAL,
             web_page_access: WebPageAccess::default(),
             max_body_len: None,
-            #[cfg(feature = "open_api_endpoint")]
+            #[cfg(feature = "rest_open_api")]
             open_api_json: None,
             forms: AsMessages,
             refusals: NothingRefused,
@@ -101,7 +101,7 @@ impl<Group, Refusals> StdRestServerBuilder<Group, AsMessages, Refusals> {
             accept_poll_interval: self.accept_poll_interval,
             web_page_access: self.web_page_access,
             max_body_len: self.max_body_len,
-            #[cfg(feature = "open_api_endpoint")]
+            #[cfg(feature = "rest_open_api")]
             open_api_json: self.open_api_json,
             forms,
             refusals: self.refusals,
@@ -118,7 +118,7 @@ impl<Group, Forms, Refusals> StdRestServerBuilder<Group, Forms, Refusals> {
             accept_poll_interval: self.accept_poll_interval,
             web_page_access: self.web_page_access,
             max_body_len: self.max_body_len,
-            #[cfg(feature = "open_api_endpoint")]
+            #[cfg(feature = "rest_open_api")]
             open_api_json: self.open_api_json,
             forms: self.forms,
             refusals,
@@ -160,7 +160,7 @@ where
         let max_body_len = self.max_body_len;
         let forms = self.forms;
         let refusals = self.refusals;
-        #[cfg(feature = "open_api_endpoint")]
+        #[cfg(feature = "rest_open_api")]
         let open_api_json = self.open_api_json;
         let handle = spawner.spawn_worker(move || {
             let router = build_router_with_routes(
@@ -168,7 +168,7 @@ where
                 routes,
                 refusals,
                 max_body_len,
-                #[cfg(feature = "open_api_endpoint")]
+                #[cfg(feature = "rest_open_api")]
                 open_api_json,
             );
 

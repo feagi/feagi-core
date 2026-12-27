@@ -3,22 +3,22 @@
 use super::board::BoardArea;
 use super::mapping_edit::PreparedRules;
 use super::{BoardRuleError, CreateMemoryInputError, GenomeConnectomeEditError, GenomeDesigner, ReplaceMappingError};
-use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
-use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierParseError};
-use crate::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
-use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
-use crate::basis::cortical_area::CorticalSubType;
-use crate::basis::cortical_mapping::learned_mapping::{CorticalMappingLearnedMapping, CorticalMappingLearnedMappingIdentifier};
-use crate::basis::cortical_mapping::memory_input::CorticalMappingMemoryInputIdentifier;
-use crate::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelIdentifier;
-use crate::data::containers::cortical_area::CorticalAreaContainer;
-use crate::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::replay::MOST_REPLAY_TWINS;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierParseError};
+use crate::feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
+use crate::feagi_genome::basis::cortical_area::processing::memory::CSTProcessingMemory;
+use crate::feagi_genome::basis::cortical_area::CorticalSubType;
+use crate::feagi_genome::basis::cortical_mapping::learned_mapping::{CorticalMappingLearnedMapping, CorticalMappingLearnedMappingIdentifier};
+use crate::feagi_genome::basis::cortical_mapping::memory_input::CorticalMappingMemoryInputIdentifier;
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::CorticalMappingVoxelToVoxelIdentifier;
+use crate::feagi_genome::data::containers::cortical_area::CorticalAreaContainer;
+use crate::feagi_genome::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::replay::MOST_REPLAY_TWINS;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 
 /// Why an area could not be copied. After each except `Connectome` the genome is as it was
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum CloneCorticalAreaError<FIQ: FeagiIndexQuantization> {
+pub(in crate::feagi_genome) enum CloneCorticalAreaError<FIQ: FeagiIndexQuantization> {
     #[error("Cortical area of ID {0} does not exist")]
     CorticalAreaNotFound(CorticalIdentifier),
     /// The others are of a kind of which there can't be a second one, or are held together with other areas
@@ -49,7 +49,7 @@ pub(crate) enum CloneCorticalAreaError<FIQ: FeagiIndexQuantization> {
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// Clones a custom or memory area with settings, modulators and connections (memory inputs get own twins); learned data is not copied.
     /// No memory is forgotten, the copy goes again if connections are refused, and the connectome is paused once.
-    pub(crate) async fn clone_cortical_area(
+    pub(in crate::feagi_genome) async fn clone_cortical_area(
         &mut self,
         source: CorticalIdentifier,
         metadata: GenomeObjectMetadata,

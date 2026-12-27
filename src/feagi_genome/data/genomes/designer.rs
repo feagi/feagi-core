@@ -1,56 +1,56 @@
-use crate::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
-use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierParseError};
-use crate::basis::cortical_area::{CorticalAllowedRegions, CorticalTypedSpawningRequest, CorticalTypedStorageOrGenerator};
-use crate::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
-use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMCorticalPropertiesTag, NMNeurogenesisGeneratorTag};
-use crate::data::containers::brain_region::{BrainRegionContainer, BrainRegionHierarchyContextInner, BrainRegionHierarchyContextRoot};
-use crate::data::containers::cortical_area::{CorticalAreaContainer};
-use feagi_basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
-use feagi_basis::target_frequency::TargetFrequency;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
-use feagi_connectome::connectome_basis::neuron_models::neuron_models::{NMEnum, NMNeurogenesisTagType};
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierParseError};
+use crate::feagi_genome::basis::cortical_area::{CorticalAllowedRegions, CorticalTypedSpawningRequest, CorticalTypedStorageOrGenerator};
+use crate::feagi_genome::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::{NMCorticalPropertiesTag, NMNeurogenesisGeneratorTag};
+use crate::feagi_genome::data::containers::brain_region::{BrainRegionContainer, BrainRegionHierarchyContextInner, BrainRegionHierarchyContextRoot};
+use crate::feagi_genome::data::containers::cortical_area::{CorticalAreaContainer};
+use crate::basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
+use crate::basis::target_frequency::TargetFrequency;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::{NMEnum, NMNeurogenesisTagType};
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use core::cell::Cell;
 use core::future::{poll_fn, Future};
 use core::num::NonZeroU16;
 use core::pin::pin;
 use core::task::Poll;
 use std::collections::{HashMap, HashSet};
-use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use feagi_connectome::connectome_basis::visualization::{CorticalAreaVisualizationContext, VisualizationStructureChangeCounter};
-use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use crate::feagi_connectome::connectome_basis::visualization::{CorticalAreaVisualizationContext, VisualizationStructureChangeCounter};
+use crate::feagi_connectome::connectome_burst::burst_basis::connectome_editing::{
     ConnectomeEditQueryLearnedSynapseCounts,
     ConnectomeEditEnum, ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditQueryLearnedMapping, ConnectomeEditResultantEnum, LearnedMappingReport, LearnedSynapseCounts,
     LEARNED_SYNAPSES_REPLY_CAPACITY,
 };
-use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
+use crate::feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
     ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepLearnedMappingAdd, ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepMemoryReplayAdd,
     ConnectomeReshapeStepMemoryTemporalDepthSet, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntriesAdd,
     ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
 };
-use crate::basis::cortical_mapping::learned_mapping::{CorticalMappingLearnedMapping, CorticalMappingLearnedMappingIdentifier};
-use feagi_basis::feagi_id::feagi_id::FeagiID;
-use feagi_basis::feagi_warn;
-use feagi_basis::observability::component;
-use crate::basis::cortical_mapping::memory_input::{CorticalMappingMemoryInput, CorticalMappingMemoryInputIdentifier};
-use crate::basis::modulator::ModulatorID;
-use crate::data::containers::modulator::ModulatorContainer;
-use crate::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
-use crate::basis::cortical_area::CorticalSubType;
-use crate::data::genomes::genome_builder::has_no_timing_of_its_own;
-use feagi_connectome::connectome_burst::burst_basis::multi_engine::{BurstEngineIndex, SingleEngineIndexing};
-use feagi_connectome::connectome_burst::worker_commands::{ConnectomeRequester, NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
-use crate::basis::brain_region::BrainRegionID;
-use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleMappingContainerEnum, ConnectivityRuleIdentifier};
-use crate::basis::cortical_mapping::voxel_to_voxel::container::{CorticalMappingEntryContainer, CorticalMappingVoxelToVoxelContainer};
-use crate::basis::cortical_mapping::voxel_to_voxel::{CorticalMappingVoxelToVoxelIdentifier, MappingEntryID};
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantEnum;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::{SMVoxelToVoxelSynaptogenesisGeneratorTag, SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag};
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
-use crate::data::genomes::storage::{GenomeStorage, GenomeStorageLiteOrFull};
-use crate::data::genomes::storage::sealed::GenesisDensity;
+use crate::feagi_genome::basis::cortical_mapping::learned_mapping::{CorticalMappingLearnedMapping, CorticalMappingLearnedMappingIdentifier};
+use crate::basis::feagi_id::feagi_id::FeagiID;
+use crate::basis::feagi_warn;
+use crate::basis::observability::component;
+use crate::feagi_genome::basis::cortical_mapping::memory_input::{CorticalMappingMemoryInput, CorticalMappingMemoryInputIdentifier};
+use crate::feagi_genome::basis::modulator::ModulatorID;
+use crate::feagi_genome::data::containers::modulator::ModulatorContainer;
+use crate::feagi_genome::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
+use crate::feagi_genome::basis::cortical_area::CorticalSubType;
+use crate::feagi_genome::data::genomes::genome_builder::has_no_timing_of_its_own;
+use crate::feagi_connectome::connectome_burst::burst_basis::multi_engine::{BurstEngineIndex, SingleEngineIndexing};
+use crate::feagi_connectome::connectome_burst::worker_commands::{ConnectomeRequester, NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
+use crate::feagi_genome::basis::brain_region::BrainRegionID;
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{ConnectivityRuleMappingContainerEnum, ConnectivityRuleIdentifier};
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::container::{CorticalMappingEntryContainer, CorticalMappingVoxelToVoxelContainer};
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::{CorticalMappingVoxelToVoxelIdentifier, MappingEntryID};
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantEnum;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::{SMVoxelToVoxelSynaptogenesisGeneratorTag, SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag};
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
+use crate::feagi_genome::data::genomes::storage::{GenomeStorage, GenomeStorageLiteOrFull};
+use crate::feagi_genome::data::genomes::storage::sealed::GenesisDensity;
 
 /// Edits sent ahead of their answers, the connectome's request queue
 const EDITS_AT_ONCE: usize = 8;
@@ -91,35 +91,35 @@ mod memory_inspection;
 mod missing_units;
 mod move_groups;
 mod placement;
-pub(crate) mod ports;
+pub(in crate::feagi_genome) mod ports;
 mod regions;
 mod resize;
-#[cfg(all(test, feature = "std"))]
+#[cfg(all(test, feature = "std", feature = "burst-cpu"))]
 mod tests;
 mod units;
 
-pub(crate) use add_block::{remake_synapses, AddBlockError};
-pub(crate) use board::{BoardRuleError, NamedViolation};
-pub(crate) use clone::CloneCorticalAreaError;
-pub(crate) use delete::DeleteCorticalAreasError;
-pub(crate) use insert_parts::InsertParts;
-pub(crate) use learned_mapping_edit::SetLearnedMappingError;
-pub(crate) use area_reset::AreaResetError;
-pub(crate) use learning_edit::LearningEditError;
-pub(crate) use memory_edit::CreateMemoryInputError;
-pub(crate) use modulators::{EditModulatorError, ModulatorUser};
-pub(crate) use memory_inspection::{InspectMemoryError, MemoryLinksWith, MemorySourceSeen};
-pub(crate) use mapping_edit::{DeleteMappingError, MappingApplied, NewMappingKind, NewMappingRule, ReplaceMappingError};
-pub(crate) use move_groups::MoveGroupsError;
-pub(crate) use placement::free_position;
-pub(crate) use ports::{EditRegionPortsError, RegionPortView, RegionPortsEdit};
-pub(crate) use regions::{DeleteBrainRegionAndMembersError, EditBrainRegionError, MemberRelocation, RegionMember};
-pub(crate) use regions::MoveReport;
-pub(crate) use resize::{voxel_dimensions, ForgettingMemoryArea, ResizeCorticalAreaError, ResizeMemories, ResizeNeeded, ResizedForMemories, MOST_AREAS_PER_RESIZE};
-pub(crate) use missing_units::NotMade;
-pub(crate) use units::{CreateCorticalUnitError, NewUnitPlace, UnitAreasMade};
+pub(in crate::feagi_genome) use add_block::{remake_synapses, AddBlockError};
+pub(in crate::feagi_genome) use board::{BoardRuleError, NamedViolation};
+pub(in crate::feagi_genome) use clone::CloneCorticalAreaError;
+pub(in crate::feagi_genome) use delete::DeleteCorticalAreasError;
+pub(in crate::feagi_genome) use insert_parts::InsertParts;
+pub(in crate::feagi_genome) use learned_mapping_edit::SetLearnedMappingError;
+pub(in crate::feagi_genome) use area_reset::AreaResetError;
+pub(in crate::feagi_genome) use learning_edit::LearningEditError;
+pub(in crate::feagi_genome) use memory_edit::CreateMemoryInputError;
+pub(in crate::feagi_genome) use modulators::{EditModulatorError, ModulatorUser};
+pub(in crate::feagi_genome) use memory_inspection::{InspectMemoryError, MemoryLinksWith, MemorySourceSeen};
+pub(in crate::feagi_genome) use mapping_edit::{DeleteMappingError, MappingApplied, NewMappingKind, NewMappingRule, ReplaceMappingError};
+pub(in crate::feagi_genome) use move_groups::MoveGroupsError;
+pub(in crate::feagi_genome) use placement::free_position;
+pub(in crate::feagi_genome) use ports::{EditRegionPortsError, RegionPortView, RegionPortsEdit};
+pub(in crate::feagi_genome) use regions::{DeleteBrainRegionAndMembersError, EditBrainRegionError, MemberRelocation, RegionMember};
+pub(in crate::feagi_genome) use regions::MoveReport;
+pub(in crate::feagi_genome) use resize::{voxel_dimensions, ForgettingMemoryArea, ResizeCorticalAreaError, ResizeMemories, ResizeNeeded, ResizedForMemories, MOST_AREAS_PER_RESIZE};
+pub(in crate::feagi_genome) use missing_units::NotMade;
+pub(in crate::feagi_genome) use units::{CreateCorticalUnitError, NewUnitPlace, UnitAreasMade};
 
-pub(crate) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {
+pub(in crate::feagi_genome) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {
     connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>,
     pub state: DesignerGenomeState,
     /// The burst rate. Private as the connectome must be told of changes, see `set_target_frequency`
@@ -150,7 +150,7 @@ pub(crate) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {
 
 
 /// A walk over the engine's learned mappings, a range at a time, keeping the counts of each by the engine indexes of its areas
-pub(crate) struct LearnedSynapseCountsWalk<FIQ: FeagiIndexQuantization> {
+pub(in crate::feagi_genome) struct LearnedSynapseCountsWalk<FIQ: FeagiIndexQuantization> {
     /// Where the next range starts
     next: u32,
     #[allow(clippy::type_complexity)]
@@ -168,12 +168,12 @@ impl<FIQ: FeagiIndexQuantization> Default for LearnedSynapseCountsWalk<FIQ> {
 
 impl<FIQ: FeagiIndexQuantization> LearnedSynapseCountsWalk<FIQ> {
     /// The question for the next range
-    pub(crate) fn query(&self) -> ConnectomeEditQueryLearnedSynapseCounts {
+    pub(in crate::feagi_genome) fn query(&self) -> ConnectomeEditQueryLearnedSynapseCounts {
         ConnectomeEditQueryLearnedSynapseCounts { mappings: self.next..self.next + LEARNED_SYNAPSES_REPLY_CAPACITY as u32 }
     }
 
     /// Takes the reply to [`Self::query`]. False once the list has ended, as the range was not full
-    pub(crate) fn take(&mut self, reply: &[LearnedSynapseCounts<FIQ>]) -> bool {
+    pub(in crate::feagi_genome) fn take(&mut self, reply: &[LearnedSynapseCounts<FIQ>]) -> bool {
         self.counts.extend(reply.iter().map(|held| ((held.source, held.destination), (held.count, held.limit))));
         self.next += LEARNED_SYNAPSES_REPLY_CAPACITY as u32;
         reply.len() == LEARNED_SYNAPSES_REPLY_CAPACITY
@@ -267,7 +267,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// Sets the burst rate of the genome, then of the connectome. If the connectome doesn't
     /// confirm it, the genome goes back to its previous rate
-    pub(crate) async fn set_target_frequency(&mut self, target_frequency: TargetFrequency) -> Result<(), FeagiRequestResponseError> {
+    pub(in crate::feagi_genome) async fn set_target_frequency(&mut self, target_frequency: TargetFrequency) -> Result<(), FeagiRequestResponseError> {
         let previous = core::mem::replace(&mut self.target_frequency, target_frequency);
         let result = match self.connectome.make_request(NeuralProcessingUnitRequest::BurstRate(target_frequency)).await {
             Ok(NeuralProcessingUnitResultant::BurstRate) => {
@@ -287,7 +287,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     // TODO add checks
-    pub(crate) fn insert_inner_brain_region(&mut self, this_id: BrainRegionID, new_region: BrainRegionContainer<BrainRegionHierarchyContextInner>) {
+    pub(in crate::feagi_genome) fn insert_inner_brain_region(&mut self, this_id: BrainRegionID, new_region: BrainRegionContainer<BrainRegionHierarchyContextInner>) {
 
         // TODO confirm no collisions
 
@@ -409,7 +409,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// Has the connectome burst again. Needed after connectome edits that change something, as each of those pauses it
-    pub(crate) async fn resume_connectome(&mut self) -> Result<(), GenomeConnectomeEditError<FIQ>> {
+    pub(in crate::feagi_genome) async fn resume_connectome(&mut self) -> Result<(), GenomeConnectomeEditError<FIQ>> {
         match self.send(NeuralProcessingUnitRequest::Resume).await? {
             NeuralProcessingUnitResultant::Resumed => {
                 self.state = DesignerGenomeState::Running;
@@ -423,7 +423,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// Pauses the bursts until `resume_connectome`. Edits in between leave it paused. Nothing happens if it is paused already
-    pub(crate) async fn hold_connectome(&mut self) -> Result<(), GenomeConnectomeEditError<FIQ>> {
+    pub(in crate::feagi_genome) async fn hold_connectome(&mut self) -> Result<(), GenomeConnectomeEditError<FIQ>> {
         if matches!(self.state, DesignerGenomeState::Paused) {
             return Ok(());
         }
@@ -455,28 +455,28 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// Another one after areas were added, deleted or resized
-    pub(crate) fn structure_version(&self) -> VisualizationStructureChangeCounter {
+    pub(in crate::feagi_genome) fn structure_version(&self) -> VisualizationStructureChangeCounter {
         self.visualization_change_counter
     }
 
     /// Notes the areas found for the question of this number, for as long as they are used
-    pub(crate) fn note_areas_used_by_agent(&mut self, question: u32, areas: Vec<CorticalIdentifier>) {
+    pub(in crate::feagi_genome) fn note_areas_used_by_agent(&mut self, question: u32, areas: Vec<CorticalIdentifier>) {
         self.areas_used_by_agents.insert(question, areas);
     }
 
     /// Drops the areas noted for the question of this number. An unknown number is ignored
-    pub(crate) fn release_areas_used_by_agent(&mut self, question: u32) {
+    pub(in crate::feagi_genome) fn release_areas_used_by_agent(&mut self, question: u32) {
         self.areas_used_by_agents.remove(&question);
     }
 
     /// Whether whoever connects bodies to the brain was given this area
-    pub(crate) fn is_used_by_agent(&self, area: &CorticalIdentifier) -> bool {
+    pub(in crate::feagi_genome) fn is_used_by_agent(&self, area: &CorticalIdentifier) -> bool {
         self.areas_used_by_agents.values().any(|areas| areas.contains(area))
     }
 
     /// Creates a new cortical area in the genome and the connectome, then resumes the connectome.
     /// Everything is checked first, so an invalid area changes nothing
-    pub(crate) async fn create_cortical_area(
+    pub(in crate::feagi_genome) async fn create_cortical_area(
         &mut self,
         metadata: GenomeObjectMetadata,
         positioning: GenomeObjectPositioning,
@@ -549,7 +549,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// while the genome only keeps it as a generator
     ///
     /// This pauses the connectome, so call `resume_connectome` once done with all edits
-    pub(crate) async fn insert_cortical_area<NeurogenesisTag: NMNeurogenesisTagType<FIQ>>(
+    pub(in crate::feagi_genome) async fn insert_cortical_area<NeurogenesisTag: NMNeurogenesisTagType<FIQ>>(
         &mut self,
         this_id: CorticalIdentifier,
         new_area: CorticalAreaContainer<FIQ, NeurogenesisTag>,
@@ -613,7 +613,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     ///
     /// `memories` says whether memories may be forgotten for another temporal depth. Gives the memory areas that forgot, and how many
     /// memories each held
-    pub(crate) async fn set_editable_cortical_properties(
+    pub(in crate::feagi_genome) async fn set_editable_cortical_properties(
         &mut self,
         cortical_id: &CorticalIdentifier,
         properties: NMEnum<NMCorticalPropertiesTag>,
@@ -682,7 +682,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// generator. A refused entry takes the bundles added before it away again
     ///
     /// This pauses the connectome, so call `resume_connectome` once done with all edits
-    pub(crate) async fn insert_mapping_voxel_to_voxel(
+    pub(in crate::feagi_genome) async fn insert_mapping_voxel_to_voxel(
         &mut self,
         this_id: CorticalMappingVoxelToVoxelIdentifier,
         new_mapping: CorticalMappingVoxelToVoxelContainer<FIQ, SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag<FIQ>>,
@@ -749,7 +749,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// Adds a memory input and its twin to connectome and genome; if the connectome refuses the twin, the input goes again.
     /// Pauses the connectome: call `resume_connectome` after all edits.
-    pub(crate) async fn insert_memory_input(
+    pub(in crate::feagi_genome) async fn insert_memory_input(
         &mut self,
         this_id: CorticalMappingMemoryInputIdentifier,
         input: CorticalMappingMemoryInput,
@@ -776,7 +776,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// Adds a learned mapping to connectome and genome; both areas must be in the genome.
     /// Pauses the connectome: call `resume_connectome` after all edits.
-    pub(crate) async fn insert_learned_mapping(
+    pub(in crate::feagi_genome) async fn insert_learned_mapping(
         &mut self,
         this_id: CorticalMappingLearnedMappingIdentifier,
         learned: CorticalMappingLearnedMapping,
@@ -796,7 +796,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// Asks the connectome, without pausing it, about the learned mapping from one area to another: how many links it holds, its limit,
     /// how many it refused, and if it was ever full. `None` if the connectome has no such mapping
-    pub(crate) async fn query_learned_mapping(
+    pub(in crate::feagi_genome) async fn query_learned_mapping(
         &mut self,
         source: CorticalIdentifier,
         destination: CorticalIdentifier,
@@ -813,7 +813,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// Asks the engine how many synapses the learned mappings have, a range of them at a time. On an error the last counts stay,
     /// and the log says so once
-    pub(crate) async fn refresh_learned_synapse_counts(&mut self) {
+    pub(in crate::feagi_genome) async fn refresh_learned_synapse_counts(&mut self) {
         if self.learned_mappings.is_empty() {
             self.learned_counts.clear();
             return;
@@ -831,7 +831,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// Takes what a walk over all ranges read as the counts from now on
-    pub(crate) fn keep_learned_synapse_counts(&mut self, walk: LearnedSynapseCountsWalk<FIQ>) {
+    pub(in crate::feagi_genome) fn keep_learned_synapse_counts(&mut self, walk: LearnedSynapseCountsWalk<FIQ>) {
         self.learned_counts_failed = false;
         self.learned_counts_read = true;
         let index_of = |id: &CorticalIdentifier| self.cortical_areas.get(id).map(|(_, context)| context.cortical_area_index);
@@ -842,7 +842,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             .collect();
     }
 
-    pub(crate) fn learned_synapse_counts_not_read(&mut self) {
+    pub(in crate::feagi_genome) fn learned_synapse_counts_not_read(&mut self) {
         if !self.learned_counts_failed {
             self.learned_counts_failed = true;
             feagi_warn!(component::GENOME, "The engine did not give the learned synapse counts, so the last ones are shown");
@@ -850,7 +850,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// Whether the learned synapse counts are known: there is no learned mapping, or the engine has answered once
-    pub(crate) fn knows_learned_synapse_counts(&self) -> bool {
+    pub(in crate::feagi_genome) fn knows_learned_synapse_counts(&self) -> bool {
         self.learned_mappings.is_empty() || self.learned_counts_read
     }
 
@@ -1046,7 +1046,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
 /// Why a genome could not be loaded
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum LoadGenomeError<FIQ: FeagiIndexQuantization> {
+pub(in crate::feagi_genome) enum LoadGenomeError<FIQ: FeagiIndexQuantization> {
     #[error("Brain region {0} can't be reached from the root region")]
     UnreachableRegion(BrainRegionID),
     #[error("Cortical area {name} can't be added: {}", edit_error_reason(.error))]
@@ -1071,7 +1071,7 @@ fn edit_error_reason<FIQ: FeagiIndexQuantization>(error: &GenomeConnectomeEditEr
 
 /// Why an edit did not go through to the connectome
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum GenomeConnectomeEditError<FIQ: FeagiIndexQuantization> {
+pub(in crate::feagi_genome) enum GenomeConnectomeEditError<FIQ: FeagiIndexQuantization> {
     #[error("The connectome could not be reached: {0}")]
     Request(#[from] FeagiRequestResponseError),
     #[error("The connectome failed the edit: {0}")]
@@ -1092,7 +1092,7 @@ fn temporal_depth(properties: &NMEnum<NMCorticalPropertiesTag>) -> Option<NonZer
 
 /// Why the cortical level properties of a cortical area could not be set
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum SetCorticalPropertiesError<FIQ: FeagiIndexQuantization> {
+pub(in crate::feagi_genome) enum SetCorticalPropertiesError<FIQ: FeagiIndexQuantization> {
     #[error("Cortical area of ID {0} does not exist")]
     CorticalAreaNotFound(CorticalIdentifier),
     #[error("The properties are not of the neuron model and quantization of cortical area {0}")]
@@ -1105,7 +1105,7 @@ pub(crate) enum SetCorticalPropertiesError<FIQ: FeagiIndexQuantization> {
 
 /// Why a new cortical area could not be created
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum CreateCorticalAreaError<FIQ: FeagiIndexQuantization> {
+pub(in crate::feagi_genome) enum CreateCorticalAreaError<FIQ: FeagiIndexQuantization> {
     #[error("Brain Region ID {0} is not in this genome")]
     RegionNotFound(BrainRegionID),
     #[error("The cortical area can't be placed in this brain region, as its type is restricted to {0:?}")]

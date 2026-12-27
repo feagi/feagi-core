@@ -10,96 +10,96 @@ use super::neuron_block::NeuronMask;
 use super::on_computer::{S3ConnectomeFiller, S3FillingError};
 use super::saved_brains_tests::pieces;
 use super::saving::S3SavedBrain;
-use burst_basis::burst_engine::BurstEngine;
-use burst_basis::connectome_editing::{
+use crate::burst_basis::burst_engine::BurstEngine;
+use crate::burst_basis::connectome_editing::{
     AxonBundleRemovalRefusal, ConnectomeEditAreaReset, ConnectomeEditCheckAxonBundleRemoval, ConnectomeEditCorticalAreaProperties,
     ConnectomeEditEnum, ConnectomeEditError, ConnectomeEditHandler,
 };
-use burst_basis::connectome_reshaping::{ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd};
-use burst_basis::multi_engine::BurstEngineIndex;
-use burst_basis::neuron_io::{BurstEngineNeuronIo, BurstLoopState, BurstOutputChoice, NeuronIoError, NeuronSignal};
-use burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
-use connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
-use connectome_basis::neuron_models::model_basis::model_data::{NeuronModelEditableCorticalProperties, NeuronModelUniversalCorticalProperties};
-use connectome_basis::neuron_models::model_basis::neurogenesis::from_storage::NeurogenesisByStorage;
-use connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
-use connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisStorageOrGeneratorTag;
-use connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
-use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32 as Power;
-use connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum;
-use connectome_basis::neuron_models::neuron_models::exclusive_power::{
+use crate::burst_basis::connectome_reshaping::{ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd};
+use crate::burst_basis::multi_engine::BurstEngineIndex;
+use crate::burst_basis::neuron_io::{BurstEngineNeuronIo, BurstLoopState, BurstOutputChoice, NeuronIoError, NeuronSignal};
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::{CPURayonBurstEngine, CPURayonBurstEngineInitParameters};
+use crate::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
+use crate::connectome_basis::neuron_models::model_basis::model_data::{NeuronModelEditableCorticalProperties, NeuronModelUniversalCorticalProperties};
+use crate::connectome_basis::neuron_models::model_basis::neurogenesis::from_storage::NeurogenesisByStorage;
+use crate::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
+use crate::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisStorageOrGeneratorTag;
+use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use crate::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_float_32::NMExclusivePowerQuantFloat32 as Power;
+use crate::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum;
+use crate::connectome_basis::neuron_models::neuron_models::exclusive_power::{
     NMExclusivePowerDataCorticalInternal, NMExclusivePowerDataCorticalProperties, NMExclusivePowerDataCorticalVariance,
     NMExclusivePowerDataNeuronInternal,
 };
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit as Legacy;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::{
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit as Legacy;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::{
     NMFeagiLegacyDataCorticalProperties, NMFeagiLegacyDataCorticalVariance, NMFeagiLegacyDataNeuronInternal,
 };
-use connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::{NeurogenesisGeneratorUniformDefault, NeurogenesisStartData};
-use connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind};
-use connectome_basis::quantization_levels::{FeagiIndexQuantization, FeagiIndexQuantizationLow};
-use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_voxel::{
+use crate::connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::{NeurogenesisGeneratorUniformDefault, NeurogenesisStartData};
+use crate::connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind};
+use crate::connectome_basis::quantization_levels::{FeagiIndexQuantization, FeagiIndexQuantizationLow};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::all_to_voxel::{
     ConnectivityRuleAllToVoxelParameters, ConnectivityRuleMapperAllToVoxel,
 };
-use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::known_list::{
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::known_list::{
     ConnectivityRuleKnownListParameters, ConnectivityRuleMapperKnownList,
 };
-use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::pattern::{
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::pattern::{
     ConnectivityRuleMapperPattern, ConnectivityRulePatternPair, ConnectivityRulePatternParameters, PatternElementValue,
 };
-use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::randomizer::{
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::randomizer::{
     ConnectivityRuleMapperRandomizer, ConnectivityRuleRandomizerParameters,
 };
-use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::single_voxel_map::{
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::single_voxel_map::{
     ConnectivityRuleMapperSingleVoxelMap, ConnectivityRuleSingleVoxelMapParameters,
 };
-use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::vector::{
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::vector::{
     ConnectivityRuleMapperVector, ConnectivityRuleVectorElement, ConnectivityRuleVectorParameters,
 };
-use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::voxel_to_all::{
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::voxel_to_all::{
     ConnectivityRuleMapperVoxelToAll, ConnectivityRuleVoxelToAllParameters,
 };
-use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::{
     all_to_all::ConnectivityRuleMapperAllToAll, first_to_last::ConnectivityRuleMapperFirstToLast, last_to_first::ConnectivityRuleMapperLastToFirst,
     projector::ConnectivityRuleMapperProjector, rotator_z::ConnectivityRuleMapperRotatorZ, sweeper::ConnectivityRuleMapperSweeper,
     tile::ConnectivityRuleMapperTile, transpose_xy::ConnectivityRuleMapperTransposeXY, transpose_xz::ConnectivityRuleMapperTransposeXZ,
     transpose_yz::ConnectivityRuleMapperTransposeYZ, ConnectivityRuleMapper, ConnectivityRuleMapperEnum,
 };
-use connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{
+use crate::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::{
     SMV2VMultiplierDataAxonBundleProperties, SMV2VMultiplierQuantEnum, V2VMultiplier,
 };
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
-use connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag;
-use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::{
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::{
     VoxelToVoxelSynaptogenesisGenerator, VoxelToVoxelSynaptogenesisGeneratorParameters,
 };
-use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::storage::{
+use crate::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::storage::{
     VoxelToVoxelSynapseInternalStorage, VoxelToVoxelSynaptogenesisStorage, VoxelToVoxelSynaptogenesisStorageParameters,
 };
-use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
-use connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
 use core::future::Future;
 use core::task::{Context, Waker};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_time::{Duration, MockDriver};
-use feagi_basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
-use feagi_basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
-use feagi_basis::parallelism::block_on_thread;
-use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::{FeagiChannelReceiver, FeagiChannelTransmitter};
-use feagi_basis::parallelism::feagi_channel::base_channels::implementations::embassy_channels::FeagiChannelEmbassy;
-use feagi_basis::parallelism::feagi_channel::recycling::Recyclable;
-use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
-use feagi_basis::target_frequency::TargetFrequency;
-use feagi_basis::voxels::CorticalAreaVoxelCoordinates;
+use crate::basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
+use crate::basis::neurons::{CorticalAreaNeuronLocalIndex, CorticalAreaNeuronPotential, DimensionalCorticalAreaDimensions};
+use crate::basis::parallelism::block_on_thread;
+use crate::basis::parallelism::feagi_channel::base_channels::base_channels::{FeagiChannelReceiver, FeagiChannelTransmitter};
+use crate::basis::parallelism::feagi_channel::base_channels::implementations::embassy_channels::FeagiChannelEmbassy;
+use crate::basis::parallelism::feagi_channel::recycling::Recyclable;
+use crate::basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
+use crate::basis::target_frequency::TargetFrequency;
+use crate::basis::voxels::CorticalAreaVoxelCoordinates;
 use std::collections::HashMap;
 use std::mem::{discriminant, Discriminant};
 
 use super::test_brains::{add_area, add_mapping};
-use connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::leak_regulation::{
     LeakHomeostatSettings, LeakRule, LeakSetPoint, LeakTarget, SilentNeurons,
 };
 
@@ -224,7 +224,7 @@ fn legacy_properties(random: &mut Random) -> NeuronModelEditableCorticalProperti
 
 fn universal_properties<NM>(random: &mut Random) -> NeuronModelUniversalCorticalProperties<NM>
 where
-    NM: connectome_basis::neuron_models::model_basis::NeuronModel<MembranePotentialQuant = f32>,
+    NM: crate::connectome_basis::neuron_models::model_basis::NeuronModel<MembranePotentialQuant = f32>,
 {
     NeuronModelUniversalCorticalProperties {
         cortical_level_psp: Potential::new(random.pick(&[1.0, 1.0, 0.5, 2.0, 0.3, -1.0])),

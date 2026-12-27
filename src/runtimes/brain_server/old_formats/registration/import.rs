@@ -7,9 +7,9 @@ use super::format::{
 use super::{motor_key, sensor_key, CENTER_SEGMENT, SEGMENTS};
 use crate::runtimes::brain_server::agent_unit::{description_of, AgentChannel, AgentRange, AgentUnit};
 use core::num::NonZeroU16;
-use feagi_genome::basis::cortical_unit::{CorticalUnitSpawnRequest, Frames, MotorUnit, Placement, RequestError, SensorUnit, Unit};
-use feagi_io_units::GivenName;
-use feagi_agent_loop::description::{DescribedText, DescriptionFault, DescriptionRefused, WriteDescriptionError};
+use crate::feagi_genome::basis::cortical_unit::{CorticalUnitSpawnRequest, Frames, MotorUnit, Placement, RequestError, SensorUnit, Unit};
+use crate::feagi_io_units::GivenName;
+use crate::feagi_agent_loop::description::{DescribedText, DescriptionFault, DescriptionRefused, WriteDescriptionError};
 use std::collections::BTreeSet;
 
 /// What the units of a registration ask for: first the motors, then the sensors, as the old core made them

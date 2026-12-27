@@ -1,7 +1,7 @@
 //! Neuroplasticity: plasticity queue and per cortical area plasticity control.
 //! Converted from the old `neuroplasticity` endpoints.
 
-use feagi_basis::feagi_basis_proc_common::define_request_message_category;
+use crate::basis::feagi_basis_proc_common::define_request_message_category;
 use std::collections::HashMap;
 
 define_request_message_category! {

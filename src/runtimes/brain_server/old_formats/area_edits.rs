@@ -5,19 +5,19 @@
 use core::fmt;
 use std::collections::HashMap;
 
-use feagi_basis::feagi_basis_proc_common::define_request_message_category;
-use feagi_basis::feagi_message::request::feagi_request_message_category::FeagiCategoryRequester;
-use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
-use feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
-use feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{
+use crate::basis::feagi_basis_proc_common::define_request_message_category;
+use crate::basis::feagi_message::request::feagi_request_message_category::FeagiCategoryRequester;
+use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{
     CorticalAreaChanges, CorticalAreaEdit, CorticalAreaEdited, CorticalAreaIdList, CorticalAreaIdOnly, CorticalAreaInfo,
     CorticalAreaRequestCategory, CreateCorticalAreaPropertiesFeagiRequestMessage, CreateMultiCorticalAreaPropertiesFeagiRequestMessage,
     EditCorticalAreaFeagiRequestMessage as GenomeAreaEdit, EditCorticalAreaFeagiRequestMessageError,
     EditMultiCorticalAreaFeagiRequestMessage as GenomeMultiAreaEdit, MultiCorticalAreaEdit, MultiCorticalAreaEdited, OwnCorticalAreaChanges,
     PerAreaEntry, KEYS_NOT_OF_MEMORY_AREAS, MEMORY_AREA_KEYS,
 };
-use feagi_genome::genome_worker::genome_server::requests::categories::prelude::MappingRule;
-use feagi_genome::genome_worker::genome_server::requests::unread::{Unread, UnknownKeys};
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::MappingRule;
+use crate::feagi_genome::genome_worker::genome_server::requests::unread::{Unread, UnknownKeys};
 use serde::de::value::StringDeserializer;
 use serde::de::{DeserializeSeed, Deserializer, MapAccess, Visitor};
 use serde::{Deserialize, Serialize};

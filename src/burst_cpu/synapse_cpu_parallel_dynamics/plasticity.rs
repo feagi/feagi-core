@@ -1,14 +1,14 @@
 //! How synapses learn here: both ends fired in the plasticity window raises the trace, one lowers it (unless ignored), and a signal such as
 //! reward turns the fading trace into weight. Call `start_burst` per axon bundle and burst, then `learn_synapse`; nothing allocates.
 
-use crate::modulator_dynamics::MappingModulation;
-use crate::spike_train::fired_within;
-use crate::synapse_cpu_parallel_dynamics::{SynapseCPUBundleState, SynapseCPUParallelDynamics};
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::spike_train::SpikeTrain;
-use connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow, SynapseLearning};
-use connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticDefinition;
-use feagi_basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedElementBase};
+use crate::burst_cpu::modulator_dynamics::MappingModulation;
+use crate::burst_cpu::spike_train::fired_within;
+use crate::burst_cpu::synapse_cpu_parallel_dynamics::{SynapseCPUBundleState, SynapseCPUParallelDynamics};
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::spike_train::SpikeTrain;
+use crate::connectome_basis::synapse_models::plasticity::{OneSidedFiring, PlasticityRuleSettings, PlasticityWindow, SynapseLearning};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticDefinition;
+use crate::basis::prelude::{QuantizedDecimalUnwrappedTrait, QuantizedElementBase};
 
 /// What the synapses of an axon bundle do in a burst
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -3,22 +3,22 @@
 
 pub mod float_32;
 
-use crate::quantization_levels::FeagiIndexQuantization;
-use crate::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
-use crate::synapse_models::voxel_to_voxel::payload_tag::{
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapperEnum;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::{
     SMV2VDataTag, SMVoxelToVoxelSynaptogenesisGeneratorParametersTag, SMVoxelToVoxelSynaptogenesisGeneratorTag, SMVoxelToVoxelSynaptogenesisPropertiesTag,
 };
-use crate::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticPropertiesError;
-use crate::synapse_models::voxel_to_voxel::synaptogenesis::generator::VoxelToVoxelSynaptogenesisGeneratorParameters;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticPropertiesError;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::VoxelToVoxelSynaptogenesisGeneratorParameters;
 #[cfg(feature = "alloc")]
-use crate::synapse_models::voxel_to_voxel::payload_tag::{SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag, SMVoxelToVoxelSynaptogenesisStorageTag};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::{SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag, SMVoxelToVoxelSynaptogenesisStorageTag};
 #[cfg(feature = "alloc")]
-use crate::synapse_models::voxel_to_voxel::synaptogenesis::{VoxelToVoxelSynaptogenesis, VoxelToVoxelSynaptogenesisStorageOrGenerator};
-use crate::synapse_models::voxel_to_voxel::synaptogenesis::generator::VoxelToVoxelSynaptogenesisGenerator;
-use crate::synapse_models::voxel_to_voxel::implementations::SMV2VData;
-use crate::synapse_models::voxel_to_voxel::{SynapseV2VModelDefinition, SynapseV2VModelParameter};
-use feagi_basis::create_wrapped_quantized_decimal;
-use crate::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::{VoxelToVoxelSynaptogenesis, VoxelToVoxelSynaptogenesisStorageOrGenerator};
+use crate::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::VoxelToVoxelSynaptogenesisGenerator;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::{SynapseV2VModelDefinition, SynapseV2VModelParameter};
+use crate::basis::create_wrapped_quantized_decimal;
+use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::float_32::SMV2VMultiplierFloat32Definition;
 
 /// THe Multiplier V2V synapse simply multiplies a scalar to passing signal
 pub trait SMV2VMultiplierDefinition: SynapseV2VModelDefinition<
@@ -31,7 +31,7 @@ pub trait SMV2VMultiplierDefinition: SynapseV2VModelDefinition<
 >
 {
     #[doc = " For scaling what passes through the axon bundle"]
-    type Multiplier: ::feagi_basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait;
+    type Multiplier: crate::basis::quantization::quantizable::QuantizedDecimalUnwrappedTrait;
 }
 
 //region Enums
@@ -259,8 +259,8 @@ impl<SM: SMV2VMultiplierDefinition> SMV2VMultiplierDataAxonBundleProperties<SM> 
     #[doc = r" infinite or NaN"]
     pub fn requantize<To: SMV2VMultiplierDefinition>(
         &self,
-    ) -> Result<SMV2VMultiplierDataAxonBundleProperties<To>, ::feagi_basis::quantization::quantizable::DataValueQuantizationError> {
-        use ::feagi_basis::quantization::quantizable::QuantizedDecimalTrait;
+    ) -> Result<SMV2VMultiplierDataAxonBundleProperties<To>, crate::basis::quantization::quantizable::DataValueQuantizationError> {
+        use crate::basis::quantization::quantizable::QuantizedDecimalTrait;
         Ok(SMV2VMultiplierDataAxonBundleProperties {
             multiplier: QuantizedDecimalTrait::try_to_quantization(self.multiplier)?,
         })

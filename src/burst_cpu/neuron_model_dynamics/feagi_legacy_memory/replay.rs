@@ -1,9 +1,9 @@
 //! Stores a memory neuron's window in pooled blocks, so a twin area can play it again.
 //! All slices are borrowed: the caller may give a larger pool later and link the new blocks in
-use crate::neuron_model_dynamics::feagi_legacy_memory::record_pool::{PoolRecord, RecordPool};
-use connectome_basis::quantization_levels::FeagiIndexQuantization;
-use connectome_basis::spike_train::SpikeTrain;
-use feagi_basis::prelude::{QuantizedElementBase, QuantizedUnsignedIntegerTrait};
+use crate::burst_cpu::neuron_model_dynamics::feagi_legacy_memory::record_pool::{PoolRecord, RecordPool};
+use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::connectome_basis::spike_train::SpikeTrain;
+use crate::basis::prelude::{QuantizedElementBase, QuantizedUnsignedIntegerTrait};
 use serde::{Deserialize, Serialize};
 
 /// How many neurons one block holds. 6 fills the block to 32 bytes with `u32` neuron indexes, with its link, burst, source and count

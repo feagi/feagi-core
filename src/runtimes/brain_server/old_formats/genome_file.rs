@@ -1,11 +1,11 @@
 //! The genome file calls: the file itself as the reply of a download, a save without a body, and refusals by name
 
 use super::{as_sent, OldCalls, OldFormats};
-use feagi_genome::genome_worker::genome_server::requests::categories::genome_file::{
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_file::{
     CreateUploadBarebonesFeagiRequestMessage, CreateUploadEssentialFeagiRequestMessage, GenomeFileError, GenomeFilePathMatch,
     GenomeFileRequestCategory, GenomeFileRequests, GenomeFileResponses, GenomeLoadError,
 };
-use feagi_interop::transport::rest::server::server_basis::{ReadError, Refusal, RestReply, SentRequest, WriteRefusal};
+use crate::feagi_interop::transport::rest::server::server_basis::{ReadError, Refusal, RestReply, SentRequest, WriteRefusal};
 use serde::Serialize;
 
 /// What a downloaded region is to be called, as the old FEAGI did

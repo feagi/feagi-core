@@ -1,23 +1,23 @@
 //! Stopping and starting what learns while the brain runs, and giving learned weights back their start
 
 use super::*;
-use crate::basis::cortical_area::processing::memory::CSTProcessingMemory;
-use crate::basis::cortical_area::CorticalSubType;
-use crate::basis::cortical_mapping::voxel_to_voxel::container::CorticalMappingEntryContainer;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_basis::quantization::quantizable::QuantizedDecimalTrait;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantEnum;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::VoxelToVoxelSynaptogenesisGenerator;
-use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
-use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{
+use crate::feagi_genome::basis::cortical_area::processing::memory::CSTProcessingMemory;
+use crate::feagi_genome::basis::cortical_area::CorticalSubType;
+use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::container::CorticalMappingEntryContainer;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::basis::quantization::quantizable::QuantizedDecimalTrait;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_multiplier::SMV2VMultiplierQuantEnum;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::SMV2VPlasticQuantEnum;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::generator::VoxelToVoxelSynaptogenesisGenerator;
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
+use crate::feagi_connectome::connectome_burst::burst_basis::connectome_editing::{
     ConnectomeEditLearningSwitch, ConnectomeEditResetWeights, ConnectomeEditResultantResetWeights, LearningTarget, WeightsTarget,
 };
 use std::collections::HashSet;
 
 /// Why learning could not be switched, or weights not be reset
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum LearningEditError<FIQ: FeagiIndexQuantization> {
+pub(in crate::feagi_genome) enum LearningEditError<FIQ: FeagiIndexQuantization> {
     #[error("Cortical area of ID {0} does not exist")]
     CorticalAreaNotFound(CorticalIdentifier),
     #[error("Cortical area {0} is not a memory area")]
@@ -35,32 +35,32 @@ pub(crate) enum LearningEditError<FIQ: FeagiIndexQuantization> {
 
 /// The weights of a mapping that were given back their start
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct WeightsReset {
-    pub(crate) synapses: u64,
+pub(in crate::feagi_genome) struct WeightsReset {
+    pub(in crate::feagi_genome) synapses: u64,
     /// The weight they have now. With several rules, that of the first that learns. That of the synapses if none learns
-    pub(crate) weight: f32,
+    pub(in crate::feagi_genome) weight: f32,
 }
 
 /// The weights into an area that were given back their start
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct IncomingWeightsReset {
+pub(in crate::feagi_genome) struct IncomingWeightsReset {
     /// Mappings into the area that learn
-    pub(crate) mappings: u32,
-    pub(crate) synapses: u64,
+    pub(in crate::feagi_genome) mappings: u32,
+    pub(in crate::feagi_genome) synapses: u64,
 }
 
 /// Everything whose learning is stopped, in the order of the IDs
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct FrozenLearning {
-    pub(crate) memory_areas: Vec<CorticalIdentifier>,
-    pub(crate) mappings: Vec<(CorticalIdentifier, CorticalIdentifier)>,
+pub(in crate::feagi_genome) struct FrozenLearning {
+    pub(in crate::feagi_genome) memory_areas: Vec<CorticalIdentifier>,
+    pub(in crate::feagi_genome) mappings: Vec<(CorticalIdentifier, CorticalIdentifier)>,
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     //region The switches
 
     /// Stops or starts the learning of a memory area: its memories, and every learned mapping at either end of it
-    pub(crate) async fn set_memory_area_frozen(&mut self, area: CorticalIdentifier, is_frozen: bool) -> Result<(), LearningEditError<FIQ>> {
+    pub(in crate::feagi_genome) async fn set_memory_area_frozen(&mut self, area: CorticalIdentifier, is_frozen: bool) -> Result<(), LearningEditError<FIQ>> {
         use LearningEditError as Error;
         if self.is_engine_damaged {
             return Err(Error::EngineDamaged);
@@ -79,7 +79,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// Stops or starts the learning of every rule of a mapping that learns, and notes it in the genome. A learned mapping is only switched in
     /// the connectome, as the genome has no place for it
-    pub(crate) async fn set_mapping_frozen(
+    pub(in crate::feagi_genome) async fn set_mapping_frozen(
         &mut self,
         source: CorticalIdentifier,
         destination: CorticalIdentifier,
@@ -120,7 +120,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// If the learning of a mapping is stopped, which is when that of every rule of it that learns is. None if there is no mapping. The switch
     /// of a memory area at an end of it is not looked at
-    pub(crate) async fn is_mapping_frozen(
+    pub(in crate::feagi_genome) async fn is_mapping_frozen(
         &mut self,
         source: CorticalIdentifier,
         destination: CorticalIdentifier,
@@ -143,7 +143,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// Every memory area and mapping whose learning is stopped
-    pub(crate) async fn frozen_learning(&mut self) -> Result<FrozenLearning, GenomeConnectomeEditError<FIQ>> {
+    pub(in crate::feagi_genome) async fn frozen_learning(&mut self) -> Result<FrozenLearning, GenomeConnectomeEditError<FIQ>> {
         let mut frozen = FrozenLearning::default();
         let mut areas: Vec<CorticalIdentifier> = self
             .cortical_areas
@@ -224,7 +224,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// Gives every synapse of a mapping that learned the weight it was made with, and every link that of a new one. A mapping whose weights
     /// never change has nothing to reset, and is answered with its weight
-    pub(crate) async fn reset_mapping_weights(
+    pub(in crate::feagi_genome) async fn reset_mapping_weights(
         &mut self,
         source: CorticalIdentifier,
         destination: CorticalIdentifier,
@@ -251,7 +251,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// [`Self::reset_mapping_weights`] for every mapping into each of the areas, in one pause. All areas are checked first
-    pub(crate) async fn reset_incoming_weights(&mut self, areas: &[CorticalIdentifier]) -> Result<Vec<IncomingWeightsReset>, LearningEditError<FIQ>> {
+    pub(in crate::feagi_genome) async fn reset_incoming_weights(&mut self, areas: &[CorticalIdentifier]) -> Result<Vec<IncomingWeightsReset>, LearningEditError<FIQ>> {
         use LearningEditError as Error;
         if self.is_engine_damaged {
             return Err(Error::EngineDamaged);

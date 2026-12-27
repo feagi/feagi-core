@@ -1,21 +1,21 @@
 //! Requests about the genome as a whole
 
-use crate::basis::cortical_unit::{AreaCoding, Frames, Unit};
-use crate::genome_worker::genome_server::change_log::{ChangeLog, MAX_ENTRIES};
-use crate::genome_worker::genome_server::response_processing::change_apply::apply_change;
-use crate::data::containers::brain_region::BrainRegionContainerUniversal;
-use crate::data::genomes::designer::GenomeDesigner;
-use crate::genome_worker::genome_server::requests::categories::genome::{
+use crate::feagi_genome::basis::cortical_unit::{AreaCoding, Frames, Unit};
+use crate::feagi_genome::genome_worker::genome_server::change_log::{ChangeLog, MAX_ENTRIES};
+use crate::feagi_genome::genome_worker::genome_server::response_processing::change_apply::apply_change;
+use crate::feagi_genome::data::containers::brain_region::BrainRegionContainerUniversal;
+use crate::feagi_genome::data::genomes::designer::GenomeDesigner;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome::{
     ReadNameFeagiRequestMessageResponse,
 };
-use crate::genome_worker::genome_server::requests::categories::prelude::*;
-use crate::genome_worker::genome_server::requests::unit_codes;
-use crate::genome_worker::genome_server::response_processing::amalgamation::{place_waiting, Amalgamations};
-use feagi_basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryResponder, FeagiRequestCategory};
-use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
+use crate::feagi_genome::genome_worker::genome_server::requests::unit_codes;
+use crate::feagi_genome::genome_worker::genome_server::response_processing::amalgamation::{place_waiting, Amalgamations};
+use crate::basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryResponder, FeagiRequestCategory};
+use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 
-pub(crate) async fn genome_response<FIQ: FeagiIndexQuantization>(
+pub(in crate::feagi_genome) async fn genome_response<FIQ: FeagiIndexQuantization>(
     responder: &FeagiCategoryResponder<GenomeRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
     graph: &mut GenomeDesigner<FIQ>,
     changes: &mut ChangeLog,

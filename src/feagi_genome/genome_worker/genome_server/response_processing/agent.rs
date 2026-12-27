@@ -1,13 +1,13 @@
-use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
-use crate::data::genomes::designer::GenomeDesigner;
-use crate::genome_worker::genome_server::requests::categories::prelude::*;
-use crate::genome_worker::genome_server::unit_areas::{find_stimulated_area, FoundStimulatedArea, NotStimulated, Stimuli, UnitAreasResponder};
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
+use crate::feagi_genome::data::genomes::designer::GenomeDesigner;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
+use crate::feagi_genome::genome_worker::genome_server::unit_areas::{find_stimulated_area, FoundStimulatedArea, NotStimulated, Stimuli, UnitAreasResponder};
 use core::fmt::Write;
-use feagi_basis::feagi_message::request::feagi_request_message_category::FeagiCategoryResponder;
-use feagi_basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
-use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
-use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_burst::burst_basis::neuron_io::{BurstInputArea, NeuronSignal};
+use crate::basis::feagi_message::request::feagi_request_message_category::FeagiCategoryResponder;
+use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
+use crate::feagi_connectome::connectome_burst::burst_basis::neuron_io::{BurstInputArea, NeuronSignal};
 
 /// What the old core fired neurons with if the call didn't say
 const DEFAULT_POTENTIAL: f32 = 100.0;
@@ -15,7 +15,7 @@ const DEFAULT_POTENTIAL: f32 = 100.0;
 const FORCE_FIRE: &str = "force_fire";
 const CANDIDATE: &str = "candidate";
 
-pub(crate) async fn agent_response<FIQ: FeagiIndexQuantization>(
+pub(in crate::feagi_genome) async fn agent_response<FIQ: FeagiIndexQuantization>(
     responder: &FeagiCategoryResponder<AgentRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
     graph: &GenomeDesigner<FIQ>,
     unit_areas: Option<&UnitAreasResponder<FIQ>>,
@@ -117,7 +117,7 @@ fn find_area<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, id: &str)
 fn neuron_at<FIQ: FeagiIndexQuantization>(
     area: &FoundStimulatedArea<FIQ>,
     voxel: &[i32],
-) -> Option<feagi_basis::neurons::CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>> {
+) -> Option<crate::basis::neurons::CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>> {
     let [x, y, z] = voxel else { return None };
     area.neuron_at([u32::try_from(*x).ok()?, u32::try_from(*y).ok()?, u32::try_from(*z).ok()?])
 }

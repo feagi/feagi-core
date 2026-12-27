@@ -1,8 +1,8 @@
 //! The keys a FEAGI brain streams visualization on
 
-use crate::node::feagi_node_id::{Base64EncodedFeagiNodeID, FeagiNodeID, NUMBER_OF_BASE_64_BYTES_NODE_ID};
-use crate::transport::zenoh::zenoh_liveliness_path::FEAGI_KEY_ROOT;
-use feagi_basis::feagi_id::base_64::FeagiIDBase64;
+use crate::feagi_interop::node::feagi_node_id::{Base64EncodedFeagiNodeID, FeagiNodeID, NUMBER_OF_BASE_64_BYTES_NODE_ID};
+use crate::feagi_interop::transport::zenoh::zenoh_liveliness_path::FEAGI_KEY_ROOT;
+use crate::basis::feagi_id::base_64::FeagiIDBase64;
 
 const NEURON_VISUALIZATION_KEY_END: &str = "/visualization/neurons";
 

@@ -1,11 +1,11 @@
 //! Settings of a constant leak and a self-tuning leak (homeostat) of the legacy model.
 //! The engines compute them
 
-use feagi_basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
-use feagi_basis::quantization::quantizable::{DataValueQuantizationError, QuantizedDecimalUnwrappedTrait, QuantizedUnsignedIntegerUnwrappedTrait};
-use crate::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
-use crate::neuron_models::neuron_models::feagi_legacy::NMFeagiLegacyTrait;
-use feagi_basis::neurons::CorticalAreaNeuronPotential;
+use crate::basis::prelude::{QuantizedDecimalTrait, QuantizedUnsignedIntegerTrait};
+use crate::basis::quantization::quantizable::{DataValueQuantizationError, QuantizedDecimalUnwrappedTrait, QuantizedUnsignedIntegerUnwrappedTrait};
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::wrapped::Period;
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::NMFeagiLegacyTrait;
+use crate::basis::neurons::CorticalAreaNeuronPotential;
 use serde::{Deserialize, Serialize};
 
 /// How the leak follows the firing record.
@@ -289,8 +289,8 @@ impl<NM: NMFeagiLegacyTrait> Default for LeakNeuronState<NM> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::neuron_models::neuron_models::feagi_legacy::data::NMFeagiLegacyDataNeuronScratch;
-    use crate::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+    use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::data::NMFeagiLegacyDataNeuronScratch;
+    use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 
     fn defaults() -> LeakHomeostatSettings<NMFeagiLegacyQuantStandard32Bit> {
         LeakHomeostatSettings {

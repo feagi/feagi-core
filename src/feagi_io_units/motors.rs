@@ -2,8 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::coding::{Frames, ValueCount};
-use crate::definition::{area, percentage, variant, variant_at, AllowedFrames, CoderRule, CodingRule, SignRule, UnitDefinition};
+use crate::feagi_io_units::coding::{Frames, ValueCount};
+use crate::feagi_io_units::definition::{area, percentage, variant, variant_at, AllowedFrames, CoderRule, CodingRule, SignRule, UnitDefinition};
 
 const ONE_UNSIGNED: CodingRule = percentage(ValueCount::One, SignRule::Never);
 
