@@ -48,9 +48,10 @@ pub enum SpeedLimit {
     /// position. When reads give None it makes a controlled stop and keeps holding the load: cutting power drops an arm
     /// or a leg. Steps go at most 0.10 of the range beyond the last reported position, so a program that never reports
     /// positions gets steps only up to 0.10 from the start position: it has to report where its own movement is. The
-    /// last position told counts, by a report or as a start position. A report can change the next read without a new
-    /// command: don't take that for one. It keeps the target of steps as near the joint as it was when the steps began, less the steps back since, and
-    /// within 0.10 once the two have come that near. A joint up to 0.01 further away is taken as noise
+    /// last position told counts, by a report or as a start position. While steps are followed, a report can change the
+    /// next read without a new command: don't take that for one. It keeps the target of steps as near the joint as it was
+    /// when the steps began, less the steps back since, and within 0.10 once the two have come that near. A joint up to
+    /// 0.01 further away is taken as noise
     ByController,
 }
 

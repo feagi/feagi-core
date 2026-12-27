@@ -402,7 +402,7 @@ impl FeagiAgent {
     /// as stuck, the position its joint was found at. A limited servo moves slower when it is read fewer than 20 times a
     /// second. A full push moves the described step size (0.002 of the range without one), and a speed limit cuts larger steps.
     /// With [`SpeedLimit::ByController`] a pause or a changed limit forgets the position: report it again, also if unchanged.
-    /// A report can then change the value without a new command: don't take that for one
+    /// While steps are followed, a report can change the value without a new command: don't take that for one
     pub fn read_servo(&mut self, unit: usize, channel: u16) -> Option<f32> {
         self.open_unit(unit)?;
         let slot = self.servo_slot(unit, channel)?;
