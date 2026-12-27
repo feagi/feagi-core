@@ -29,6 +29,8 @@ const COUNTED: Duration = Duration::from_millis(50);
 const WHOLE_RANGE: f32 = 1.0;
 /// With [`SpeedLimit::ByController`], how far steps go beyond the last known position, as a fraction of the range
 const STEPS_BEYOND: f32 = 0.10;
+/// With [`SpeedLimit::ByController`], a joint reported this much further away than its reach is taken as noise
+const NOISE: f32 = 0.01;
 
 /// Who limits how fast a joint moves
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -44,7 +46,7 @@ pub enum SpeedLimit {
     /// position, so a program that never reports positions gets steps only up to 0.10 from the start position: it has
     /// to report where its own movement is. The last position told counts, by a report or as a start position. A report
     /// keeps the target of steps as near the joint as it was when the steps began, less the steps back since, and
-    /// within 0.10 once the joint has come that near, so that sensor noise doesn't add up
+    /// within 0.10 once the two have come that near. A joint up to 0.01 further away is taken as noise
     ByController,
 }
 
@@ -125,13 +127,19 @@ impl Slot {
             // A step of 0, as from two pushes that cancel out, is no command
             Command::Step(step) if step.is_finite() && step != 0.0 => {
                 if let Some(position) = self.position {
-                    let Some(next) = self.stepped(position, step) else { return };
+                    // By controller a target no read has taken yet is where the step starts
+                    let from = match self.speed_limit {
+                        SpeedLimit::ByController => self.target.unwrap_or(position),
+                        SpeedLimit::Cautious | SpeedLimit::TopSpeed(_) => position,
+                    };
+                    let Some(next) = self.stepped(from, step) else { return };
                     let next = next.clamp(0.0, 1.0);
                     if let (SpeedLimit::ByController, Some(known)) = (self.speed_limit, self.known) {
                         self.reach = Some(match self.reach {
-                            None => (next - known).abs().max(STEPS_BEYOND),
+                            _ if (next - known).abs() <= STEPS_BEYOND => STEPS_BEYOND,
+                            None => (next - known).abs(),
                             // Only a step back towards the joint shortens it
-                            Some(reach) if (position - known) * step < 0.0 => (reach - (next - position).abs()).max(STEPS_BEYOND),
+                            Some(reach) if (from - known) * step < 0.0 => (reach - (next - from).abs()).max(STEPS_BEYOND),
                             Some(reach) => reach,
                         });
                     }
@@ -153,14 +161,13 @@ impl Slot {
         let (SpeedLimit::ByController, Some(known)) = (self.speed_limit, self.known) else {
             return Some(next);
         };
-        let commanded = self.target.unwrap_or(position);
         // Never backwards: a position already further out than steps go stays
         if step > 0.0 {
             let furthest = known + STEPS_BEYOND;
-            (commanded < furthest).then(|| next.min(furthest.max(position)))
+            (position < furthest).then(|| next.min(furthest.max(position)))
         } else {
             let furthest = known - STEPS_BEYOND;
-            (commanded > furthest).then(|| next.max(furthest.min(position)))
+            (position > furthest).then(|| next.max(furthest.min(position)))
         }
     }
 
@@ -222,8 +229,11 @@ impl Slot {
         let (Some(position), Some(reach)) = (self.position, self.reach) else {
             return;
         };
-        let near = position.clamp(known - reach, known + reach);
-        (self.position, self.given) = (Some(near), Some(near));
+        let mut near = position;
+        if (position - known).abs() > reach + NOISE {
+            near = position.clamp(known - reach, known + reach);
+            (self.position, self.given) = (Some(near), Some(near));
+        }
         if (near - known).abs() <= STEPS_BEYOND {
             self.reach = Some(STEPS_BEYOND);
         }
@@ -1263,6 +1273,130 @@ mod tests {
             let given = value(&mut gate, 0, 10 + turn * 10).unwrap();
             let stepped = 0.97 - 0.001 * (turn + 1) as f32;
             assert!((stepped - 0.005 - 1e-4..=stepped + 1e-4).contains(&given), "turn {turn}: {given}");
+        }
+    }
+
+    #[test]
+    fn a_step_starts_from_a_target_that_no_read_has_taken() {
+        // The target read first, the unread one, the step and the result
+        for (first, unread, step, expected) in [(1.0, 0.2, 0.03, 0.23), (0.0, 0.8, -0.03, 0.77)] {
+            let mut gate = gate_with(SpeedLimit::ByController);
+            gate.add(0, Command::Absolute(first));
+            value(&mut gate, 0, 10);
+            gate.add(0, Command::Absolute(unread));
+            gate.add(0, Command::Step(step));
+            let given = value(&mut gate, 0, 20);
+            assert!(close(given, expected), "{given:?}");
+        }
+        for (unread, step, expected) in [(1.0, -0.03, 0.97), (0.0, 0.03, 0.03)] {
+            let mut gate = gate_with(SpeedLimit::ByController);
+            gate.add(0, Command::Absolute(unread));
+            gate.add(0, Command::Step(step));
+            let given = value(&mut gate, 0, 10);
+            assert!(close(given, expected), "{given:?}");
+        }
+    }
+
+    #[test]
+    fn a_step_that_comes_near_the_joint_is_then_followed_closely() {
+        let mut gate = stepped_after_a_whole_target();
+        value(&mut gate, 0, 10);
+        gate.report_position(0, 0.8, ms(20)).unwrap();
+        gate.add(0, Command::Step(-0.1));
+        assert!(close(value(&mut gate, 0, 30), 0.87));
+        gate.report_position(0, 0.6, ms(40)).unwrap();
+        let given = value(&mut gate, 0, 50);
+        assert!(close(given, 0.7), "{given:?}");
+    }
+
+    #[test]
+    fn noise_takes_nothing_where_the_reach_drops() {
+        for joint in [0.868, 0.87, 0.873] {
+            let mut gate = stepped_after_a_whole_target();
+            let mut state = 11_u64;
+            for at in 1..=300 {
+                let noise = (random(&mut state, 1001) as f32 - 500.0) / 100_000.0;
+                gate.report_position(0, joint + noise, ms(at * 10)).unwrap();
+            }
+            let given = value(&mut gate, 0, 4_000);
+            assert!(close(given, 0.97), "{joint}: {given:?}");
+        }
+    }
+
+    /// By controller with nothing left to read: every step starts from the newest target
+    struct Plain {
+        known: f32,
+        target: f32,
+        reach: Option<f32>,
+    }
+
+    impl Plain {
+        fn step(&mut self, step: f32) {
+            let (from, out) = (self.target, self.known + STEPS_BEYOND.copysign(step));
+            let next = if step > 0.0 {
+                if from >= out {
+                    return;
+                }
+                (from + step).min(out)
+            } else {
+                if from <= out {
+                    return;
+                }
+                (from + step).max(out)
+            };
+            self.target = next.clamp(0.0, 1.0);
+            let apart = (self.target - self.known).abs();
+            self.reach = Some(match self.reach {
+                _ if apart <= STEPS_BEYOND => STEPS_BEYOND,
+                None => apart,
+                Some(reach) if (from - self.known) * step < 0.0 => (reach - (self.target - from).abs()).max(STEPS_BEYOND),
+                Some(reach) => reach,
+            });
+        }
+
+        fn report(&mut self, known: f32) {
+            self.known = known;
+            let Some(reach) = self.reach else { return };
+            if (self.target - known).abs() > reach + NOISE {
+                self.target = self.target.clamp(known - reach, known + reach);
+            }
+            if (self.target - known).abs() <= STEPS_BEYOND {
+                self.reach = Some(STEPS_BEYOND);
+            }
+        }
+    }
+
+    #[test]
+    fn a_step_on_an_unread_target_is_as_on_a_read_one() {
+        for seed in 1..=2_000_u64 {
+            let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let mut gate = gate_with(SpeedLimit::ByController);
+            let mut plain = Plain {
+                known: 0.5,
+                target: 0.5,
+                reach: None,
+            };
+            for turn in 1..=100 {
+                let number = random(&mut state, 1001) as f32 / 1000.0;
+                match random(&mut state, 4) {
+                    0 => {
+                        gate.add(0, Command::Absolute(number));
+                        (plain.target, plain.reach) = (number, None);
+                    }
+                    1 if number != 0.5 => {
+                        gate.add(0, Command::Step((number - 0.5) / 5.0));
+                        plain.step((number - 0.5) / 5.0);
+                    }
+                    2 => {
+                        gate.report_position(0, number, ms(turn)).unwrap();
+                        plain.report(number);
+                    }
+                    _ => {
+                        let given = value(&mut gate, 0, turn);
+                        assert!(close(given, plain.target), "seed {seed}, turn {turn}: {given:?}, not {}", plain.target);
+                    }
+                }
+            }
         }
     }
 }
