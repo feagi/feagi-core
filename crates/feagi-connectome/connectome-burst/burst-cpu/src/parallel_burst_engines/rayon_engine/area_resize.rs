@@ -238,14 +238,14 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
     ) -> Result<ConnectomeReshapeResultantAxonBundleReadOut, ConnectomeReshapeError<FIQ>> {
         let mut ranges = Vec::with_capacity(step.ranges.len());
         for range in step.ranges {
-            self.bundle_details(&range.bundle)?;
+            // Whoever asks may name a bundle that is gone, which is no damage
+            self.bundle_details(&range.bundle).map_err(|_| ConnectomeReshapeError::ReadOutBundleMissing(range.bundle))?;
             let table = data.table_axon_bundle.axon_bundle_lookups.get(range.bundle).ok_or(ConnectomeReshapeError::UnknownFailure)?;
             let first = range.first.quant_to_usize();
-            // The ranges come from the connectivity rule, so one outside does not match the bundle
             let end = first
                 .checked_add(range.count.quant_to_usize())
                 .filter(|end| *end <= table.number_synapses.quant_to_usize())
-                .ok_or(ConnectomeReshapeError::InvalidSynaptogenesis)?;
+                .ok_or(ConnectomeReshapeError::ReadOutRangeOutsideBundle(range.bundle))?;
             ranges.push(match table.synapse_model_quant_identifier {
                 SMV2VDefinition::Multiplier(SMV2VMultiplierQuantDefinition::Float32(_)) => SMV2VData::Multiplier(SMV2VMultiplierQuantEnum::Float32(
                     read_range::<FIQ, SMV2VMultiplierFloat32Definition>(table, first..end, data)?,

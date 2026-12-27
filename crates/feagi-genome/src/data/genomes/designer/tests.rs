@@ -3274,12 +3274,20 @@ fn keeps_learned_forms_from_file(bytes: &[u8], kind: GenomeFileKind) -> TestBrai
 }
 
 fn keeps_learned_forms_synapses(full: &GenomeStorageFull<F>, source: CorticalIdentifier, destination: CorticalIdentifier) -> Vec<SynapseLearning<f32>> {
+    keeps_learned_forms_data(full, source, destination).synapses.0
+}
+
+fn keeps_learned_forms_bundle(full: &GenomeStorageFull<F>, source: CorticalIdentifier, destination: CorticalIdentifier) -> SMV2VPlasticDataAxonBundleInternal {
+    keeps_learned_forms_data(full, source, destination).axon_bundle
+}
+
+fn keeps_learned_forms_data(full: &GenomeStorageFull<F>, source: CorticalIdentifier, destination: CorticalIdentifier) -> VoxelToVoxelInternalData<SMV2VPlasticFloat32Definition> {
     let mapping = &full.mappings_voxel_to_voxel[&CorticalMappingVoxelToVoxelIdentifier { source, destination }];
     let entry = mapping.get_mappings().values().next().unwrap();
     let SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(SynapticStorageOrGenerator::Storage(storage))) = entry.synapse_model_parameters() else {
         panic!("no learned data")
     };
-    storage.copy_internal_data().synapses.0
+    storage.copy_internal_data()
 }
 
 fn keeps_learned_forms_countdowns(full: &GenomeStorageFull<F>, area: CorticalIdentifier) -> Vec<f64> {
@@ -3411,9 +3419,11 @@ fn keeps_learned_forms_numbered_synapses(source_neurons: usize, destination_neur
         .unwrap();
     let full = builder.export_as_storage_genome_full();
     let mut brain = TestBrain::load_paused(GenomeStorageLiteOrFull::Full(full), None, CPURayonBurstEngineInitParameters::default().most_bytes).unwrap();
-    let read = keeps_learned_forms_synapses(&brain.read(GenomeFileKind::GenomePlus), from, to);
+    let full = brain.read(GenomeFileKind::GenomePlus);
+    let read = keeps_learned_forms_synapses(&full, from, to);
     assert_eq!(read.len(), numbered.len());
     assert!(read == numbered, "the synapses came out in another order");
+    assert!(keeps_learned_forms_bundle(&full, from, to).is_frozen, "the bundle data was lost");
     brain.stop();
 }
 
@@ -3434,8 +3444,9 @@ fn keeps_learned_forms_a_connection_of_one_synapse_more_than_an_answer_comes_bac
     keeps_learned_forms_numbered_synapses(5, 52_429, false);
 }
 
+/// Proves only that repeated read outs leave at least half the bursts per second. Not that no burst is lost, which varies with the computer
 #[test]
-fn keeps_learned_forms_read_outs_lose_no_burst() {
+fn keeps_learned_forms_read_outs_keep_at_least_half_the_burst_rate() {
     const WINDOW: Duration = Duration::from_secs(3);
     // Two connections that learn, of more than one step each
     let (mut builder, ids) = keeps_learned_forms_builder();
@@ -3475,7 +3486,6 @@ fn keeps_learned_forms_read_outs_lose_no_burst() {
 
     let Resultant::QueryMetrics(metrics) = block_on_thread(brain.designer.request_edit(ConnectomeEditQueryMetrics.into())).unwrap() else { panic!("not metrics") };
     println!("bursts per second: {quiet:.1} quiet, {busy:.1} during {read_outs} read outs; late: {}, by at most {:?}", metrics.0.late_bursts, metrics.0.late_by_longest);
-    // Half, so that other work on the computer does not fail it
     assert!(busy >= quiet / 2.0, "{busy:.1} bursts per second during read outs, {quiet:.1} without");
     brain.stop();
 }

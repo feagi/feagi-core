@@ -11,7 +11,7 @@ use connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData
 use connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMV2VInternalDataTag;
 use connectome_basis::synapse_models::voxel_to_voxel::connectivity_rules::ConnectivityRuleMapper;
 use connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
-use connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, AxonBundleLocalSynapseIndex, SynapseV2VModelDefinition};
+use connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, AxonBundleLocalSynapseIndex, EngineAxonBundleIndex, SynapseV2VModelDefinition};
 use super::area_removal_tests::{
     compare_runs, id, memory_neurogenesis, mix, neurogenesis_of, small, some_fire_everywhere, world, Brain, BrainState, Kind, Link, Neurogenesis, Placed,
     RemoveError, Rng, Twin,
@@ -1464,9 +1464,34 @@ fn keeps_learned_forms_a_range_outside_its_bundle_is_refused() {
     let before = weights_read(&mut brain, 0, 1, 0, 16);
     for (first, count) in [(0, 17), (16, 1), (17, 0), (u32::MAX as usize, u32::MAX as usize)] {
         let refused = read_ranges(&mut brain, &[(0, 0, 16), (0, first, count)]);
-        assert!(matches!(refused, Err(ConnectomeReshapeError::InvalidSynaptogenesis)), "{first} and {count}");
+        let bundle = brain.links[0].bundle;
+        assert!(matches!(refused, Err(ConnectomeReshapeError::ReadOutRangeOutsideBundle(of)) if of == bundle), "{first} and {count}");
     }
     assert_eq!(weights_read(&mut brain, 0, 1, 0, 16), before);
+}
+
+#[test]
+fn keeps_learned_forms_a_read_out_of_what_is_not_there_is_no_damage() {
+    let mut brain = Brain::new();
+    brain.add(0, 4, Kind::Relay, 1.0);
+    let missing = EngineAxonBundleIndex::quant_from_usize_unchecked(7);
+    let range = AxonBundleSynapseRange {
+        bundle: missing,
+        first: AxonBundleLocalSynapseIndex::quant_from_usize_unchecked(0),
+        count: AxonBundleLocalSynapseCount::quant_from_usize_unchecked(1),
+    };
+    let bundle = ConnectomeReshapeStepAxonBundleReadOut::<Fiq> { ranges: vec![range] };
+    let Err(ConnectomeEditError::ConnectomeReshapingError(error)) = block_on_thread(brain.engine.run_connectome_edit(bundle.into())) else {
+        panic!("a bundle that is not there was read")
+    };
+    assert!(matches!(error, ConnectomeReshapeError::ReadOutBundleMissing(of) if of == missing));
+    assert!(!error.is_corrupted());
+    let area = ConnectomeReshapeStepCorticalAreaReadOut::<Fiq> { areas: vec![EngineCorticalIndex::quant_from_usize_unchecked(7)] };
+    let Err(ConnectomeEditError::ConnectomeReshapingError(error)) = block_on_thread(brain.engine.run_connectome_edit(area.into())) else {
+        panic!("an area that is not there was read")
+    };
+    assert!(matches!(error, ConnectomeReshapeError::InvalidCorticalAreaIndex(_)));
+    assert!(!error.is_corrupted());
 }
 
 //endregion
