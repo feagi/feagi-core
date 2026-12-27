@@ -48,6 +48,10 @@ zenoh_shm = ["zenoh"]
 burst-cpu = ["std", "dep:rayon"]
 # The ESP32 burst engine. Needs neither std nor alloc
 burst-esp32 = ["dep:embassy-time", "dep:bump-into", "dep:postcard", "dep:crc32fast"]
+# Engines that aren't built yet
+burst-wasm = []
+burst-wgpu = []
+burst-cuda = []
 rest_server = ["dep:picoserve", "dep:serde-json-core"]
 rest_open_api = ["rest_server"]
 rest_swagger_ui = ["rest_open_api"]

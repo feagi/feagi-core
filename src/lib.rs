@@ -10,6 +10,12 @@
 
 #[cfg(feature = "alloc")]
 extern crate alloc;
+#[cfg(feature = "burst-wasm")]
+mod burst_wasm;
+#[cfg(feature = "burst-wgpu")]
+mod burst_wgpu;
+#[cfg(feature = "burst-cuda")]
+mod burst_cuda;
 // The parts were libraries of their own before, so the crate doesn't use every item of them
 #[allow(dead_code, unused_imports)]
 mod burst_basis;
