@@ -1,4 +1,4 @@
-//! Plays the old core's learned connection recordings (`tests/memory_traces/memory_links.json`) through the engine; expectations come from them.
+//! Plays the old core's learned connection recordings (`connectome_basis/tests/memory_traces/memory_links.json`) through the engine; expectations come from them.
 //! Memories fire one burst later than in the old core; only differences named in `17-memory-design.md` are allowed, by exact shape.
 
 use super::area_removal_tests::{Brain, Kind, Placed};

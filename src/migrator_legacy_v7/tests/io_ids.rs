@@ -265,7 +265,7 @@ fn the_picture_units_have_their_letters_and_old_ids_read() {
     assert_eq!(motor.unit(), Unit::Motor(MotorUnit::SimpleVisionOutput));
 }
 
-// The old core's own IDs, from the fixture that `feagi-io-units` compares its table of units with
+// The old core's own IDs, from the fixture that `feagi_io_units` compares its table of units with
 
 /// The group that the fixture's IDs were made with
 const FIXTURE_GROUP: u16 = 0x0102;

@@ -1,5 +1,5 @@
 //! Sensor and motor units. What each unit is, and the request for one, are tables and plain types
-//! in `feagi-io-units`; this module re-exports them and holds the answer to a request.
+//! in `feagi_io_units`; this module re-exports them and holds the answer to a request.
 
 #[cfg(feature = "alloc")]
 pub(in crate::feagi_genome) mod new_area;

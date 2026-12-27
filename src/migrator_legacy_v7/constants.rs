@@ -48,7 +48,7 @@ pub const OLD_KIND_MOTOR: u8 = b'o';
 /// First byte of the id of a modulator area
 pub const OLD_KIND_MODULATOR: u8 = b'g';
 
-/// Inner id of the new Power area (`POWER_INNER_ID` in `feagi-genome` `foundation.rs`)
+/// Inner id of the new Power area (`POWER_INNER_ID` in `feagi_genome/basis/cortical_area/foundation.rs`)
 pub const NEW_POWER_ID_BYTES: [u8; 6] = *b"___pwr";
 
 /// Old id of the Power area (`parser.rs`, `string_to_cortical_id`: `___power`)

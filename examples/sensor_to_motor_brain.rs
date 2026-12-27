@@ -1,4 +1,4 @@
-//! A brain server with one proximity sensor that moves one servo, for the example `simple_agent` of `feagi-agent-loop`. With
+//! A brain server with one proximity sensor that moves one servo, for the example `simple_agent`. With
 //! a file name it writes that genome instead, for any other brain server.
 //!
 //! cargo run --example sensor_to_motor_brain -- [genome file]
