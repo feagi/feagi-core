@@ -4,7 +4,6 @@
 use super::*;
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
 use crate::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::ConnectivityRuleIdentifier as RuleId;
-use crate::basis::cortical_mapping::voxel_to_voxel::MappingEntryID;
 use crate::data::containers::modulator::ModulatorContainer;
 use crate::data::genomes::designer::ports::RegionPortView;
 use crate::genome_worker::genome_load::MAX_GENOME_FILE_BYTES;
@@ -16,14 +15,10 @@ use crate::genome_worker::genome_server::response_processing::modulator::modulat
 use crate::genome_worker::genome_server::response_processing::morphology::morphology_definition;
 use crate::genome_worker::genome_server::response_processing::region_ports::encoding_entries;
 use feagi_basis::quantization::quantizable::QuantizedDecimalTrait;
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 /// Raised when a field changes its meaning, not when one is added
 pub const DESCRIPTION_VERSION: u16 = 1;
-
-/// Raised when what [`GenomeDescription::structure_hash`] is made of changes
-pub const STRUCTURE_HASH_VERSION: u16 = 1;
 
 /// Why a genome file could not be described
 #[derive(Debug, thiserror::Error)]
@@ -34,8 +29,6 @@ pub enum DescribeGenomeFileError {
     TooManyNeurons,
     #[error("The genome has no cortical areas, only brain regions. A brain needs at least one area")]
     NoCorticalAreas,
-    #[error("The content of the file cannot be described: {0}")]
-    Encode(postcard::Error),
     #[error(transparent)]
     File(#[from] GenomeFileLoadError),
 }
@@ -125,13 +118,6 @@ pub struct DescribedModulator {
 }
 
 #[derive(Debug, Serialize)]
-pub struct StructureHash {
-    /// Hashes can be compared only between descriptions of one version and one file schema
-    pub version: u16,
-    pub sha256: String,
-}
-
-#[derive(Debug, Serialize)]
 pub struct GenomeDescription {
     pub description_version: u16,
     pub file: DescribedFile,
@@ -144,9 +130,6 @@ pub struct GenomeDescription {
     pub memory_inputs: Vec<DescribedMemoryInput>,
     pub learned_mappings: Vec<DescribedMapping>,
     pub modulators: Vec<DescribedModulator>,
-    /// The same for the same areas, rules, connections and modulators with the same settings, whatever they are called and
-    /// wherever they are drawn. The refresh rate is not part of it
-    pub structure_hash: StructureHash,
 }
 
 /// The file schemas this core reads
@@ -349,54 +332,6 @@ pub fn describe_genome_file<FIQ: FeagiIndexQuantization>(bytes: &[u8]) -> Result
         memory_inputs,
         learned_mappings,
         modulators,
-        structure_hash: structure_hash(saved)?,
-    })
-}
-
-/// SHA-256 of the areas, rules, connections and modulators as saved, with names, texts, places, drawing and entry IDs
-/// left out. The refresh rate is left out too: it says how fast a brain runs, not what it is made of
-fn structure_hash<FIQ: FeagiIndexQuantization>(mut saved: GenomeStorageSaved<FIQ>) -> Result<StructureHash, DescribeGenomeFileError> {
-    // Regions only group areas, so neither they nor which of them an area is in count
-    let root = saved.root_region.id;
-    let drivers = saved.modulators.iter_mut().filter_map(|modulator| {
-        modulator.name.clear();
-        match &mut modulator.driver {
-            SavedModulatorDriver::Own(area) => Some(area),
-            _ => None,
-        }
-    });
-    for area in saved.areas.iter_mut().chain(drivers) {
-        area.metadata = GenomeObjectMetadata::new(String::new(), String::new());
-        area.positioning = GenomeObjectPositioning::default();
-        area.parent = root;
-        area.visible = true;
-        area.sub_group = None;
-    }
-    for rule in saved.rules.iter_mut() {
-        if let Some(metadata) = rule.container.edit_metadata() {
-            *metadata = GenomeObjectMetadata::new(String::new(), String::new());
-        }
-    }
-    // Entry IDs are random, so entries are told apart and ordered by what they hold
-    let mut mappings = Vec::with_capacity(saved.mappings.len());
-    for mapping in saved.mappings.iter_mut() {
-        mapping.entry = MappingEntryID::from_id_bytes([0; 8]);
-        mappings.push(postcard::to_allocvec(mapping).map_err(DescribeGenomeFileError::Encode)?);
-    }
-    mappings.sort_unstable();
-    let content = postcard::to_allocvec(&(
-        &saved.areas,
-        &saved.rules,
-        &mappings,
-        &saved.memory_inputs,
-        &saved.learned_mappings,
-        &saved.modulators,
-    ))
-    .map_err(DescribeGenomeFileError::Encode)?;
-    let sha256 = Sha256::digest(&content).iter().map(|byte| format!("{byte:02x}")).collect();
-    Ok(StructureHash {
-        version: STRUCTURE_HASH_VERSION,
-        sha256,
     })
 }
 
@@ -413,14 +348,6 @@ mod tests {
 
     fn file() -> Vec<u8> {
         made_up_genome().to_file_bytes().unwrap()
-    }
-
-    /// The made up file with its saved form changed, under a matching checksum
-    fn changed(change: impl FnOnce(&mut GenomeStorageSaved<Fiq>)) -> Vec<u8> {
-        let bytes = file();
-        let mut saved = GenomeStorageSaved::<Fiq>::read(&bytes).unwrap();
-        change(&mut saved);
-        with_content(&bytes, &postcard::to_allocvec(&saved).unwrap())
     }
 
     fn with_content(bytes: &[u8], content: &[u8]) -> Vec<u8> {
@@ -472,35 +399,6 @@ mod tests {
         assert!((description.refresh_rate_hz - 37.5).abs() < 1e-6);
         assert!(serde_json::to_string(&description).is_ok());
         assert_eq!(supported_genome_schemas(), [GENOME_FILE_SCHEMA]);
-    }
-
-    #[test]
-    fn the_structure_hash_follows_settings_and_not_names_or_places() {
-        let hash = |bytes: Vec<u8>| describe_genome_file::<Fiq>(&bytes).unwrap().structure_hash.sha256;
-        let original = hash(file());
-        assert_eq!(original, hash(file()));
-        let renamed = changed(|saved| {
-            saved.areas[0].metadata.name = "Another".to_string();
-            saved.areas[0].positioning = GenomeObjectPositioning::default();
-            saved.areas[0].visible = !saved.areas[0].visible;
-            saved.modulators[0].name = "Another".to_string();
-            saved.root_region.metadata.name = "Another".to_string();
-            for rule in saved.rules.iter_mut() {
-                if let Some(metadata) = rule.container.edit_metadata() {
-                    metadata.name = "Another".to_string();
-                }
-            }
-        });
-        assert_eq!(original, hash(renamed));
-        let other_entry_ids = changed(|saved| {
-            for (number, mapping) in saved.mappings.iter_mut().rev().enumerate() {
-                mapping.entry = MappingEntryID::from_id_bytes([number as u8 + 1; 8]);
-            }
-            saved.mappings.reverse();
-        });
-        assert_eq!(original, hash(other_entry_ids));
-        assert_ne!(original, hash(changed(|saved| saved.mappings[0].delay = SynapticDelay::new(9).unwrap())));
-        assert_ne!(original, hash(changed(|saved| _ = saved.areas.pop())));
     }
 
     /// `DAMAGED_FILES` says how many, to run more than the default
