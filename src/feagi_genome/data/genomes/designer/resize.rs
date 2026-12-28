@@ -671,6 +671,16 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// memories each held, which can be none
     pub(super) async fn forget_memories_of(&mut self, memory_areas: &[CorticalIdentifier]) -> Result<Vec<(CorticalIdentifier, u32)>, GenomeConnectomeEditError<FIQ>> {
         let mut forgotten = Vec::with_capacity(memory_areas.len());
+        self.forget_memories_into(memory_areas, &mut forgotten).await?;
+        Ok(forgotten)
+    }
+
+    /// As [`Self::forget_memories_of`], and `forgotten` holds those that forgot also after an error
+    pub(super) async fn forget_memories_into(
+        &mut self,
+        memory_areas: &[CorticalIdentifier],
+        forgotten: &mut Vec<(CorticalIdentifier, u32)>,
+    ) -> Result<(), GenomeConnectomeEditError<FIQ>> {
         for memory in memory_areas {
             let Some(properties) = self.get_editable_cortical_properties(memory) else { continue };
             let step = ConnectomeReshapeStepMemoryTemporalDepthSet { memory_area: self.index_of(memory), new_properties: properties, may_forget: true };
@@ -679,7 +689,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             };
             forgotten.push((*memory, set.memories));
         }
-        Ok(forgotten)
+        Ok(())
     }
 
     /// Has the memory areas behind one that forgot forget as well, as they know memories that are gone
@@ -894,7 +904,7 @@ fn mapper_of<FIQ: FeagiIndexQuantization>(synapse: &SMV2VData<SMVoxelToVoxelSyna
 }
 
 /// The neurogenesis of an area with another layout, and the settings it has. None if it is not of a kind that can have one
-fn resized_neurogenesis<FIQ: FeagiIndexQuantization>(current: &CorticalTypedGenerator<FIQ>, new_layout: &NeuronLayoutVoxel<FIQ>) -> Option<CorticalTypedGenerator<FIQ>> {
+pub(super) fn resized_neurogenesis<FIQ: FeagiIndexQuantization>(current: &CorticalTypedGenerator<FIQ>, new_layout: &NeuronLayoutVoxel<FIQ>) -> Option<CorticalTypedGenerator<FIQ>> {
     let mut resized = current.clone();
     use crate::feagi_genome::basis::cortical_area::motor::unit_area::CSTMotorUnitAreaNMEnum as MotorModels;
     use crate::feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnectNMEnum as Models;

@@ -1564,6 +1564,11 @@ struct OwnedEngine {
 
 impl OwnedEngine {
     fn new(genome: GenomeStorageLite<F>) -> Self {
+        Self::answering_resumes(genome, usize::MAX)
+    }
+
+    /// The connectome answers this many resumes, the one after loading included, and then something else
+    fn answering_resumes(genome: GenomeStorageLite<F>, mut resumes: usize) -> Self {
         let (transmitter, frames) = FeagiChannelAllocBuilder::create_channels(2);
         let mut engine = block_on_thread(<FiringEngine as BurstEngine<F, BurstEngineVisualizationFull<F, AllocVisualizationTransmitter<F>>>>::init_burst_engine(
             CPURayonBurstEngineInitParameters::default(),
@@ -1584,6 +1589,10 @@ impl OwnedEngine {
                 }
                 NeuralProcessingUnitRequest::Resume => {
                     let _ = held.send(false);
+                    if resumes == 0 {
+                        return NeuralProcessingUnitResultant::Nothing;
+                    }
+                    resumes -= 1;
                     NeuralProcessingUnitResultant::Resumed
                 }
                 NeuralProcessingUnitRequest::ConnectomeEdit(index, edit) => {
@@ -4863,6 +4872,8 @@ fn a_large_unit_swapped_for_another_needs_room_for_both_on_the_way() {
 //region Applying a registration
 
 use super::registration_apply::{AppliedRegistration, FailedStep, RegistrationFailed};
+use super::resize::resized_neurogenesis;
+use super::units::area_size;
 
 type Applied = Result<AppliedRegistration, RegistrationFailed<F>>;
 
@@ -4999,9 +5010,17 @@ fn a_memory_on_the_first_of_two_resizes_is_kept_when_the_second_is_refused() {
     for is_refused in [true, false] {
         let (mut brain, ids, areas) = brain_with(&[vision(8), touch(4)]);
         brain.create_memory_input(areas[0][0], ids.memory).unwrap();
+        // What the memory area learns comes from D, which power drives. It forgets it as it watches the resized area as well
+        brain.replace(ids.power, ids.d, &[rule(1.0)]).unwrap();
+        brain.create_memory_input(ids.d, ids.memory).unwrap();
+        let memories = |brain: &mut TestBrain| block_on_thread(brain.designer.query_memory_area(&ids.memory)).unwrap().expect("a memory area").memories;
+        brain.run(300);
+        // Paused, so that no new memory forms after the change
+        brain.pause();
+        let held = memories(&mut brain);
+        assert!(held > 0);
         if is_refused {
             brain.fates.send(Fate::RefuseResizeAfter(1)).unwrap();
-            brain.let_the_loop_send_its_own_edit();
         }
         let done = brain.apply(&[vision(16), touch(8)]);
         match done {
@@ -5010,8 +5029,14 @@ fn a_memory_on_the_first_of_two_resizes_is_kept_when_the_second_is_refused() {
                 assert!(done.forgotten.is_empty());
                 assert!(brain.designer.is_engine_damaged());
                 assert!(matches!(brain.designer.state, DesignerGenomeState::Paused));
+                // Only the test asks a damaged brain what its engine holds
+                brain.designer.is_engine_damaged = false;
+                assert_eq!(memories(&mut brain), held);
             }
-            Ok(done) if !is_refused => assert_eq!(done.forgotten.iter().map(|(memory, _)| *memory).collect::<Vec<_>>(), [ids.memory]),
+            Ok(done) if !is_refused => {
+                assert_eq!(done.forgotten, [(ids.memory, held)]);
+                assert_eq!(memories(&mut brain), 0);
+            }
             other => panic!("{other:?}"),
         }
         brain.stop();
@@ -5024,9 +5049,14 @@ fn a_failure_at_any_step_leaves_the_right_record_and_genome_and_engine_alike() {
     let before = [vision(8), request(0)];
     let asked = [vision(16), request(1)];
     for fate in [Fate::RefuseStepAfter as fn(u8) -> Fate, Fate::FailStepAfter] {
-        let mut in_part = 0;
+        let (mut in_part, mut while_forgetting) = (0, 0);
         for step in 0.. {
-            let (mut brain, _, areas) = brain_with(&before);
+            let (mut brain, ids, areas) = brain_with(&before);
+            // A memory on the resized area, and a modulator it drives, which is left out and sent again around the resize
+            brain.create_memory_input(areas[0][0], ids.memory).unwrap();
+            let timing = ModulatorTiming { duration_bursts: 2, pause_bursts: 1 };
+            let settings = ModulatorSettings::new(ModulatorKind::TransmissionGain, 2.0, ModulatorStrength::Fixed, timing).unwrap();
+            block_on_thread(brain.designer.create_modulator("Gain".to_string(), settings, Some(areas[0][0]), None)).unwrap();
             brain.fates.send(fate(step)).unwrap();
             brain.let_the_loop_send_its_own_edit();
             let (saved, record) = (brain.saved(), brain.record_of(1));
@@ -5037,8 +5067,9 @@ fn a_failure_at_any_step_leaves_the_right_record_and_genome_and_engine_alike() {
                     brain.stop();
                     break;
                 }
-                Err(RegistrationFailed::ChangedInPart { done, .. }) => {
+                Err(RegistrationFailed::ChangedInPart { done, step: failed }) => {
                     in_part += 1;
+                    while_forgetting += usize::from(matches!(failed, FailedStep::Forget(_)));
                     assert!(is_damaged && matches!(brain.designer.state, DesignerGenomeState::Paused), "step {step}");
                     for (kind, _, _, ids) in brain.record_of(1) {
                         assert!(ids.iter().all(|id| brain.designer.cortical_areas.contains_key(id)), "step {step} {kind:?}");
@@ -5061,19 +5092,21 @@ fn a_failure_at_any_step_leaves_the_right_record_and_genome_and_engine_alike() {
             // Only the test lets a damaged brain burst again, to count what the engine holds
             brain.designer.is_engine_damaged = false;
             block_on_thread(brain.designer.resume_connectome()).unwrap();
-            // An engine that calls itself corrupted while a resize goes back takes no more steps, so it keeps what it holds,
-            // as after a resize by hand
-            let is_left_half_way = matches!(
-                &done,
-                Err(RegistrationFailed::ChangedInPart { step: FailedStep::Resize { error: ResizeCorticalAreaError::NotTakenBack(_), .. }, .. })
-            );
-            if !is_left_half_way {
-                brain.check_counts();
+            match &done {
+                // An engine that calls itself corrupted while a resize goes back takes no more steps, so it keeps what it
+                // holds, as after a resize by hand
+                Err(RegistrationFailed::ChangedInPart { step: FailedStep::Resize { error: ResizeCorticalAreaError::NotTakenBack(_), .. }, .. }) => {}
+                // A resize that stops while connections are taken off leaves the genome with all of them, as by hand
+                Err(RegistrationFailed::ChangedInPart { step: FailedStep::Resize { error: ResizeCorticalAreaError::Connectome(_), .. }, .. }) => {
+                    let (engine, genome) = (brain.engine_counts(), brain.genome_counts());
+                    assert!(engine.0 == genome.0 && engine.1 <= genome.1, "step {step} {engine:?} {genome:?}");
+                }
+                _ => brain.check_counts(),
             }
             brain.stop();
             assert!(step < 100, "the registration never passes");
         }
-        assert!(in_part > 0);
+        assert!(in_part > 0 && while_forgetting > 0, "{in_part} {while_forgetting}");
     }
 }
 
@@ -5110,6 +5143,57 @@ fn a_brain_edited_and_registered_in_turn_stays_the_same_in_genome_and_engine() {
     }
     brain.check_loads_the_same();
     brain.stop();
+}
+
+#[test]
+fn a_fitting_unit_that_cannot_be_connected_is_passed_over() {
+    let (mut brain, _) = brain_and_ids();
+    let first = brain.make_unit(request(0));
+    let second = brain.make_unit(request(1));
+    // As a loaded brain may have it: the size fits, with two neurons in each voxel
+    let make_dense = |brain: &mut TestBrain, area: &CorticalIdentifier| {
+        let container = &mut brain.designer.cortical_areas.get_mut(area).unwrap().0;
+        let [x, y, z] = area_size(container).unwrap().map(|side| side as usize);
+        let layout = NeuronLayoutVoxel::<F>::new_with_writer::<SpatialIndexerWriterIncrementing>(
+            DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([x, y, z, 2]),
+        );
+        container.neurogenesis = resized_neurogenesis(&container.neurogenesis, &layout).unwrap();
+    };
+    make_dense(&mut brain, &first[0]);
+    // In the group asked for, and in the search for another
+    let plan = brain.plan(&[request(0)]).unwrap();
+    assert_eq!(actions(&plan), [(UnitAction::TakenOver, 1)]);
+    make_dense(&mut brain, &second[0]);
+    let plan = brain.plan(&[request(0)]).unwrap();
+    assert_eq!(actions(&plan), [(UnitAction::Made, 2)]);
+    brain.stop();
+}
+
+#[test]
+fn a_unit_that_lost_its_place_takes_a_fitting_one_in_the_group_it_asks_for() {
+    let (mut brain, _) = brain_and_ids();
+    let own = brain.make_unit(request(1));
+    brain.record(1, motor(), 0, 1, &own);
+    let changes = request(0).with_frames(Frames::Incremental);
+    brain.make_unit(changes.with_group(1).with_channel_size(0, [1, 1, 20]).unwrap());
+    let free = brain.make_unit(changes);
+    let plan = brain.plan(&[changes]).unwrap();
+    assert_eq!(actions(&plan), [(UnitAction::TakenOver, 0)]);
+    assert_eq!((plan.units[0].areas.clone(), plan.delete), (free, own));
+    brain.stop();
+}
+
+#[test]
+fn a_change_after_which_the_brain_cannot_be_resumed_says_that_it_was_made() {
+    let (genome, _) = genome();
+    let mut brain = OwnedEngine::answering_resumes(genome, 1);
+    let units = [vision(8)];
+    let asked = Registration { owner: owner(1), label: owner_label("camera"), units: &units, stimulated: &[], unit_names: &[], ending: &[] };
+    match block_on_thread(brain.designer.apply_registration(&asked)) {
+        Err(RegistrationFailed::NotResumed { done, .. }) => assert_eq!(done.made.len(), 1),
+        other => panic!("{other:?}"),
+    }
+    assert!(brain.designer.is_engine_damaged());
 }
 
 //endregion

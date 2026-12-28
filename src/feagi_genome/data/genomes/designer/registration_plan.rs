@@ -208,17 +208,17 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                     chosen.insert((kind, asked_group));
                     units[unit] = Some(self.plan_new_unit(asked, unit, asked_group, &mut taken, &mut steps)?);
                 }
-                UnitFound::Fits(ids) | UnitFound::ChannelsNotTold(ids) => {
+                UnitFound::Fits(ids) | UnitFound::ChannelsNotTold(ids) if self.are_connectable(&ids) => {
                     chosen.insert((kind, asked_group));
                     units[unit] = Some(self.plan_taken_unit(asked, &checked, asked_group, ids)?);
                 }
-                UnitFound::LeftOut | UnitFound::OtherCodingOnly | UnitFound::Differs(_) => displaced.push(unit),
+                _ => displaced.push(unit),
             }
         }
         for unit in displaced {
             let kind = asked.units[unit].unit();
             // A unit without an owner keeps its wiring, so it is taken before a new one is made
-            if let Some((group, ids)) = self.lowest_free_fitting(asked, asked.units[unit], &chosen) {
+            if let Some((group, ids)) = self.lowest_free_fitting(asked, unit, &chosen) {
                 chosen.insert((kind, group));
                 units[unit] = Some(self.plan_taken_unit(asked, &checked_in(asked.units[unit], group), asked.units[unit].group(), ids)?);
                 continue;
@@ -297,9 +297,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     fn lowest_free_fitting(
         &self,
         asked: &Registration,
-        request: CorticalUnitSpawnRequest,
+        unit: usize,
         chosen: &HashSet<(Unit, u16)>,
     ) -> Option<(u16, Vec<CorticalIdentifier>)> {
+        let request = asked.units[unit];
         let kind = request.unit();
         let mut groups: Vec<u16> = self
             .cortical_areas
@@ -308,16 +309,23 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             .collect();
         groups.sort_unstable();
         groups.dedup();
-        let is_asked = |group| asked.units.iter().any(|other| other.unit() == kind && other.group() == group);
+        // The unit's own asked group is open to it, as it may have lost its place in another one
+        let is_asked = |group| asked.units.iter().enumerate().any(|(other, asked)| other != unit && asked.unit() == kind && asked.group() == group);
         groups
             .into_iter()
             .filter(|group| !chosen.contains(&(kind, *group)) && !self.is_group_held(kind, *group) && !is_asked(*group))
             .find_map(|group| match self.compare_unit(&checked_in(request, group), |id| self.owner_of(id).is_none()).found {
-                UnitFound::Fits(ids) | UnitFound::ChannelsNotTold(ids) if !ids.iter().any(|id| self.is_used_besides(id, asked.ending)) => {
+                UnitFound::Fits(ids) | UnitFound::ChannelsNotTold(ids)
+                    if self.are_connectable(&ids) && !ids.iter().any(|id| self.is_used_besides(id, asked.ending)) =>
+                {
                     Some((group, ids))
                 }
                 _ => None,
             })
+    }
+
+    fn are_connectable(&self, ids: &[CorticalIdentifier]) -> bool {
+        ids.iter().all(|id| self.cortical_areas.get(id).is_some_and(|(area, _)| can_be_connected(area)))
     }
 
     /// If nothing of its own unit is where the request wants it, and something that can't complete it is

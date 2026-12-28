@@ -49,14 +49,14 @@ pub(in crate::feagi_genome) enum FailedStep<FIQ: FeagiIndexQuantization> {
     Pause(GenomeConnectomeEditError<FIQ>),
     #[error("An area of a unit can't be made: {error}")]
     Make { unit: usize, error: GenomeConnectomeEditError<FIQ> },
+    /// A resize the engine refused and took back leaves the area with its old size and connections, but the learned weights of
+    /// its mappings start over
     #[error("Cortical area {id} can't be resized: {error}")]
     Resize { id: CorticalIdentifier, error: ResizeCorticalAreaError<FIQ> },
     #[error("Memories could not be forgotten: {0}")]
     Forget(GenomeConnectomeEditError<FIQ>),
     #[error(transparent)]
     Delete(DeleteCorticalAreasError<FIQ>),
-    #[error("The bursts could not be resumed: {0}")]
-    Resume(GenomeConnectomeEditError<FIQ>),
     #[error("The owner of the areas could not be written down: {0}")]
     Record(WrongOwnerRecord),
 }
@@ -66,9 +66,15 @@ pub(in crate::feagi_genome) enum RegistrationFailed<FIQ: FeagiIndexQuantization>
     /// Nothing changed
     #[error(transparent)]
     Refused(#[from] RegistrationRefused<FIQ>),
-    /// The first step failed, so nothing changed
+    /// The first step failed, so no area changed. See [`FailedStep::Resize`] for what a resize that was taken back loses
     #[error(transparent)]
     Step(FailedStep<FIQ>),
+    /// As `Step`, but the brain then could not be resumed
+    #[error("The brain stays paused, as it could not be resumed: {error}. No area was changed: {step}")]
+    FailedAndNotResumed { step: FailedStep<FIQ>, error: GenomeConnectomeEditError<FIQ> },
+    /// Everything was done, but the brain could not be resumed
+    #[error("The change was made, but the brain could not be resumed and stays paused: {error}")]
+    NotResumed { done: AppliedRegistration, error: GenomeConnectomeEditError<FIQ> },
     /// The brain stays paused, and takes no more edits
     #[error("The change was made in part, and the brain stays paused: {step}")]
     ChangedInPart { done: AppliedRegistration, step: FailedStep<FIQ> },
@@ -81,6 +87,8 @@ struct Progress {
     made: Vec<(usize, CorticalIdentifier)>,
     /// Areas with new neurons, their twins included
     resized: Vec<CorticalIdentifier>,
+    /// Areas of which the number of channels was written
+    written: Vec<CorticalIdentifier>,
     /// Whether the units that had no owner are the agent's now
     is_taken_over: bool,
     forgotten: Vec<(CorticalIdentifier, u32)>,
@@ -136,45 +144,60 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             let forgetting = self.memory_areas_forgetting(&progress.resized);
             if !plan.delete.is_empty() {
                 let deleted = match self.check_delete(&plan.delete, asked.locks()) {
-                    Ok((order, own_modulators)) => self.delete_checked(&order, &own_modulators).await,
+                    Ok((order, own_modulators)) => {
+                        let mut watching = self.modulators_watching(&order);
+                        watching.retain(|modulator| !own_modulators.contains(modulator));
+                        let deleted = self.delete_checked(&order, &own_modulators).await;
+                        // Also after a delete that stopped half way: those whose driver is gone by now
+                        watching.retain(|modulator| {
+                            let driver = self.modulators.get(modulator).and_then(|modulator| modulator.driver);
+                            driver.is_none_or(|driver| !self.cortical_areas.contains_key(&driver))
+                        });
+                        progress.without_driver = watching;
+                        deleted.map(|_| ())
+                    }
                     Err(error) => Err(error),
                 };
-                match deleted {
-                    Ok(without_driver) => progress.without_driver = without_driver,
-                    Err(error) => {
-                        failed = Some(FailedStep::Delete(error));
-                        break 'steps;
-                    }
+                if let Err(error) = deleted {
+                    failed = Some(FailedStep::Delete(error));
+                    break 'steps;
                 }
             }
             // Behind the last step that can fail, as nothing brings memories back
-            match self.forget_memories_of(&forgetting).await {
-                Ok(forgotten) => progress.forgotten = forgotten,
-                Err(error) => failed = Some(FailedStep::Forget(error)),
+            if let Err(error) = self.forget_memories_into(&forgetting, &mut progress.forgotten).await {
+                failed = Some(FailedStep::Forget(error));
             }
+        }
+        if failed.is_none() {
+            failed = self.write_channels(asked, &plan, &mut progress.written).await.err();
         }
 
         // What is left of a change that stopped is one nobody asked for, so it must not run or be edited
-        let is_in_part = failed.is_some() && (!progress.made.is_empty() || !progress.resized.is_empty() || self.is_engine_damaged);
+        let has_changed = !progress.made.is_empty() || !progress.resized.is_empty() || !progress.written.is_empty();
+        let is_in_part = failed.is_some() && (has_changed || self.is_engine_damaged);
         if is_in_part {
             self.is_engine_damaged = true;
         }
-        if failed.is_none() {
-            self.write_channels(asked, &plan).await.unwrap_or_else(|error| failed = Some(error));
-        }
         let done = applied(&plan, &progress, &self.cortical_areas.keys().copied().collect::<Vec<_>>());
-        let recorded = if failed.is_none() || is_in_part { self.record_registration(asked, &plan, &progress) } else { Ok(()) };
+        if failed.is_none() || is_in_part {
+            if let Err(error) = self.record_registration(asked, &plan, &progress) {
+                // Areas without their owner are not what was asked for either
+                self.is_engine_damaged = true;
+                failed.get_or_insert(FailedStep::Record(error));
+            }
+        }
         self.refresh_ports();
         let resumed = if edit_paused && !self.is_engine_damaged { self.resume_connectome().await } else { Ok(()) };
 
-        let failed = failed.or(recorded.err().map(FailedStep::Record)).or(resumed.err().map(FailedStep::Resume));
-        match failed {
-            None => Ok(done),
-            Some(step) if is_in_part || matches!(step, FailedStep::Record(_) | FailedStep::Resume(_)) => {
+        match (failed, resumed) {
+            (None, Ok(())) => Ok(done),
+            (None, Err(error)) => Err(RegistrationFailed::NotResumed { done, error }),
+            (Some(step), _) if is_in_part || matches!(step, FailedStep::Record(_)) => {
                 feagi_warn!(component::GENOME, "A registration was made in part: {}", step);
                 Err(RegistrationFailed::ChangedInPart { done, step })
             }
-            Some(step) => Err(RegistrationFailed::Step(step)),
+            (Some(step), Ok(())) => Err(RegistrationFailed::Step(step)),
+            (Some(step), Err(error)) => Err(RegistrationFailed::FailedAndNotResumed { step, error }),
         }
     }
 
@@ -199,13 +222,19 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// What only the genome knows: the numbers of channels
-    async fn write_channels(&mut self, asked: &Registration<'_>, plan: &RegistrationPlan) -> Result<(), FailedStep<FIQ>> {
+    async fn write_channels(
+        &mut self,
+        asked: &Registration<'_>,
+        plan: &RegistrationPlan,
+        written: &mut Vec<CorticalIdentifier>,
+    ) -> Result<(), FailedStep<FIQ>> {
         for unit in &plan.units {
             for resize in &unit.resize {
                 // Those with new neurons have their channels already, and this leaves them as they are
                 self.resize_cortical_area_edit(&resize.id, resize.dimensions, resize.channels, None, None, ResizeMemories::Forget, asked.locks(), false)
                     .await
                     .map_err(|error| FailedStep::Resize { id: resize.id, error })?;
+                written.push(resize.id);
             }
             for (id, channels) in &unit.write_channels {
                 self.write_channel_count(id, *channels);
@@ -238,7 +267,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                     // Nothing of the new one is there yet, so the agent still has the old one
                     group = before.group;
                 }
-                // Those of another coding that are not deleted yet come last, as far as a unit has places
+                // Those of another coding that are not deleted yet come last, as far as a unit has places. Those in another group,
+                // and those past the places, are left out. Only a change that stopped has any, and that brain can't be edited or saved
                 if before.group == group {
                     areas.extend(before.areas.iter().copied());
                 }
@@ -258,6 +288,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         self.set_unit_owner(asked.owner, record)
     }
 
+    /// Areas past the places of a unit are left out, which only a change that stopped can have: that brain can't be edited or saved
     fn add_unit(&self, record: &mut OwnerRecord, kind: Unit, asked_group: u16, group: u16, areas: impl Iterator<Item = CorticalIdentifier>) {
         let mut unit = OwnedUnit { kind, asked_group, group, areas: heapless::Vec::new() };
         for id in areas {
@@ -285,10 +316,9 @@ fn applied(plan: &RegistrationPlan, progress: &Progress, there: &[CorticalIdenti
             .collect()
     };
     let unit = |unit: &PlannedUnit| AppliedUnit { kind: unit.kind, asked_group: unit.asked_group, group: unit.group, action: unit.action };
+    // Only those that have their new size and number of channels
     let mut resized: Vec<CorticalIdentifier> = plan.units.iter().flat_map(|unit| &unit.resize).map(|resize| resize.id).collect();
-    if !progress.is_taken_over {
-        resized.retain(|id| progress.resized.contains(id));
-    }
+    resized.retain(|id| progress.resized.contains(id) || progress.written.contains(id));
     AppliedRegistration {
         units: plan.units.iter().map(unit).collect(),
         made: progress.made.iter().map(|(_, id)| *id).collect(),
