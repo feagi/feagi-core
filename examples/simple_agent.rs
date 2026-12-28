@@ -67,6 +67,8 @@ fn main() -> Result<(), ExampleError> {
     });
 
     let mut step = 0u32;
+    // The simulated servo is where it was last told to go, so that it isn't taken for a stuck one
+    let mut position = 0.5;
     loop {
         let mut to_print = None;
         match agent.next_event(Duration::from_millis(20)) {
@@ -86,7 +88,7 @@ fn main() -> Result<(), ExampleError> {
                 agent.set_sensor(PROXIMITY, 0, 0, &[distance.clamp(0.0, 1.0)])?;
                 agent.send();
                 // A real controller reports what its servo says, and writes what `read_servo` gives
-                agent.report_position(SERVO, 0, 0.5).expect("0.5 is a position of this servo");
+                agent.report_position(SERVO, 0, position).expect("a position of this servo");
                 if step.is_multiple_of(30) {
                     to_print = Some((report.burst, distance));
                 }
@@ -99,6 +101,7 @@ fn main() -> Result<(), ExampleError> {
         // Read on every pass: a limited servo read fewer than 20 times a second moves slower. None until the servo's
         // position was given and the brain then commanded it. A target is then approached step by step
         let servo = agent.read_servo(SERVO, 0);
+        position = servo.unwrap_or(position);
         if let Some((burst, distance)) = to_print {
             println!("Burst {burst}: distance {distance:.2}, servo {servo:.2?}");
         }
