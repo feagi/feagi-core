@@ -6,7 +6,9 @@ use super::units::area_size;
 use super::GenomeDesigner;
 use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::feagi_genome::basis::cortical_unit::{Unit, UnitArea, MAX_AREAS};
+use crate::feagi_genome::basis::cortical_unit::{NewArea, Unit, UnitArea, MAX_AREAS};
+use crate::feagi_genome::data::containers::cortical_area::CorticalAreaContainer;
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
 use crate::feagi_interop::node::agent_uuid::AgentUuidBytes;
 use crate::feagi_io_units::CheckedUnit;
 use serde::{Deserialize, Serialize};
@@ -115,7 +117,8 @@ pub(in crate::feagi_genome) enum UnitFound {
     /// Areas with the asked coding, of which some are missing or have another size or number of channels
     Differs(Vec<CorticalIdentifier>),
     /// Every area of the unit with the asked coding and size, but an area doesn't know its number of channels and its size
-    /// allows others than the one asked for. Doesn't fit an area without an owner
+    /// allows others than the one asked for. The whole size is the one asked for, so a registration takes it and writes the
+    /// number into the area, as design 107 D says
     ChannelsNotTold(Vec<CorticalIdentifier>),
 }
 
@@ -126,7 +129,35 @@ pub(in crate::feagi_genome) struct UnitMatch {
     pub other_coding: Vec<CorticalIdentifier>,
 }
 
+/// The size asked for, and the number of channels if the area knows its own
+pub(super) fn area_fits<FIQ: FeagiIndexQuantization>(
+    area: &CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>,
+    new: &NewArea,
+) -> bool {
+    let channels = area.unit_area.and_then(|there| there.channels());
+    area_size(area) == Some(new.size()) && channels.is_none_or(|channels| Some(channels) == new.unit_area().channels())
+}
+
+/// Who asks to change areas. The owner's own areas are not locked against it, nor are areas in use by the sessions that
+/// will have ended when it is done
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Locks<'a> {
+    /// The numbers of the questions whose areas are released first
+    pub ending: &'a [u32],
+    pub owner: Option<AgentUuidBytes>,
+}
+
+impl Locks<'_> {
+    /// A person: every owned and every used area is locked
+    pub const BY_HAND: Self = Self { ending: &[], owner: None };
+}
+
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
+    /// Whether an owner other than this one has the area
+    pub(super) fn is_owned_by_another(&self, area: &CorticalIdentifier, owner: Option<AgentUuidBytes>) -> bool {
+        self.owner_of(area).is_some_and(|other| Some(other) != owner)
+    }
+
     /// Keeps the record of an owner, in the place of the one it had. A record the brain can't keep changes nothing
     pub(in crate::feagi_genome) fn set_unit_owner(&mut self, owner: AgentUuidBytes, record: OwnerRecord) -> Result<(), WrongOwnerRecord> {
         check_owner_record(
@@ -176,13 +207,9 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 is_complete = false;
                 continue;
             };
-            let is_same_size = area_size(area) == Some(new.size());
-            match area.unit_area.and_then(|there| there.channels()) {
-                Some(channels) => is_complete &= is_same_size && Some(channels) == wanted.channels(),
-                None => {
-                    is_complete &= is_same_size;
-                    are_channels_told &= !asked.width_allows_other_channels(wanted.area());
-                }
+            is_complete &= area_fits(area, &new);
+            if area.unit_area.and_then(|there| there.channels()).is_none() {
+                are_channels_told &= !asked.width_allows_other_channels(wanted.area());
             }
             matching.push(**id);
         }

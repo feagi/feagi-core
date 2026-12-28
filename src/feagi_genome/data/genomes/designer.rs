@@ -103,6 +103,8 @@ mod tests;
 mod units;
 // Its callers come with the registration
 #[cfg_attr(not(test), allow(dead_code))]
+mod registration_plan;
+#[cfg_attr(not(test), allow(dead_code))]
 mod unit_owners;
 
 pub(in crate::feagi_genome) use add_block::{remake_synapses, AddBlockError};
@@ -493,7 +495,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// Whether whoever connects bodies to the brain was given this area
     pub(in crate::feagi_genome) fn is_used_by_agent(&self, area: &CorticalIdentifier) -> bool {
-        self.areas_used_by_agents.values().any(|areas| areas.contains(area))
+        self.is_used_besides(area, &[])
+    }
+
+    /// Whether the area was given for a question other than those of these numbers
+    fn is_used_besides(&self, area: &CorticalIdentifier, ending: &[u32]) -> bool {
+        self.areas_used_by_agents.iter().any(|(question, areas)| !ending.contains(question) && areas.contains(area))
     }
 
     /// Creates a new cortical area in the genome and the connectome, then resumes the connectome.

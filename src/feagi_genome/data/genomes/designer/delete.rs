@@ -1,5 +1,6 @@
 //! Deleting cortical areas from the genome and the connectome together
 
+use super::unit_owners::Locks;
 use super::{GenomeConnectomeEditError, GenomeDesigner};
 use super::modulators::{LeftOut, ModulatorUser};
 use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
@@ -76,6 +77,33 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// [`Self::delete_cortical_areas`], also for areas that a modulator made to be its driver. Their modulators go with them, which is refused if
     /// anything that stays uses one
     pub(super) async fn delete_areas_and_modulators(&mut self, requested: &[CorticalIdentifier]) -> Result<Vec<ModulatorID>, DeleteCorticalAreasError<FIQ>> {
+        let (order, own_modulators) = self.check_delete(requested, Locks::BY_HAND)?;
+        let edit_paused = self.edit_will_pause();
+        let mut without_driver = self.modulators_watching(&order);
+        without_driver.retain(|modulator| !own_modulators.contains(modulator));
+        let mut result = self.leave_out_modulators(LeftOut::Areas(&order)).await;
+        if result.is_ok() {
+            result = self.delete_areas_without_modulators(&order).await;
+            if result.is_err() {
+                let _ = self.restore_modulators().await;
+            } else if !own_modulators.is_empty() {
+                self.modulators.retain(|modulator, _| !own_modulators.contains(modulator));
+                result = self.restore_modulators().await;
+            }
+        }
+        let resumed = self.resume_after_edit(edit_paused).await;
+        result?;
+        resumed?;
+        Ok(without_driver)
+    }
+
+    /// Checks a delete for whoever `locks` says is asking, without a change. Gives all the areas that go, in the order they
+    /// are deleted in, and the modulators that go with them
+    pub(super) fn check_delete(
+        &self,
+        requested: &[CorticalIdentifier],
+        locks: Locks,
+    ) -> Result<(Vec<CorticalIdentifier>, Vec<ModulatorID>), DeleteCorticalAreasError<FIQ>> {
         if self.is_engine_damaged {
             return Err(DeleteCorticalAreasError::EngineDamaged);
         }
@@ -131,31 +159,15 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         }
 
         for id in &order {
-            if self.is_used_by_agent(id) {
+            if self.is_used_besides(id, locks.ending) {
                 return Err(DeleteCorticalAreasError::AreaUsedByAgent(*id));
             }
-            if self.owner_of(id).is_some() {
+            if self.is_owned_by_another(id, locks.owner) {
                 return Err(DeleteCorticalAreasError::AreaOwned(*id));
             }
         }
 
-        let edit_paused = self.edit_will_pause();
-        let mut without_driver = self.modulators_watching(&order);
-        without_driver.retain(|modulator| !own_modulators.contains(modulator));
-        let mut result = self.leave_out_modulators(LeftOut::Areas(&order)).await;
-        if result.is_ok() {
-            result = self.delete_areas_without_modulators(&order).await;
-            if result.is_err() {
-                let _ = self.restore_modulators().await;
-            } else if !own_modulators.is_empty() {
-                self.modulators.retain(|modulator, _| !own_modulators.contains(modulator));
-                result = self.restore_modulators().await;
-            }
-        }
-        let resumed = self.resume_after_edit(edit_paused).await;
-        result?;
-        resumed?;
-        Ok(without_driver)
+        Ok((order, own_modulators))
     }
 
     /// Adds the twins of these areas that are not among them. They go with their memory area or their source, after it, as the connectome

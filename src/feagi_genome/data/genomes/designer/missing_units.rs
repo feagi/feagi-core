@@ -51,11 +51,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 if !is_supported(&asked) {
                     return Err(NotMade::NotSupportedYet { unit, area });
                 }
-                let place = NewUnitPlace {
-                    parent_region: self.root_brain_region.0.hierarchy.root_id.clone(),
-                    anchor: GenomeObjectCoordinate3D::new_from_array([0, 0, 0]),
-                    position_2d: GenomeObjectCoordinate2D::new_from_array([0, 0]),
-                };
+                let place = self.root_place();
                 let failed = |reason| NotMade::Failed { unit, area, reason };
                 let name = given.map(|given| new.name_from(given).to_string());
                 let (id, container) = self.new_unit_area(&new, place, name.as_deref(), &mut taken, None).map_err(|error| {
@@ -74,6 +70,15 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let result = self.insert_all_or_none(new_areas).await;
         self.refresh_ports();
         result
+    }
+
+    /// Where the areas of a unit that is made for a registration go
+    pub(super) fn root_place(&self) -> NewUnitPlace {
+        NewUnitPlace {
+            parent_region: self.root_brain_region.0.hierarchy.root_id.clone(),
+            anchor: GenomeObjectCoordinate3D::new_from_array([0, 0, 0]),
+            position_2d: GenomeObjectCoordinate2D::new_from_array([0, 0]),
+        }
     }
 
     async fn insert_all_or_none(&mut self, new_areas: Vec<(u8, u8, NewContainer<FIQ>)>) -> Result<Vec<CorticalIdentifier>, NotMade> {

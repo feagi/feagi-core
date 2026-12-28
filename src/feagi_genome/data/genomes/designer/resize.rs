@@ -1,5 +1,6 @@
 //! Resizing a cortical area in the genome and the connectome together
 
+use super::unit_owners::Locks;
 use super::{GenomeConnectomeEditError, GenomeDesigner};
 use super::modulators::LeftOut;
 use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
@@ -232,6 +233,19 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         neurons_per_voxel: Option<u32>,
         memories: ResizeMemories,
     ) -> Result<ResizeNeeded, ResizeCorticalAreaError<FIQ>> {
+        self.check_resize_by(id, dimensions, channels, neurons_per_voxel, memories, Locks::BY_HAND)
+    }
+
+    /// [`Self::check_resize`] for whoever `locks` says is asking
+    fn check_resize_by(
+        &self,
+        id: &CorticalIdentifier,
+        dimensions: [u32; 3],
+        channels: Option<NonZeroU16>,
+        neurons_per_voxel: Option<u32>,
+        memories: ResizeMemories,
+        locks: Locks,
+    ) -> Result<ResizeNeeded, ResizeCorticalAreaError<FIQ>> {
         use ResizeCorticalAreaError as Error;
         if self.is_engine_damaged {
             return Err(Error::EngineDamaged);
@@ -255,10 +269,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             return Ok(ResizeNeeded::Nothing);
         }
         if let (true, Some(unit_area)) = (is_same_size, &unit_area) {
-            if self.is_used_by_agent(id) {
+            if self.is_used_besides(id, locks.ending) {
                 return Err(Error::AreaUsedByAgent(*id));
             }
-            if self.owner_of(id).is_some() {
+            if self.is_owned_by_another(id, locks.owner) {
                 return Err(Error::AreaOwned(*id));
             }
             return Ok(ResizeNeeded::ChannelsOnly(resized_unit_area(id, unit_area, dimensions, channels)?));
@@ -277,10 +291,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             return Err(Error::AreaBelongsToModulator(*id));
         }
         let resized = self.areas_resized_with(id);
-        if let Some(used) = resized.iter().find(|area| self.is_used_by_agent(area)) {
+        if let Some(used) = resized.iter().find(|area| self.is_used_besides(area, locks.ending)) {
             return Err(Error::AreaUsedByAgent(*used));
         }
-        if let Some(owned) = resized.iter().find(|area| self.owner_of(area).is_some()) {
+        if let Some(owned) = resized.iter().find(|area| self.is_owned_by_another(area, locks.owner)) {
             return Err(Error::AreaOwned(*owned));
         }
         if voxel_dimensions::<FIQ>(dimensions).is_none() {
@@ -303,8 +317,25 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         Ok(ResizeNeeded::Neurons(new_unit_area))
     }
 
+    /// Checks all of a resize that can be refused before the connectome is changed, for an owner's own unit: also that the rules
+    /// of its mappings can be built for the new size. Memories are taken to be forgotten
+    pub(super) fn check_whole_resize(
+        &self,
+        id: &CorticalIdentifier,
+        dimensions: [u32; 3],
+        channels: Option<NonZeroU16>,
+        locks: Locks,
+    ) -> Result<ResizeNeeded, ResizeCorticalAreaError<FIQ>> {
+        let needed = self.check_resize_by(id, dimensions, channels, None, ResizeMemories::Forget, locks)?;
+        if matches!(needed, ResizeNeeded::Neurons(_)) {
+            let layout = new_layout_of::<FIQ>(dimensions)?;
+            self.rebuilt_entries(&self.areas_resized_with(id), &layout)?;
+        }
+        Ok(needed)
+    }
+
     /// The area, and every area that has its size: its twins, and theirs if a memory area watches them too
-    fn areas_resized_with(&self, id: &CorticalIdentifier) -> Vec<CorticalIdentifier> {
+    pub(super) fn areas_resized_with(&self, id: &CorticalIdentifier) -> Vec<CorticalIdentifier> {
         self.with_followers(vec![*id], |area| self.memory_inputs.iter().filter(move |(input_id, _)| input_id.source == area).filter_map(|(_, input)| input.twin).collect())
     }
 
@@ -413,7 +444,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         };
 
         // Everything that can be refused here is made before the connectome is changed
-        let new_layout = NeuronLayoutVoxel::<FIQ>::new_with_writer::<SpatialIndexerWriterIncrementing>(voxel_dimensions::<FIQ>(dimensions).ok_or(Error::InvalidDimensions)?);
+        let new_layout = new_layout_of::<FIQ>(dimensions)?;
         let resize = self.new_neurons(id, &new_layout, properties)?;
         let mut attached = self.attached_to(&resize.areas, &new_layout).await?;
         let room = self.room_needed(&resize.areas, &new_layout, &attached)?;
@@ -692,7 +723,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// Everything attached to the resized areas, with every mapping entry made again for the new size. What learned mappings have counted and
     /// whether they are frozen is asked of the connectome, as only it knows
-    async fn attached_to(&mut self, resized: &[CorticalIdentifier], new_layout: &NeuronLayoutVoxel<FIQ>) -> Result<Attached<FIQ>, ResizeCorticalAreaError<FIQ>> {
+    /// The mapping entries of the resized areas with their rules built for the new size, in the order they are added
+    fn rebuilt_entries(&self, resized: &[CorticalIdentifier], new_layout: &NeuronLayoutVoxel<FIQ>) -> Result<Vec<RebuiltEntry<FIQ>>, ResizeCorticalAreaError<FIQ>> {
         use ResizeCorticalAreaError as Error;
         let mut entries: Vec<RebuiltEntry<FIQ>> = Vec::new();
         for (mapping_id, (container, mapping_context)) in &self.mappings_voxel_to_voxel {
@@ -715,6 +747,11 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             }
         }
         entries.sort_by_key(|entry| (self.index_of(&entry.mapping.destination).quant_to_usize(), entry.bundle.quant_to_usize()));
+        Ok(entries)
+    }
+
+    async fn attached_to(&mut self, resized: &[CorticalIdentifier], new_layout: &NeuronLayoutVoxel<FIQ>) -> Result<Attached<FIQ>, ResizeCorticalAreaError<FIQ>> {
+        let entries = self.rebuilt_entries(resized, new_layout)?;
 
         let mut pairs: Vec<CorticalMappingLearnedMappingIdentifier> = self.learned_mappings.keys().filter(|pair| resized.contains(&pair.destination)).copied().collect();
         pairs.sort_by_key(|pair| (pair.source.to_bytes(), pair.destination.to_bytes()));
@@ -781,6 +818,11 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 }
 
 /// What an area of a unit is for once it has this size, if its unit can have it
+fn new_layout_of<FIQ: FeagiIndexQuantization>(dimensions: [u32; 3]) -> Result<NeuronLayoutVoxel<FIQ>, ResizeCorticalAreaError<FIQ>> {
+    let dimensions = voxel_dimensions::<FIQ>(dimensions).ok_or(ResizeCorticalAreaError::InvalidDimensions)?;
+    Ok(NeuronLayoutVoxel::<FIQ>::new_with_writer::<SpatialIndexerWriterIncrementing>(dimensions))
+}
+
 fn resized_unit_area<FIQ: FeagiIndexQuantization>(
     id: &CorticalIdentifier,
     unit_area: &UnitArea,
