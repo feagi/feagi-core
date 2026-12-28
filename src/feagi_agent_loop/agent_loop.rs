@@ -50,8 +50,8 @@ pub enum LostReason {
     BrainStopping,
     /// The areas of the brain were replaced. The agent registers again, and is refused if its own are gone
     AreasChanged,
-    /// Another agent registered under the same name. This one stays away until it is told to connect again, as
-    /// both would replace each other for good otherwise
+    /// Another program registered with this agent's UUID while this one couldn't be reached. This one stays away until it
+    /// is told to connect again
     Replaced,
 }
 

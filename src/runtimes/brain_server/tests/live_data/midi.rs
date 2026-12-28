@@ -63,8 +63,8 @@ fn notes_and_controls_of_two_instruments_come_back_and_are_released_by_silence()
         let (status, body) = brain.call("PUT", "/v1/cortical_area/cortical_area", edit.to_string());
         assert_eq!(status, 200, "{body}");
     }
-    let mut agent = FeagiAgent::new(network(brain.zenoh), id("midi"), &units, SafeStop::LeftToController).unwrap();
-    assert!(matches!(agent.next_event(LIMIT), AgentEvent::Connected));
+    let mut agent = FeagiAgent::new(network(brain.zenoh), test_uuid("midi"), id("midi"), &units, SafeStop::LeftToController).unwrap();
+    assert!(matches!(agent.next_event(LIMIT), AgentEvent::Connected { .. }));
     next_burst(&mut agent);
 
     let mut all = [None; MidiControl::COUNT];

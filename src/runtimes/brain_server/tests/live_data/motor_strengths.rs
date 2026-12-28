@@ -126,13 +126,13 @@ fn an_agent_writes_and_reads_grids() {
         let (status, body) = brain.call("PUT", "/v1/cortical_area/cortical_area", &edit.to_string());
         assert_eq!(status, 200, "{body}");
     }
-    let mut agent = FeagiAgent::new(network(brain.zenoh), id("grids"), &units, SafeStop::LeftToController).unwrap();
+    let mut agent = FeagiAgent::new(network(brain.zenoh), test_uuid("grids"), id("grids"), &units, SafeStop::LeftToController).unwrap();
     let shape = Some(ValueShape::Grid {
         channels: 2,
         size: [4, 3, 2],
     });
     assert_eq!((agent.sensor_shape(0, 0), agent.motor_shape(1, 0)), (shape, shape));
-    assert!(matches!(agent.next_event(LIMIT), AgentEvent::Connected));
+    assert!(matches!(agent.next_event(LIMIT), AgentEvent::Connected { .. }));
     allowed_burst(&mut agent);
 
     let mut expected = vec![0.0; 2 * VALUES_PER_CHANNEL];

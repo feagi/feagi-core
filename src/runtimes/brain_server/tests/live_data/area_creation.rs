@@ -167,7 +167,7 @@ fn areas_made_for_on_and_off_take_and_give_values() {
     let areas = || call(rest, "GET", "/v1/cortical_area/cortical_area/geometry", None).1;
     let units = [Unit::Sensor(SensorUnit::DigitalGpio), Unit::Motor(MotorUnit::DigitalGpioOutput)].map(CorticalUnitSpawnRequest::new);
     let before = areas();
-    let mut agent = FeagiAgent::new(network(zenoh), id("switches"), &units, SafeStop::LeftToController).unwrap();
+    let mut agent = FeagiAgent::new(network(zenoh), test_uuid("switches"), id("switches"), &units, SafeStop::LeftToController).unwrap();
     allowed_burst(&mut agent);
     let made: Vec<_> = areas().as_object().unwrap().clone().into_iter().filter(|(id, _)| before.get(id).is_none()).collect();
     assert_eq!(made.len(), 2, "{made:?}");
@@ -201,7 +201,7 @@ fn areas_made_for_sound_text_and_a_pose_take_and_give_values() {
     ]
     .map(CorticalUnitSpawnRequest::new);
     let before = areas();
-    let mut agent = FeagiAgent::new(network(zenoh), id("kinds"), &units, SafeStop::LeftToController).unwrap();
+    let mut agent = FeagiAgent::new(network(zenoh), test_uuid("kinds"), id("kinds"), &units, SafeStop::LeftToController).unwrap();
     allowed_burst(&mut agent);
     let made: Vec<_> = areas().as_object().unwrap().clone().into_iter().filter(|(id, _)| before.get(id).is_none()).collect();
     assert_eq!(made.len(), 4, "{made:?}");
@@ -351,7 +351,7 @@ fn what_an_agent_says_about_its_units_names_new_areas_and_is_read_over_rest() {
         range: Some(PhysicalRange::new(-0.05, 1.5, "rad").unwrap()),
         ..ChannelDescription::default()
     });
-    let mut agent = FeagiAgent::new(network(zenoh), id("arm"), &[proximity(), arm], SafeStop::LeftToController).unwrap();
+    let mut agent = FeagiAgent::new(network(zenoh), test_uuid("arm"), id("arm"), &[proximity(), arm], SafeStop::LeftToController).unwrap();
     assert!(agent.describe(&[unit("Left\narm")]).is_err());
     agent.describe(&[elbow, unit("Left arm")]).unwrap();
     next_burst(&mut agent);
@@ -367,7 +367,7 @@ fn what_an_agent_says_about_its_units_names_new_areas_and_is_read_over_rest() {
     agent.disconnect();
 
     let units = heapless::Vec::from_slice(&[proximity()]).unwrap();
-    let open = |description: &[u8]| Connection::open_described(network(zenoh), &id("parts"), &units, &heapless::Vec::new(), None, description);
+    let open = |description: &[u8]| Connection::open_described(network(zenoh), test_uuid("parts"), &id("parts"), &units, &heapless::Vec::new(), None, description);
     // A kind, its length and what it holds. The first may be left out, the second not, and the third is a unit cut off
     let skipped = open(&[5, 1, 0]).unwrap();
     assert_eq!(skipped.registration().skipped_kinds, 1 << 5);

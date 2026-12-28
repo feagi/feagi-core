@@ -45,7 +45,7 @@ fn run(frames: Frames, width: u32, check: impl FnOnce(&mut FeagiAgent)) {
     let address = free_address();
     let units = units(frames, width);
     let brain = start_brain_with_genome(address, free_address(), connected_genome(BURSTS_PER_SECOND, &units, &[(0, 1)]));
-    let mut agent = FeagiAgent::new(network(address), id("sliders"), &units, SafeStop::LeftToController).unwrap();
+    let mut agent = FeagiAgent::new(network(address), test_uuid("sliders"), id("sliders"), &units, SafeStop::LeftToController).unwrap();
     assert!(agent.set_sliders_start(SLIDERS, SlidersState::try_new(0.2, 0.3, 0.4, 0.6).unwrap()));
     next_burst(&mut agent);
     check(&mut agent);

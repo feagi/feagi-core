@@ -4,6 +4,7 @@ use crate::feagi_agent_loop::frames::{claimed_sequence, is_newer, is_too_old, re
 use crate::feagi_agent_loop::registration::{FeagiAgentIdentifier, MAX_AREAS_OF_AGENT, MAX_STIMULATED_AREAS_OF_AGENT};
 use alloc::vec::Vec;
 use core::num::NonZeroU32;
+use crate::feagi_interop::node::agent_uuid::AgentUuidBytes;
 use crate::feagi_interop::node::feagi_node_id::FeagiNodeID;
 
 pub const MAX_AGENTS: usize = 64;
@@ -27,6 +28,8 @@ pub struct AgentArea<Link> {
 }
 
 pub struct RegisteredAgent<Link> {
+    uuid: AgentUuidBytes,
+    /// A label for people, which more than one agent can have
     id: Option<FeagiAgentIdentifier>,
     node_id: FeagiNodeID,
     session: NonZeroU32,
@@ -46,6 +49,10 @@ pub struct RegisteredAgent<Link> {
 }
 
 impl<Link> RegisteredAgent<Link> {
+    pub fn uuid(&self) -> AgentUuidBytes {
+        self.uuid
+    }
+
     pub fn id(&self) -> Option<&FeagiAgentIdentifier> {
         self.id.as_ref()
     }
@@ -198,8 +205,13 @@ impl<Link> RegisteredAgent<Link> {
     }
 }
 
+/// Why an agent is not added. Nothing changes then
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TooManyAgents;
+pub enum RegisterError {
+    TooManyAgents,
+    /// The same UUID is connected from another node
+    AgentElsewhere,
+}
 
 /// Why a frame from a node was not used
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -232,17 +244,28 @@ impl<Link> AgentRegistry<Link> {
         self.agents
     }
 
-    /// Adds an agent. One of the same name or on the same node makes room for it, and is given back
+    /// If the agent of this UUID is connected from another node. `is_away`: whether a node's agent can't be reached
+    pub fn is_elsewhere(&self, uuid: AgentUuidBytes, node_id: FeagiNodeID, is_away: impl Fn(FeagiNodeID) -> bool) -> bool {
+        self.agents.iter().any(|agent| agent.uuid == uuid && agent.node_id != node_id && !is_away(agent.node_id))
+    }
+
+    /// Adds an agent. One of the same UUID or on the same node makes room for it, and is given back. Refused if the UUID
+    /// is connected from another node
     pub fn register(
         &mut self,
+        uuid: AgentUuidBytes,
         id: Option<FeagiAgentIdentifier>,
         node_id: FeagiNodeID,
         session: NonZeroU32,
         areas: Vec<AgentArea<Link>>,
-    ) -> Result<Vec<RegisteredAgent<Link>>, TooManyAgents> {
-        let is_replaced = |agent: &RegisteredAgent<Link>| (id.is_some() && agent.id == id) || agent.node_id == node_id;
+        is_away: impl Fn(FeagiNodeID) -> bool,
+    ) -> Result<Vec<RegisteredAgent<Link>>, RegisterError> {
+        if self.is_elsewhere(uuid, node_id, is_away) {
+            return Err(RegisterError::AgentElsewhere);
+        }
+        let is_replaced = |agent: &RegisteredAgent<Link>| agent.uuid == uuid || agent.node_id == node_id;
         if self.agents.iter().filter(|agent| !is_replaced(agent)).count() >= MAX_AGENTS {
-            return Err(TooManyAgents);
+            return Err(RegisterError::TooManyAgents);
         }
         let replaced = self.agents.extract_if(.., |agent| is_replaced(agent)).collect();
         let voxels = areas
@@ -251,6 +274,7 @@ impl<Link> AgentRegistry<Link> {
             .map(|area| area.size.iter().map(|side| u64::from(*side)).product());
         let max_frame_bytes = SENSOR_HEADER_BYTES as u64 + crate::feagi_agent_loop::frames::areas_bytes(voxels);
         self.agents.push(RegisteredAgent {
+            uuid,
             id,
             node_id,
             session,

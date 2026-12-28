@@ -16,6 +16,7 @@ use crate::basis::parallelism::feagi_channel::base_channels::base_errors::FeagiC
 use crate::basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
 use crate::basis::parallelism::feagi_worker::feagi_worker_builder::{FeagiWorkerBuilder, WorkerStartError};
 use crate::basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
+use crate::feagi_interop::node::agent_uuid::AgentUuidBytes;
 use crate::feagi_interop::node::feagi_node_flags::FeagiNodeFlags;
 use crate::feagi_interop::node::feagi_node_id::FeagiNodeID;
 use crate::feagi_interop::node::feagi_role::{FeagiRole, FeagiRoles};
@@ -31,7 +32,9 @@ const REPLY_CAPACITY: usize = 4;
 pub(in crate::feagi_agent_loop) const BRAIN_FRAME_CAPACITY: usize = 64;
 
 const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(2);
-const REGISTRATION_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a query stays open. The brain answers when its change of the brain is done, which can take much longer than
+/// finding out what to change. A brain that drops the query or leaves ends it at once
+const REGISTRATION_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// An agent's place on the network. Kept over registrations, so that none of them starts or stops a worker
 pub(in crate::feagi_agent_loop) struct Node {
@@ -42,6 +45,14 @@ pub(in crate::feagi_agent_loop) struct Node {
     node_id: FeagiNodeID,
     /// Of every brain the node registered with. The session in a frame says which registration it is of
     brain_frames: ZenohReceiver<ZenohSample>,
+    /// A registration that no reply came for yet
+    asked: Option<Asked>,
+}
+
+struct Asked {
+    brain: FeagiNodeID,
+    payload: Vec<u8>,
+    replies: ZenohReceiver<ZenohQueryReply>,
 }
 
 /// What one accepted registration gives
@@ -79,6 +90,7 @@ impl Node {
                 node_id,
                 sender,
                 brain_frames,
+                asked: None,
             }),
             Err(error) => {
                 // The session is closed when the worker answers. Nothing can be done if it doesn't
@@ -88,43 +100,77 @@ impl Node {
         }
     }
 
-    /// Finds a brain that accepts bodies and registers with it. May be dropped halfway: the next call asks anew, and
-    /// the brain forgets what this node asked before
+    /// Finds a brain that accepts bodies and registers with it. May be dropped halfway: the next call with the same
+    /// request waits for the reply to it. A brain still works on it as long as the query is open, so it isn't asked again
+    #[allow(clippy::too_many_arguments)] // The parts of a request
     pub(in crate::feagi_agent_loop) async fn register(
         &mut self,
+        agent_uuid: AgentUuidBytes,
         agent_id: Option<&FeagiAgentIdentifier>,
         units: &heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT>,
         stimulated_areas: &StimulatedAreas,
         motor_rate_hz: Option<f32>,
         description: &[u8],
     ) -> Result<Registered, ConnectionError> {
-        let brain = find_first_brain(&mut self.worker, self.node_id).await?;
-        let mut request = AgentRegistrationRequest::new(agent_id.cloned(), self.node_id, units.clone(), stimulated_areas.clone());
+        self.ask(agent_uuid, agent_id, units, stimulated_areas, motor_rate_hz, description).await?;
+        self.reply().await
+    }
+
+    /// Sends the request, unless it is the one that waits for its reply
+    #[allow(clippy::too_many_arguments)]
+    async fn ask(
+        &mut self,
+        agent_uuid: AgentUuidBytes,
+        agent_id: Option<&FeagiAgentIdentifier>,
+        units: &heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT>,
+        stimulated_areas: &StimulatedAreas,
+        motor_rate_hz: Option<f32>,
+        description: &[u8],
+    ) -> Result<(), ConnectionError> {
+        let mut request = AgentRegistrationRequest::new(agent_uuid, agent_id.cloned(), self.node_id, units.clone(), stimulated_areas.clone());
         request.motor_rate_hz = motor_rate_hz;
         let mut buffer = [0; MAX_REGISTRATION_BYTES];
         let payload = [request.write(&mut buffer)?, description].concat();
         if payload.len() > MAX_DESCRIBED_REGISTRATION_BYTES {
             return Err(WriteDescriptionError::TooLarge.into());
         }
-        let replies = self
-            .worker
-            .query(registration_key(brain).as_str().to_owned(), payload, REGISTRATION_TIMEOUT, REPLY_CAPACITY)
-            .await?;
-        while let Ok(item) = replies.async_recv().await {
-            let Some(ZenohQueryReply::Sample(sample)) = item.into_inner() else {
-                continue;
-            };
-            return match postcard::from_bytes(&sample.payload)? {
-                AgentRegistrationReply::Accepted(registration) => Ok(Registered {
-                    sensor_key: sensor_key(brain, self.node_id),
-                    brain_keys: brain_frame_keys(brain, self.node_id),
-                    registration,
-                }),
-                AgentRegistrationReply::Refused(RegistrationRefusal::Description(error)) => Err(ConnectionError::DescriptionRefused(error)),
-                AgentRegistrationReply::Refused(refusal) => Err(ConnectionError::Refused(refusal)),
-            };
+        // Another request takes the place of the open one, and the brain gives that one up
+        if self.asked.as_ref().is_none_or(|asked| asked.payload != payload) {
+            let brain = find_first_brain(&mut self.worker, self.node_id).await?;
+            let replies = self
+                .worker
+                .query(registration_key(brain).as_str().to_owned(), payload.clone(), REGISTRATION_TIMEOUT, REPLY_CAPACITY)
+                .await?;
+            self.asked = Some(Asked { brain, payload, replies });
         }
-        Err(ConnectionError::NoReply)
+        Ok(())
+    }
+
+    /// Waits for the reply to the request that was sent. Only forgets it once that is over
+    async fn reply(&mut self) -> Result<Registered, ConnectionError> {
+        let Some(asked) = &self.asked else { return Err(ConnectionError::NoReply) };
+        let brain = asked.brain;
+        let reply = loop {
+            match asked.replies.async_recv().await {
+                Ok(item) => {
+                    if let Some(ZenohQueryReply::Sample(sample)) = item.into_inner() {
+                        break Some(sample);
+                    }
+                }
+                Err(_) => break None,
+            }
+        };
+        self.asked = None;
+        let Some(sample) = reply else { return Err(ConnectionError::NoReply) };
+        match postcard::from_bytes(&sample.payload)? {
+            AgentRegistrationReply::Accepted(registration) => Ok(Registered {
+                sensor_key: sensor_key(brain, self.node_id),
+                brain_keys: brain_frame_keys(brain, self.node_id),
+                registration,
+            }),
+            AgentRegistrationReply::Refused(RegistrationRefusal::Description(error)) => Err(ConnectionError::DescriptionRefused(error)),
+            AgentRegistrationReply::Refused(refusal) => Err(ConnectionError::Refused(refusal)),
+        }
     }
 
     /// Never waits. Only fails if the connection was closed, which the missing brain frames show as well
@@ -188,25 +234,28 @@ impl Connection {
 
 #[cfg(any(feature = "raw-connection", test))]
 impl Connection {
-    /// Connects to the network, finds a brain that accepts bodies, and registers. Waits for all of it
+    /// Connects to the network, finds a brain that accepts bodies, and registers. Waits for all of it.
+    /// See [`crate::feagi_agent_loop::agent::FeagiAgent::new`] for the UUID and the list of units
     pub fn open<'a>(
         zenoh_config: ZenohConfiguration,
+        agent_uuid: AgentUuidBytes,
         agent_id: impl Into<Option<&'a FeagiAgentIdentifier>>,
         units: &heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT>,
         stimulated_areas: &StimulatedAreas,
     ) -> Result<Self, ConnectionError> {
-        Self::open_with_motor_rate(zenoh_config, agent_id, units, stimulated_areas, None)
+        Self::open_with_motor_rate(zenoh_config, agent_uuid, agent_id, units, stimulated_areas, None)
     }
 
     /// Like [`Self::open`], with [`AgentRegistrationRequest::motor_rate_hz`]
     pub fn open_with_motor_rate<'a>(
         zenoh_config: ZenohConfiguration,
+        agent_uuid: AgentUuidBytes,
         agent_id: impl Into<Option<&'a FeagiAgentIdentifier>>,
         units: &heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT>,
         stimulated_areas: &StimulatedAreas,
         motor_rate_hz: Option<f32>,
     ) -> Result<Self, ConnectionError> {
-        Self::open_described(zenoh_config, agent_id, units, stimulated_areas, motor_rate_hz, &[])
+        Self::open_described(zenoh_config, agent_uuid, agent_id, units, stimulated_areas, motor_rate_hz, &[])
     }
 
     /// Like [`Self::open_with_motor_rate`], with what [`write_description`] wrote for the units
@@ -214,6 +263,7 @@ impl Connection {
     /// [`write_description`]: crate::feagi_agent_loop::description::write_description
     pub fn open_described<'a>(
         zenoh_config: ZenohConfiguration,
+        agent_uuid: AgentUuidBytes,
         agent_id: impl Into<Option<&'a FeagiAgentIdentifier>>,
         units: &heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT>,
         stimulated_areas: &StimulatedAreas,
@@ -222,7 +272,7 @@ impl Connection {
     ) -> Result<Self, ConnectionError> {
         block_on_thread(async {
             let mut node = Node::open(zenoh_config).await?;
-            match node.register(agent_id.into(), units, stimulated_areas, motor_rate_hz, description).await {
+            match node.register(agent_uuid, agent_id.into(), units, stimulated_areas, motor_rate_hz, description).await {
                 Ok(registered) => Ok(Self::new(node, registered)),
                 Err(error) => {
                     node.disconnect_async().await;
@@ -345,6 +395,8 @@ use crate::test_ports as ports;
 mod tests {
     use super::ports::free_address;
     use super::*;
+    use crate::feagi_agent_loop::registration::test_uuid;
+    use crate::feagi_io_units::{SensorUnit, Unit};
     use core::future::Future;
     use core::pin::pin;
     use core::task::{Context, Waker};
@@ -379,6 +431,52 @@ mod tests {
         assert_eq!(ConnectionError::Worker(ZenohWorkerRequestError::UnexpectedResponse).to_string(), set_up);
         assert_eq!(ConnectionError::NoBrainFound.to_string(), "No FEAGI that accepts bodies was found. Check that the address and port are those for bodies, and that the brain server has finished starting.");
         assert_eq!(ConnectionError::NoReply.to_string(), "FEAGI was found, but did not answer this body. Try again in a moment. If that doesn't help, restart FEAGI.");
+    }
+
+    #[test]
+    fn a_request_that_waits_for_its_reply_is_not_sent_again() {
+        let address = free_address();
+        let mut router = ZenohConfigurationBuilder::new();
+        router.set_ws_server_bind(address);
+        let mut roles = FeagiRoles::new();
+        roles.set_role(FeagiRole::FeagiBrainEmbodimentEndpoint, true);
+        let mut flags = FeagiNodeFlags::new();
+        flags.set_roles(roles);
+        let builder = ZenohWorkerBuilder::new(router.build().expect("settings"), flags);
+        let brain_id = builder.feagi_node_id();
+        let (mut brain, ()) = builder.build_worker(&FeagiStdThreadSpawner, None).expect("the brain");
+        let queries = block_on_thread(brain.declare_queryable(registration_key(brain_id).as_str().to_owned(), 4)).expect("queries");
+        let mut client = ZenohConfigurationBuilder::new();
+        client.set_ws_client_target(address);
+        let mut node = block_on_thread(Node::open(client.build().expect("settings"))).expect("a node");
+
+        let units = heapless::Vec::from_slice(&[CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::Proximity))]).unwrap();
+        let uuid = test_uuid("waits");
+        let stimulated = StimulatedAreas::new();
+        let next_query = || block_on_thread(queries.async_recv()).expect("a query").into_inner().expect("a query");
+
+        block_on_thread(node.ask(uuid, None, &units, &stimulated, None, &[])).expect("asked");
+        let query = next_query();
+        assert_eq!(AgentRegistrationRequest::read(&query.payload()).expect("a request").0.agent_uuid, uuid);
+        {
+            // Given up by the program while the brain still works on it
+            let mut waiting = pin!(node.register(uuid, None, &units, &stimulated, None, &[]));
+            assert!(waiting.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
+        }
+        let refusal = AgentRegistrationReply::Refused(RegistrationRefusal::AgentElsewhere);
+        query.reply(postcard::to_allocvec(&refusal).unwrap()).expect("a reply");
+        drop(query);
+        let outcome = block_on_thread(node.register(uuid, None, &units, &stimulated, None, &[])).err();
+        assert!(matches!(outcome, Some(ConnectionError::Refused(RegistrationRefusal::AgentElsewhere))), "{outcome:?}");
+
+        // The reply ended it, so the next call asks anew: the first query it gets is this one. A brain that drops it ends it
+        block_on_thread(node.ask(uuid, None, &units, &stimulated, Some(5.0), &[])).expect("asked");
+        let query = next_query();
+        assert_eq!(AgentRegistrationRequest::read(&query.payload()).expect("a request").0.motor_rate_hz, Some(5.0));
+        drop(query);
+        assert!(matches!(block_on_thread(node.reply()), Err(ConnectionError::NoReply)));
+        node.disconnect();
+        stop(brain);
     }
 
     #[test]

@@ -59,7 +59,7 @@ fn send_until_counted(brain: &Brain, sends: &Connection, sequence: u32, counted:
 fn a_source_without_a_name_is_an_empty_text_over_rest() {
     let brain = Brain::start_with_genome(sensor_to_motor_genome(BURSTS_PER_SECOND));
     let units = heapless::Vec::from_slice(&[proximity()]).unwrap();
-    let sends = Connection::open(network(brain.zenoh), None, &units, &heapless::Vec::new()).unwrap();
+    let sends = Connection::open(network(brain.zenoh), test_uuid("unnamed"), None, &units, &heapless::Vec::new()).unwrap();
     let expected = json!({ "frame_stats": [stats("", 1)] });
     send_until(&sends, &sensor_frame(&sends, 1, 0, 0), || ask(&brain, INPUT) == expected);
     drop(sends);
@@ -93,12 +93,12 @@ fn programs_see_which_agents_are_there_and_what_they_sent() {
     listens.close();
     wait_for(&brain, LIST, json!(["sends"]));
 
-    // Under the same name again, it takes the place of the first and starts from 0
-    let again = connection(brain.zenoh, "sends", &[proximity()]).unwrap();
+    // The same agent again, after it left, starts from 0
+    sends.close();
+    let again = connection_once_free(brain.zenoh, "sends", &[proximity()]).unwrap();
     assert_eq!(ask(&brain, LIST), json!(["sends"]));
     assert_eq!(ask(&brain, INPUT), json!({ "frame_stats": [] }));
 
-    sends.close();
     again.close();
     wait_for(&brain, LIST, json!([]));
     brain.stop();
@@ -227,9 +227,11 @@ fn the_health_check_counts_the_agents_and_says_when_they_change() {
     assert_eq!(agents_in_health(&brain), (1, there));
 
     // The same units again change nothing, others do
-    let again = connection(brain.zenoh, "sends", &[proximity()]).unwrap();
+    sends.close();
+    let again = connection_once_free(brain.zenoh, "sends", &[proximity()]).unwrap();
     assert_eq!(agents_in_health(&brain), (1, there));
-    let changed = connection(brain.zenoh, "sends", &[count_motor()]).unwrap();
+    again.close();
+    let changed = connection_once_free(brain.zenoh, "sends", &[count_motor()]).unwrap();
     let (connected, other_units) = agents_in_health(&brain);
     assert_eq!(connected, 1);
     assert!(other_units != there && other_units != nobody);
@@ -238,8 +240,6 @@ fn the_health_check_counts_the_agents_and_says_when_they_change() {
 
     second.close();
     wait_for_agents_in_health(&brain, (1, other_units));
-    sends.close();
-    again.close();
     changed.close();
     wait_for_agents_in_health(&brain, (0, nobody));
 

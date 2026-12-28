@@ -464,16 +464,23 @@ pub struct RemoteConnection {
 #[cfg(feature = "remote-runtime")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentIdentity {
+    /// The brain keeps this agent's areas by it. The host makes it once and keeps it. What a run leaves out of its units
+    /// is deleted from the brain, so runs with other units need another one.
+    pub agent_uuid: feagi_core::interop::node::agent_uuid::AgentUuidBytes,
     /// Who made the agent. FEAGI doesn't take it.
     pub manufacturer: String,
     /// Name FEAGI registers this agent under: 1 to 32 characters, without `/`, `*`, `$`, `?` or
-    /// `#`. A second agent with the same name replaces the first.
+    /// `#`. A label for people.
     pub agent_name: String,
     /// Version of the agent. FEAGI doesn't take it.
     pub agent_version: u32,
     /// FEAGI has no token check, so nothing reads it.
     pub auth_token: [u8; 32],
 }
+
+/// Of the command line's own runs, made once
+#[cfg(feature = "remote-runtime")]
+const COMMAND_LINE_UUID: &str = "8f0c2a4e-6d1b-4f7a-9c35-2b8e1d704a93";
 
 #[cfg(feature = "remote-runtime")]
 impl RemoteConnection {
@@ -552,6 +559,8 @@ impl RunConfig {
         // run is never cancelled. Keeps a single assembly path (DRY) so the CLI and the desktop
         // host (ADR-011) cannot diverge.
         let identity = AgentIdentity {
+            agent_uuid: feagi_core::interop::node::agent_uuid::AgentUuidBytes::from_uuid_text(COMMAND_LINE_UUID)
+                .expect("a UUID that was made for this"),
             manufacturer: "feagi-trainer".to_string(),
             agent_name: "trainer-cli".to_string(),
             agent_version: 1,
@@ -646,6 +655,7 @@ impl RunConfig {
         let burst_period = Duration::from_secs_f64(1.0 / connection.burst_frequency_hz);
         let runtime_config = RemoteRuntimeConfig {
             server: connection.server()?,
+            agent_uuid: identity.agent_uuid,
             agent_name: identity.agent_name.clone(),
             units: self.units()?,
             // Dataset runs give none, see `NoAffectReward` below
@@ -1287,6 +1297,7 @@ mod tests {
     #[cfg(feature = "remote-runtime")]
     fn agent_identity() -> AgentIdentity {
         AgentIdentity {
+            agent_uuid: feagi_core::interop::node::agent_uuid::AgentUuidBytes::from_uuid_text(COMMAND_LINE_UUID).expect("a UUID"),
             manufacturer: "feagi-trainer".to_string(),
             agent_name: "feagi-trainer-test".to_string(),
             agent_version: 1,

@@ -211,7 +211,7 @@ fn an_agent_registers_again_when_the_areas_changed() {
         created: Vec::new(),
         stimuli: Stimuli::default(),
     };
-    let mut agent = FeagiAgent::new(network(stand.address), id("robot"), &[count_motor()], SafeStop::LeftToController).unwrap();
+    let mut agent = FeagiAgent::new(network(stand.address), test_uuid("robot"), id("robot"), &[count_motor()], SafeStop::LeftToController).unwrap();
     let events = std::thread::spawn(move || {
         let events: Vec<AgentEvent> = (0..3).map(|_| agent.next_event(LIMIT)).collect();
         agent.disconnect();
@@ -239,7 +239,7 @@ fn an_agent_registers_again_when_the_areas_changed() {
     assert!(
         matches!(
             events[..],
-            [AgentEvent::Connected, AgentEvent::Lost(LostReason::AreasChanged), AgentEvent::Connected]
+            [AgentEvent::Connected { .. }, AgentEvent::Lost(LostReason::AreasChanged), AgentEvent::Connected { .. }]
         ),
         "{events:?}"
     );
@@ -247,14 +247,15 @@ fn an_agent_registers_again_when_the_areas_changed() {
     stand.stop();
 }
 
-/// The program drops the wait during an attempt while the genome manager is busy, on a runtime with one thread. Its
-/// node stays, so only the next attempt says that the one before it was given up
+/// The program drops the wait during an attempt while the genome manager is busy, on a runtime with one thread. The next
+/// call waits for the same reply, so the brain is asked once
 #[test]
-fn a_dropped_attempt_leaves_nothing_behind() {
+fn a_dropped_attempt_waits_for_the_same_reply() {
     let stand = Stand::start(8);
     let address = stand.address;
+    let (dropped, was_dropped) = std::sync::mpsc::channel();
     let program = std::thread::spawn(move || {
-        let mut agent = FeagiAgent::new(network(address), id("impatient"), &[count_motor()], SafeStop::LeftToController).unwrap();
+        let mut agent = FeagiAgent::new(network(address), test_uuid("impatient"), id("impatient"), &[count_motor()], SafeStop::LeftToController).unwrap();
         agent.open_network().expect("the network");
         let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().expect("a runtime");
         runtime.block_on(async {
@@ -262,24 +263,17 @@ fn a_dropped_attempt_leaves_nothing_behind() {
                 let attempt = agent.next_event_async(LIMIT, tokio::time::sleep);
                 assert!(tokio::time::timeout(Duration::from_millis(700), attempt).await.is_err());
             }
+            dropped.send(()).unwrap();
             let event = agent.next_event_async(LIMIT, tokio::time::sleep).await;
             // The brain releases what the agent had, checked below
             agent.disconnect_async().await;
             event
         })
     });
-    let (mut asked, mut released) = (Vec::new(), Vec::new());
-    while asked.len() < 3 || released.len() < 2 {
-        let question = stand.next_question();
-        match question.kind {
-            UnitAreasQuestionKind::Find => asked.push(question.number),
-            UnitAreasQuestionKind::Release => released.push(question.number),
-            kind => panic!("{kind:?}"),
-        }
-    }
-    assert_eq!(released, asked[..2]);
+    let asked = stand.next_of_kind(UnitAreasQuestionKind::Find);
+    was_dropped.recv().expect("two attempts");
     let answer = UnitAreasAnswer {
-        number: asked[2],
+        number: asked,
         kind: UnitAreasAnswerKind::Find,
         areas: Vec::new(),
         stimulated_areas: Vec::new(),
@@ -292,8 +286,9 @@ fn a_dropped_attempt_leaves_nothing_behind() {
     };
     FeagiChannelTransmitter::try_send(&stand.answers, answer).ok().unwrap();
     let event = program.join().unwrap();
-    assert!(matches!(event, AgentEvent::Connected), "{event:?}");
-    assert_eq!(stand.next_of_kind(UnitAreasQuestionKind::Release), asked[2]);
+    assert!(matches!(event, AgentEvent::Connected { .. }), "{event:?}");
+    // And not another question before this one
+    assert_eq!(stand.next_of_kind(UnitAreasQuestionKind::Release), asked);
     stand.stop();
 }
 

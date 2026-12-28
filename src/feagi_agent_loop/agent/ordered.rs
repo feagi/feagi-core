@@ -430,7 +430,7 @@ mod tests {
         // Listens and finds nobody, so no other program is needed
         network.set_ws_server_bind("127.0.0.1:0".parse().unwrap());
         let network = network.build().unwrap();
-        let mut agent = FeagiAgent::new(network, None::<FeagiAgentIdentifier>, &requests, SafeStop::LeftToController).expect("an agent");
+        let mut agent = FeagiAgent::new(network, crate::feagi_agent_loop::registration::test_uuid("one"), None::<FeagiAgentIdentifier>, &requests, SafeStop::LeftToController).expect("an agent");
         agent.set_ordered_motors(capacity(4)).expect("nothing moves");
         agent.open_network().expect("the network");
         agent.node.as_mut().expect("a node").hear(received);

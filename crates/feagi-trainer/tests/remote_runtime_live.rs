@@ -13,6 +13,8 @@ use std::sync::mpsc::{channel, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use feagi_core::feagi_id::feagi_id::FeagiID;
+use feagi_core::interop::node::agent_uuid::AgentUuidBytes;
 use feagi_core::connectome::quantization_levels::FeagiIndexQuantizationLegacy;
 use feagi_core::feagi_basis::parallelism::block_on_thread;
 use feagi_core::feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
@@ -117,6 +119,13 @@ fn stop_brain(mut brain: DesignerBrainServerWorker) {
     brain.join().expect("the brain server did not panic");
 }
 
+/// The same name gives the same agent
+fn uuid_of(name: &str) -> AgentUuidBytes {
+    let mut bytes = [1; 16];
+    bytes.iter_mut().zip(name.bytes()).for_each(|(byte, letter)| *byte = letter);
+    AgentUuidBytes::try_from_id_bytes(bytes).expect("not zeros")
+}
+
 /// The timing a run gives, see `RunConfig::execute_remote_with_data_from`.
 fn connect(address: SocketAddr, units: Vec<CorticalUnitSpawnRequest>) -> Result<RemoteFeagiRuntime, TrainerError> {
     connect_as("trainer-test", address, units, &[])
@@ -131,6 +140,7 @@ fn connect_as(
     let burst_period = Duration::from_secs_f64(1.0 / BURSTS_PER_SECOND);
     RemoteFeagiRuntime::connect_and_register(RemoteRuntimeConfig {
         server: address,
+        agent_uuid: uuid_of(name),
         agent_name: name.to_string(),
         units,
         reward_channels: rewards.to_vec(),
@@ -266,7 +276,7 @@ impl Onlooker {
         network.set_ws_client_target(address);
         let name = FeagiAgentIdentifier::try_new("onlooker").unwrap();
         let units = heapless::Vec::from_slice(&[count_output()]).unwrap();
-        let connection = Connection::open(network.build().unwrap(), &name, &units, &heapless::Vec::new()).unwrap();
+        let connection = Connection::open(network.build().unwrap(), uuid_of(name.as_str()), &name, &units, &heapless::Vec::new()).unwrap();
         let (sender, outputs) = channel();
         thread::spawn(move || {
             let size = connection.registration().areas[0].size;
@@ -877,6 +887,7 @@ fn a_time_series_run_scores_every_hold() {
         burst_frequency_hz: BURSTS_PER_SECOND,
     };
     let identity = AgentIdentity {
+        agent_uuid: uuid_of("trainer-test"),
         manufacturer: "test".to_string(),
         agent_name: "trainer-test".to_string(),
         agent_version: 1,

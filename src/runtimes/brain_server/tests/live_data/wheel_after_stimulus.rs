@@ -139,7 +139,7 @@ fn run(stop_timer: Option<Duration>) {
     let (builder, ids) = connected_builder(BURSTS_PER_SECOND, &units, &[]);
     let genome = GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite());
     let brain = start_brain_with_genome(zenoh, rest, genome);
-    let mut agent = FeagiAgent::new(network(zenoh), id("wheel"), &units, SafeStop::LeftToController).unwrap();
+    let mut agent = FeagiAgent::new(network(zenoh), test_uuid("wheel"), id("wheel"), &units, SafeStop::LeftToController).unwrap();
     if let Some(after) = stop_timer {
         agent.stop_without_brain(after).expect("a stop time");
     }

@@ -28,7 +28,7 @@ fn body_agent(address: SocketAddr) -> FeagiAgent {
 }
 
 fn agent_stopping_after(address: SocketAddr, after: Duration) -> FeagiAgent {
-    let mut agent = FeagiAgent::new(network(address), id("body"), &body(), SafeStop::LeftToController).unwrap();
+    let mut agent = FeagiAgent::new(network(address), test_uuid("body"), id("body"), &body(), SafeStop::LeftToController).unwrap();
     agent.stop_without_brain(after).expect("a stop time");
     agent
 }
@@ -326,7 +326,7 @@ impl Wheel {
 
     /// Connects through `address`, and waits until the wheel turns
     fn drive(&mut self, address: SocketAddr) -> FeagiAgent {
-        let mut agent = FeagiAgent::new(network(address), id("body"), &wheel_body(), SafeStop::LeftToController).unwrap();
+        let mut agent = FeagiAgent::new(network(address), test_uuid("body"), id("body"), &wheel_body(), SafeStop::LeftToController).unwrap();
         self.drive_again(&mut agent);
         agent
     }
@@ -428,7 +428,7 @@ fn a_link_broken_for_longer_than_the_lease_needs_a_new_call() {
     assert!(told[1].1 < Duration::from_millis(10_500), "{told:?}");
     assert!(!agent.may_move() && is_on(&agent).is_none() && speed(&agent).is_none(), "the registration is over");
     relay.mend();
-    while !matches!(wheel.step(&mut agent), AgentEvent::Connected) {
+    while !matches!(wheel.step(&mut agent), AgentEvent::Connected { .. }) {
         assert!(start.elapsed() < LIMIT * 2, "not connected again");
     }
     let start = Instant::now();
@@ -460,7 +460,7 @@ fn a_brain_loaded_during_a_pause_moves_a_body() {
     // Both at once, with a body
     wheel.post("/v1/burst_engine/hold", "null");
     wheel.post("/v1/genome/upload", &wheel.genome);
-    while !matches!(wheel.step(&mut agent), AgentEvent::Connected) {}
+    while !matches!(wheel.step(&mut agent), AgentEvent::Connected { .. }) {}
     wheel.drive_again(&mut agent);
     agent.disconnect();
     wheel.brain.stop();
@@ -474,9 +474,9 @@ fn what_left_gives_way_at_once_to_who_needs_its_sensor_or_name() {
     wheel.drive(address).disconnect();
     for (round, name) in ["another", "another"].into_iter().enumerate() {
         thread::sleep(Duration::from_millis(500));
-        let mut agent = FeagiAgent::new(network(address), id(name), &wheel_body(), SafeStop::LeftToController).unwrap();
+        let mut agent = FeagiAgent::new(network(address), test_uuid(name), id(name), &wheel_body(), SafeStop::LeftToController).unwrap();
         let start = Instant::now();
-        while !matches!(wheel.step(&mut agent), AgentEvent::Connected) {
+        while !matches!(wheel.step(&mut agent), AgentEvent::Connected { .. }) {
             assert!(start.elapsed() < Duration::from_secs(3), "round {round}: not in");
         }
         println!("round {round}: in after {:.1?}", start.elapsed());

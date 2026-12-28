@@ -3,13 +3,15 @@
 #![cfg(feature = "alloc")]
 
 use core::num::{NonZeroU16, NonZeroU32, NonZeroU8};
+use crate::basis::feagi_id::feagi_id::FeagiID;
+use crate::feagi_interop::node::agent_uuid::AgentUuidBytes;
 use crate::feagi_interop::node::feagi_node_id::FeagiNodeID;
 use crate::feagi_io_units::{CorticalUnitSpawnRequest, MotorUnit, PoseSchema, SensorUnit, Unit};
 use crate::feagi_agent_loop::description::Description;
 use crate::feagi_agent_loop::frames::*;
 use crate::feagi_agent_loop::keys::{agent_of_sensor_key, all_sensors_key, motor_key, registration_key, sensor_key, state_key};
 use crate::feagi_agent_loop::registration::*;
-use crate::feagi_agent_loop::registry::{AgentArea, AgentRegistry, AreaDirection, ReceiveError, MAX_AGENTS};
+use crate::feagi_agent_loop::registry::{AgentArea, AgentRegistry, AreaDirection, ReceiveError, RegisterError, MAX_AGENTS};
 
 const SESSION: u32 = 0x0403_0201;
 
@@ -17,9 +19,17 @@ fn node(number: u8) -> FeagiNodeID {
     FeagiNodeID::from_id_bytes([number; 8])
 }
 
+/// Nobody is away
+fn here(_: FeagiNodeID) -> bool {
+    false
+}
+
 fn id(name: &str) -> FeagiAgentIdentifier {
     FeagiAgentIdentifier::try_new(name).unwrap()
 }
+
+/// Of the request with every number as long as it gets, without its description
+const LARGEST_REQUEST_BYTES: usize = 1311;
 
 /// Area 0 is a sensor of 2x3x4 voxels, area 1 a motor, area 2 a sensor of one voxel
 fn registry() -> AgentRegistry<()> {
@@ -30,7 +40,7 @@ fn registry() -> AgentRegistry<()> {
         area(AreaDirection::Motor, [1, 1, 10]),
         area(AreaDirection::Sensor, [1, 1, 1]),
     ];
-    registry.register(Some(id("one")), node(1), NonZeroU32::new(SESSION).unwrap(), areas).unwrap();
+    registry.register(test_uuid("one"), Some(id("one")), node(1), NonZeroU32::new(SESSION).unwrap(), areas, here).unwrap();
     registry
 }
 
@@ -437,23 +447,50 @@ fn a_buffer_that_is_too_short_is_an_error() {
 //region Registry
 
 #[test]
-fn the_same_name_replaces_the_older_agent() {
+fn the_same_uuid_on_the_same_node_replaces_the_older_agent() {
     let mut registry = registry();
     let new_session = NonZeroU32::new(99).unwrap();
-    let replaced = registry.register(Some(id("one")), node(2), new_session, vec![]).unwrap();
+    // Also under another name
+    let replaced = registry.register(test_uuid("one"), Some(id("renamed")), node(1), new_session, vec![], here).unwrap();
+    assert_eq!(replaced.iter().map(|agent| agent.session().get()).collect::<Vec<_>>(), [SESSION]);
+    assert_eq!(registry.agents().len(), 1);
+    assert_eq!(registry
+        .receive(node(1), NOW, 0, &sensor_frame(99, 1, &[]), |_, _, _| {})
+        .map(|(session, header)| (session, header.sequence)), Ok((new_session, 1)));
+}
+
+#[test]
+fn a_name_replaces_nobody() {
+    let mut registry = registry();
+    let replaced = registry.register(test_uuid("two"), Some(id("one")), node(2), NonZeroU32::MIN, vec![], here).unwrap();
+    assert!(replaced.is_empty());
+    assert_eq!(registry.agents().len(), 2);
+}
+
+#[test]
+fn the_same_uuid_from_another_node_is_refused_while_the_first_is_connected() {
+    let mut registry = registry();
+    let session = NonZeroU32::new(99).unwrap();
+    // Whatever it asks for, and under whatever name
+    for areas in [vec![], vec![AgentArea { direction: AreaDirection::Motor, size: [1, 1, 1], link: () }]] {
+        let refused = registry.register(test_uuid("one"), None, node(2), session, areas, here).err();
+        assert_eq!(refused, Some(RegisterError::AgentElsewhere));
+    }
+    assert!(registry.is_elsewhere(test_uuid("one"), node(2), here));
+    assert!(!registry.is_elsewhere(test_uuid("one"), node(1), here));
+    assert_eq!(receive(&mut registry, &sensor_frame(SESSION, 1, &[])), Ok(1));
+    // Away is not connected
+    let replaced = registry.register(test_uuid("one"), None, node(2), session, vec![], |away| away == node(1)).unwrap();
     assert_eq!(replaced.iter().map(|agent| agent.node_id()).collect::<Vec<_>>(), [node(1)]);
     assert_eq!(registry.agents().len(), 1);
     assert_eq!(
-        registry.receive(node(1), NOW, 0, &sensor_frame(SESSION, 1, &[]), |_, _, _| {}),
+        registry.receive(node(1), NOW, 0, &sensor_frame(SESSION, 2, &[]), |_, _, _| {}),
         Err(ReceiveError::NotRegistered)
     );
     assert_eq!(
-        registry.receive(node(2), NOW, 0, &sensor_frame(SESSION, 1, &[]), |_, _, _| {}),
+        registry.receive(node(2), NOW, 0, &sensor_frame(SESSION, 2, &[]), |_, _, _| {}),
         Err(ReceiveError::Refused(FrameError::WrongSession))
     );
-    assert_eq!(registry
-        .receive(node(2), NOW, 0, &sensor_frame(99, 1, &[]), |_, _, _| {})
-        .map(|(session, header)| (session, header.sequence)), Ok((new_session, 1)));
 }
 
 #[test]
@@ -461,10 +498,12 @@ fn the_number_of_agents_is_limited_but_known_ones_can_come_back() {
     let mut registry = AgentRegistry::<()>::default();
     let session = NonZeroU32::MIN;
     for number in 0..MAX_AGENTS {
-        registry.register(Some(id(&number.to_string())), node(number as u8), session, vec![]).unwrap();
+        registry.register(test_uuid(&number.to_string()), None, node(number as u8), session, vec![], here).unwrap();
     }
-    assert!(registry.register(Some(id("one more")), node(200), session, vec![]).is_err());
-    assert_eq!(registry.register(Some(id("7")), node(201), session, vec![]).unwrap().len(), 1);
+    let more = registry.register(test_uuid("one more"), None, node(200), session, vec![], here);
+    assert_eq!(more.err(), Some(RegisterError::TooManyAgents));
+    let back = registry.register(test_uuid("7"), None, node(201), session, vec![], |away| away == node(7));
+    assert_eq!(back.unwrap().len(), 1);
     assert_eq!(registry.agents().len(), MAX_AGENTS);
     assert!(registry.remove_node(node(201)).is_some());
     assert!(registry.remove_node(node(201)).is_none());
@@ -488,11 +527,13 @@ fn the_largest_registration_fits_and_is_read_back() {
         largest = largest.with_channel_size(area, [6, 1, 1024]).unwrap();
     }
     let stimulated = heapless::Vec::from_slice(&[[u8::MAX; 8]; MAX_STIMULATED_AREAS_OF_AGENT]).unwrap();
-    let request = AgentRegistrationRequest::new(id(&"\u{1F980}".repeat(FeagiAgentIdentifier::MAX_LENGTH)), node(255), units(&vec![largest; MAX_UNITS_OF_AGENT]), stimulated);
+    let request = AgentRegistrationRequest::new(AgentUuidBytes::try_from_id_bytes([u8::MAX; 16]).unwrap(), id(&"\u{1F980}".repeat(FeagiAgentIdentifier::MAX_LENGTH)), node(255), units(&vec![largest; MAX_UNITS_OF_AGENT]), stimulated);
     let mut buffer = [0; MAX_REGISTRATION_BYTES];
     let bytes = request.write(&mut buffer).unwrap();
     let (read, rest) = AgentRegistrationRequest::read(bytes).unwrap();
     assert!(rest.is_empty());
+    assert_eq!(bytes.len(), LARGEST_REQUEST_BYTES);
+    assert_eq!(read.agent_uuid, request.agent_uuid);
     assert_eq!(read.units, request.units);
     assert_eq!(read.stimulated_areas, request.stimulated_areas);
     assert_eq!(read.agent_id, request.agent_id);
@@ -515,7 +556,12 @@ fn the_largest_registration_fits_and_is_read_back() {
         stimulated_areas: heapless::Vec::from_slice(&[[u32::MAX; 3]; MAX_STIMULATED_AREAS_OF_AGENT]).unwrap(),
         has_death_signal: true,
         time_ms: u32::MAX,
-        created: Default::default(),
+        created: heapless::Vec::from_slice(&[(u8::MAX, [u8::MAX; 8]); MAX_AREAS_OF_AGENT]).unwrap(),
+        groups: heapless::Vec::from_slice(&[u16::MAX; MAX_UNITS_OF_AGENT]).unwrap(),
+        changed_motors: (0..MAX_UNITS_OF_AGENT as u8).fold(UnitSet::default(), |mut units, unit| {
+            units.insert(unit);
+            units
+        }),
         skipped_kinds: u32::MAX,
     };
     let first = MAX_AREAS_OF_AGENT as u16;
@@ -539,6 +585,29 @@ fn the_largest_registration_fits_and_is_read_back() {
 }
 
 #[test]
+fn a_request_has_the_uuid_right_after_the_version_and_zeros_are_refused_as_such() {
+    let proximity = CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::Proximity));
+    let request = AgentRegistrationRequest::new(test_uuid("one"), None, node(1), units(&[proximity]), StimulatedAreas::new());
+    let mut buffer = [0; MAX_REGISTRATION_BYTES];
+    let length = request.write(&mut buffer).unwrap().len();
+    assert_eq!(buffer[0], 7);
+    assert_eq!(&buffer[1..17], test_uuid("one").get_id_bytes());
+    buffer[1..17].fill(0);
+    assert_eq!(AgentRegistrationRequest::read(&buffer[..length]).err(), Some(RegistrationRefusal::NoAgentUuid));
+}
+
+#[test]
+fn a_set_of_units_holds_every_place() {
+    let mut units = UnitSet::default();
+    assert!(units.is_empty());
+    for unit in [31, 0, 5, 32, u8::MAX] {
+        units.insert(unit);
+    }
+    assert_eq!(units.iter().collect::<Vec<_>>(), [0, 5, 31]);
+    assert!(units.contains(31) && !units.contains(1) && !units.contains(32));
+}
+
+#[test]
 fn a_stimulated_area_is_written_like_a_sensor_and_counts_in_the_longest_frame() {
     let mut registry = AgentRegistry::default();
     let area = |direction| AgentArea {
@@ -547,7 +616,7 @@ fn a_stimulated_area_is_written_like_a_sensor_and_counts_in_the_longest_frame() 
         link: (),
     };
     let areas = vec![area(AreaDirection::Motor), area(AreaDirection::Stimulated)];
-    registry.register(Some(id("one")), node(1), NonZeroU32::new(SESSION).unwrap(), areas).unwrap();
+    registry.register(test_uuid("one"), Some(id("one")), node(1), NonZeroU32::new(SESSION).unwrap(), areas, here).unwrap();
     assert_eq!(receive(&mut registry, &sensor_frame(SESSION, 1, &[(1, &[(0, 0.5)])])), Ok(1));
     assert_eq!(
         receive(&mut registry, &sensor_frame(SESSION, 2, &[(1, &[(1, 0.5)])])),
@@ -566,7 +635,7 @@ fn requests_no_brain_could_accept_are_refused() {
         let mut buffer = [0; MAX_REGISTRATION_BYTES];
         AgentRegistrationRequest::read(request.write(&mut buffer).unwrap()).err()
     };
-    let request = |list: &[CorticalUnitSpawnRequest]| AgentRegistrationRequest::new(id("one"), node(1), units(list), StimulatedAreas::new());
+    let request = |list: &[CorticalUnitSpawnRequest]| AgentRegistrationRequest::new(test_uuid("one"), id("one"), node(1), units(list), StimulatedAreas::new());
     let proximity = CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::Proximity));
     let servo = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::PositionalServo));
 
@@ -589,10 +658,10 @@ fn requests_no_brain_could_accept_are_refused() {
             supported: REGISTRATION_VERSION
         })
     );
-    // The version before pose schemas, whose units are laid out differently
+    // The version before agents had a UUID
     assert_eq!(
         read(AgentRegistrationRequest {
-            version: 5,
+            version: 6,
             ..request(&[proximity])
         }),
         Some(RegistrationRefusal::UnknownVersion {
@@ -630,7 +699,7 @@ fn a_registration_keeps_every_pose_schema() {
         .zip(0..)
         .map(|(schema, group)| pose.with_group(group).with_pose_schema(schema))
         .collect();
-    let request = AgentRegistrationRequest::new(id("one"), node(1), units(&asked), StimulatedAreas::new());
+    let request = AgentRegistrationRequest::new(test_uuid("one"), id("one"), node(1), units(&asked), StimulatedAreas::new());
     let mut buffer = [0; MAX_REGISTRATION_BYTES];
     let (read, rest) = AgentRegistrationRequest::read(request.write(&mut buffer).unwrap()).unwrap();
     assert!(rest.is_empty());
@@ -641,8 +710,8 @@ fn a_registration_keeps_every_pose_schema() {
 fn agents_without_a_name_do_not_replace_each_other() {
     let mut registry = AgentRegistry::<()>::default();
     let session = NonZeroU32::new(SESSION).unwrap();
-    assert!(registry.register(None, node(1), session, Vec::new()).unwrap().is_empty());
-    assert!(registry.register(None, node(2), session, Vec::new()).unwrap().is_empty());
+    assert!(registry.register(test_uuid("first"), None, node(1), session, Vec::new(), here).unwrap().is_empty());
+    assert!(registry.register(test_uuid("second"), None, node(2), session, Vec::new(), here).unwrap().is_empty());
     assert_eq!(registry.agents().len(), 2);
 }
 

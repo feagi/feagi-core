@@ -304,8 +304,10 @@ pub mod pns {
     pub mod registration {
         pub use crate::feagi_agent_loop::registration::{
             check_units, AcceptedRegistration, CorticalIdBytes, FeagiAgentIdentifier, RegisteredArea, RegistrationRefusal, StimulatedAreas,
-            MAX_STIMULATED_AREAS_OF_AGENT, MAX_UNITS_OF_AGENT,
+            UnitSet, MAX_STIMULATED_AREAS_OF_AGENT, MAX_UNITS_OF_AGENT,
         };
+        /// Every agent has one, required to register
+        pub use crate::feagi_interop::node::agent_uuid::{AgentUuidBytes, NotAnAgentUuid, AGENT_UUID_TEXT_LENGTH};
     }
 
     pub mod safe_stop {

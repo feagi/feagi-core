@@ -19,7 +19,8 @@ use crate::feagi_agent_loop::description::{
 use crate::feagi_agent_loop::frames::{FrameError, SENSOR_HEADER_BYTES};
 use crate::feagi_agent_loop::motor_gate::MotorGate;
 use crate::feagi_agent_loop::motor_units::{is_in_steps, moves};
-use crate::feagi_agent_loop::registration::{check_units, FeagiAgentIdentifier, StimulatedAreas, UnitsError, MAX_UNITS_OF_AGENT};
+use crate::feagi_agent_loop::registration::{check_units, FeagiAgentIdentifier, StimulatedAreas, UnitSet, UnitsError, MAX_UNITS_OF_AGENT};
+use crate::feagi_interop::node::agent_uuid::AgentUuidBytes;
 use crate::feagi_agent_loop::safe_stop::SafeStop;
 use core::future::{poll_fn, Future};
 use core::pin::pin;
@@ -48,8 +49,14 @@ const POLL_INTERVAL: Duration = Duration::from_micros(500);
 pub enum AgentEvent {
     /// Nothing happened within the time to wait
     Nothing,
-    /// Registered with a brain
-    Connected,
+    /// Registered with a brain. Motion needs a new permission, see [`FeagiAgent::allow_motion`]
+    Connected {
+        /// The group each unit has in the brain, in the order of the units. It can differ from the one asked for
+        groups: heapless::Vec<u16, MAX_UNITS_OF_AGENT>,
+        /// The motor units that the brain made, resized, took over or completed. Their wiring may now drive other joints
+        /// than before: if there is one, don't allow motion by itself, let a person look first
+        changed_motors: UnitSet,
+    },
     /// Could not register. Is tried again by itself
     NotConnected(ConnectionError),
     /// A burst ran, and the motor values are those after it
@@ -574,6 +581,7 @@ fn merge(older: Option<AgentEvent>, newer: AgentEvent) -> AgentEvent {
 
 pub struct FeagiAgent {
     zenoh_config: ZenohConfiguration,
+    agent_uuid: AgentUuidBytes,
     agent_id: Option<FeagiAgentIdentifier>,
     requests: heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT>,
     state: AgentState,
@@ -595,9 +603,14 @@ pub struct FeagiAgent {
 
 impl FeagiAgent {
     /// Connects to the first brain it finds, the first time [`Self::next_event`] is called. `safe_stop` says who brings the
-    /// body to a safe state when no brain controls it
+    /// body to a safe state when no brain controls it.
+    ///
+    /// The brain keeps this agent's areas and their wiring by `agent_uuid`: make it once, keep it, and run one program per
+    /// UUID. `agent_id` is only a name for people. Give the full list of `units` at once: whatever is left out is deleted
+    /// from the brain, with its wiring. A device that is switched off stays in the list
     pub fn new(
         zenoh_config: ZenohConfiguration,
+        agent_uuid: AgentUuidBytes,
         agent_id: impl Into<Option<FeagiAgentIdentifier>>,
         units: &[CorticalUnitSpawnRequest],
         safe_stop: SafeStop,
@@ -614,6 +627,7 @@ impl FeagiAgent {
         let (slots, motor_slots) = motors::gate_slots(&units);
         Ok(Self {
             zenoh_config,
+            agent_uuid,
             agent_id: agent_id.into(),
             requests,
             state: AgentState::new(units, MotorGate::new(slots), motor_slots, max_bytes, Instant::now()),
@@ -629,9 +643,11 @@ impl FeagiAgent {
 
     /// An agent that only shows poses and miscellaneous outputs, without permission to move. Never connect these values to
     /// anything that moves or switches: for that use [`Self::new`] and [`Self::allow_motion`], which is always false here.
-    /// A pose stays until the brain gives another, see [`Self::changed_channels`]. An `agent_id` of a robot replaces the robot
+    /// A pose stays until the brain gives another, see [`Self::changed_channels`]. Give it a UUID of its own: with that of a
+    /// robot, the robot's areas would be deleted
     pub fn display_only(
         zenoh_config: ZenohConfiguration,
+        agent_uuid: AgentUuidBytes,
         agent_id: impl Into<Option<FeagiAgentIdentifier>>,
         units: &[CorticalUnitSpawnRequest],
     ) -> Result<Self, FeagiAgentError> {
@@ -641,7 +657,7 @@ impl FeagiAgent {
         if let Some(unit) = units.iter().position(|request| !is_shown(request)) {
             return Err(FeagiAgentError::NotForDisplay { unit: u8::try_from(unit).map_err(|_| FeagiAgentError::TooManyUnits)? });
         }
-        let mut agent = Self::new(zenoh_config, agent_id, units, SafeStop::LeftToController)?;
+        let mut agent = Self::new(zenoh_config, agent_uuid, agent_id, units, SafeStop::LeftToController)?;
         agent.state.show_only();
         Ok(agent)
     }
@@ -650,7 +666,7 @@ impl FeagiAgent {
         self.state.link.is_connected()
     }
 
-    /// Ends the wait after [`LostReason::Replaced`]. This agent then replaces the other one
+    /// Ends the wait after [`LostReason::Replaced`]. It is refused as long as the other program is connected
     pub fn connect_again(&mut self) {
         self.state.connect_again(Instant::now());
     }
@@ -728,7 +744,7 @@ impl FeagiAgent {
     }
 
     /// Waits for the next thing to happen, for about as long as `wait`. An attempt to connect can take some
-    /// seconds longer. A slow program waits in it, not in a sleep: commands that wait unread for 0.45 s are dropped.
+    /// seconds longer, and up to a minute while FEAGI changes the brain for this agent. A slow program waits in it, not in a sleep: commands that wait unread for 0.45 s are dropped.
     /// With a servo that reports, report again after a long wait, before you read.
     pub fn next_event(&mut self, wait: Duration) -> AgentEvent {
         let end = Instant::now() + wait;
@@ -755,7 +771,8 @@ impl FeagiAgent {
     /// runtime, such as `tokio::time::sleep`: it gives a future that ends after the time it gets. The agent asks for
     /// one that ends when it has something to do, so a lost brain is noticed during a long `wait` as well.
     ///
-    /// The future may be dropped at any time: no brain frame is lost, and an attempt to connect starts anew.
+    /// The future may be dropped at any time: no brain frame is lost, and the next call goes on waiting for the reply to a
+    /// registration that was sent.
     /// Connecting to the network still blocks, see [`Self::open_network`]
     pub async fn next_event_async<Sleep, Wait>(&mut self, wait: Duration, mut sleep: Sleep) -> AgentEvent
     where
@@ -923,6 +940,7 @@ impl FeagiAgent {
         // Old frames would take the room of the first new ones
         while FeagiChannelReceiver::try_recv_ref(node.brain_frames()).is_ok() {}
         node.register(
+            self.agent_uuid,
             self.agent_id.as_ref(),
             &self.requests,
             &StimulatedAreas::new(),
@@ -935,9 +953,11 @@ impl FeagiAgent {
     fn finish_attempt(&mut self, outcome: Result<Registered, ConnectionError>) -> AgentEvent {
         match outcome {
             Ok(registered) => {
+                let groups = registered.registration.groups.clone();
+                let changed_motors = registered.registration.changed_motors;
                 self.state.registered(registered, Instant::now());
                 self.take_description();
-                AgentEvent::Connected
+                AgentEvent::Connected { groups, changed_motors }
             }
             Err(error) => {
                 // The network itself failed. A new node at the next attempt
@@ -991,6 +1011,9 @@ impl FeagiAgent {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::feagi_agent_loop::registration::{test_uuid, AcceptedRegistration, RegistrationRefusal};
+    use crate::feagi_agent_loop::keys::{brain_frame_keys, sensor_key};
+    use crate::feagi_interop::node::feagi_node_id::FeagiNodeID;
     use core::task::{Context, Waker};
     use crate::basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelTransmitter;
     use crate::basis::parallelism::feagi_channel::base_channels::implementations::alloc_channels::FeagiChannelAllocBuilder;
@@ -1004,7 +1027,7 @@ mod tests {
         network.set_ws_client_target("127.0.0.1:1".parse().unwrap());
         let network = network.build().unwrap();
         let requests = [CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::PositionalServo))];
-        let mut agent = FeagiAgent::new(network, None::<FeagiAgentIdentifier>, &requests, SafeStop::LeftToController).unwrap();
+        let mut agent = FeagiAgent::new(network, test_uuid("one"), None::<FeagiAgentIdentifier>, &requests, SafeStop::LeftToController).unwrap();
         let burst = |is_dead| {
             AgentEvent::Burst(BurstReport {
                 burst: 1,
@@ -1035,7 +1058,7 @@ mod tests {
         network.set_ws_client_target("127.0.0.1:1".parse().unwrap());
         let network = network.build().unwrap();
         let requests = [CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::MidiOutput))];
-        let mut agent = FeagiAgent::new(network, None::<FeagiAgentIdentifier>, &requests, SafeStop::LeftToController).unwrap();
+        let mut agent = FeagiAgent::new(network, test_uuid("one"), None::<FeagiAgentIdentifier>, &requests, SafeStop::LeftToController).unwrap();
         let refused = Some((3, FrameError::WrongVersion));
         let burst = |refused| {
             AgentEvent::Burst(BurstReport {
@@ -1119,13 +1142,46 @@ mod tests {
     }
 
     #[test]
+    fn connected_says_what_the_brain_changed_and_an_agent_elsewhere_is_tried_again() {
+        let mut network = ZenohConfigurationBuilder::new();
+        network.set_ws_server_bind("127.0.0.1:0".parse().unwrap());
+        let requests = [CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::PositionalServo))];
+        let mut agent = FeagiAgent::new(network.build().unwrap(), test_uuid("says"), None, &requests, SafeStop::LeftToController).unwrap();
+        let elsewhere = ConnectionError::Refused(RegistrationRefusal::AgentElsewhere);
+        assert!(matches!(agent.finish_attempt(Err(elsewhere)), AgentEvent::NotConnected(_)));
+        assert!(agent.state.attempt_is_due(Instant::now() + Duration::from_secs(1)));
+
+        let mut changed = UnitSet::default();
+        changed.insert(0);
+        let node = FeagiNodeID::new_random();
+        let registration = AcceptedRegistration {
+            session: core::num::NonZeroU32::MIN,
+            time_ms: 0,
+            areas: Default::default(),
+            stimulated_areas: Default::default(),
+            has_death_signal: false,
+            created: Default::default(),
+            skipped_kinds: 0,
+            groups: heapless::Vec::from_slice(&[3]).unwrap(),
+            changed_motors: changed,
+        };
+        let registered = Registered { sensor_key: sensor_key(node, node), brain_keys: brain_frame_keys(node, node), registration };
+        let event = agent.finish_attempt(Ok(registered));
+        assert!(
+            matches!(&event, AgentEvent::Connected { groups, changed_motors } if groups[..] == [3] && *changed_motors == changed),
+            "{event:?}"
+        );
+        assert!(!agent.may_move());
+    }
+
+    #[test]
     fn after_the_network_ended_the_next_attempt_connects_to_it_again() {
         // Listens and finds nobody, so no other program is needed
         let mut network = ZenohConfigurationBuilder::new();
         network.set_ws_server_bind("127.0.0.1:0".parse().unwrap());
         let id = FeagiAgentIdentifier::try_new("alone").unwrap();
         let requests = [CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::PositionalServo))];
-        let mut agent = FeagiAgent::new(network.build().unwrap(), id, &requests, SafeStop::LeftToController).unwrap();
+        let mut agent = FeagiAgent::new(network.build().unwrap(), test_uuid("one"), id, &requests, SafeStop::LeftToController).unwrap();
         agent.open_network().expect("the network");
         agent.node.as_mut().expect("a node").end_worker();
 
@@ -1152,7 +1208,7 @@ mod tests {
         network.set_ws_client_target("127.0.0.1:1".parse().unwrap()); // Never connected to
         let network = network.build().unwrap();
         let id = FeagiAgentIdentifier::try_new("shapes").unwrap();
-        let mut agent = FeagiAgent::new(network, id, &requests, SafeStop::LeftToController).unwrap();
+        let mut agent = FeagiAgent::new(network, test_uuid("one"), id, &requests, SafeStop::LeftToController).unwrap();
         let Some(ValueShape::Numbers { values, .. }) = agent.sensor_shape(0, 0) else {
             panic!("a sensor has numbers")
         };
@@ -1205,7 +1261,7 @@ mod tests {
     fn sensor_agent(sensor: CorticalUnitSpawnRequest) -> FeagiAgent {
         let mut network = ZenohConfigurationBuilder::new();
         network.set_ws_client_target("127.0.0.1:1".parse().unwrap());
-        FeagiAgent::new(network.build().unwrap(), None::<FeagiAgentIdentifier>, &[sensor], SafeStop::LeftToController).unwrap()
+        FeagiAgent::new(network.build().unwrap(), test_uuid("one"), None::<FeagiAgentIdentifier>, &[sensor], SafeStop::LeftToController).unwrap()
     }
 
     /// The place and strength of what channel 0 of the sensor sends

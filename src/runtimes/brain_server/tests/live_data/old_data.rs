@@ -133,13 +133,15 @@ fn an_old_value_does_not_reach_a_brain_that_was_frozen() {
     let waiting = sensor_frame(&first, 2, sensor, 7);
     signal("-STOP");
     first.send_sensor_frame(&waiting);
+    // Another program of this agent is let in only once the first left
+    first.close();
     std::thread::sleep(Duration::from_secs(1));
     let thawed = id.clone();
     let thaw = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(1));
         Command::new("kill").args(["-CONT", &thawed]).status().expect("kill")
     });
-    let second = connection(address, "frozen", &units);
+    let second = connection_once_free(address, "frozen", &units);
     assert!(thaw.join().expect("no panic").success());
     let second = second.expect("registered again");
     let fired = fired_within(&second, motor, Duration::from_millis(300));

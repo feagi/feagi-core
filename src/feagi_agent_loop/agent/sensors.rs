@@ -629,7 +629,7 @@ mod picture_tests {
     use crate::feagi_agent_loop::connection::Registered;
     use crate::feagi_agent_loop::keys::{brain_frame_keys, sensor_key};
     use crate::feagi_agent_loop::description::{DescriptionRecord, UnitDescription};
-    use crate::feagi_agent_loop::registration::AcceptedRegistration;
+    use crate::feagi_agent_loop::registration::{test_uuid, AcceptedRegistration};
     use crate::feagi_agent_loop::registration::FeagiAgentIdentifier;
     use crate::feagi_agent_loop::safe_stop::SafeStop;
     use crate::feagi_interop::node::feagi_node_id::FeagiNodeID;
@@ -650,7 +650,7 @@ mod picture_tests {
         let mut config = ZenohConfigurationBuilder::new();
         config.set_ws_client_target("127.0.0.1:1".parse().expect("an address"));
         let name = FeagiAgentIdentifier::try_new("test").expect("a name");
-        FeagiAgent::new(config.build().expect("settings"), name, units, SafeStop::LeftToController).expect("an agent")
+        FeagiAgent::new(config.build().expect("settings"), test_uuid("one"), name, units, SafeStop::LeftToController).expect("an agent")
     }
 
     /// The voxels a picture unit would send, as x, y, z and strength
@@ -742,6 +742,8 @@ mod picture_tests {
             stimulated_areas: Default::default(),
             has_death_signal: false,
             created: Default::default(),
+            groups: Default::default(),
+            changed_motors: Default::default(),
             skipped_kinds: 0,
         };
         agent.finish_attempt(Ok(Registered { sensor_key: sensor_key(node, node), brain_keys: brain_frame_keys(node, node), registration }));
@@ -877,6 +879,7 @@ mod picture_tests {
         let name = FeagiAgentIdentifier::try_new("midi").expect("a name");
         FeagiAgent::new(
             config.build().expect("settings"),
+            test_uuid("midi"),
             name,
             &[instrument(0), instrument(1), number],
             SafeStop::LeftToController,

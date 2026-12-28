@@ -75,7 +75,7 @@ fn what_is_shown_ends_with_a_pause() {
     let (zenoh, rest) = (free_address(), free_address());
     let worker = start_brain_that(zenoh, rest, sensor_to_motor_genome(BURSTS_PER_SECOND), true);
     let before = geometry(rest);
-    let mut agent = FeagiAgent::display_only(network(zenoh), id("shows"), &shown()).unwrap();
+    let mut agent = FeagiAgent::display_only(network(zenoh), test_uuid("shows"), id("shows"), &shown()).unwrap();
     assert_nothing_is_read(&agent);
     let areas = connect(&mut agent, rest, &before);
     assert_eq!(agent.read_pose(0, 0), None, "no command yet");
@@ -99,7 +99,7 @@ fn what_is_shown_ends_with_a_pause() {
 #[test]
 fn what_is_shown_ends_with_the_brain_and_is_new_after_it_is_back() {
     let (zenoh, rest) = (free_address(), free_address());
-    let mut agent = FeagiAgent::display_only(network(zenoh), id("shows-again"), &shown()).unwrap();
+    let mut agent = FeagiAgent::display_only(network(zenoh), test_uuid("shows-again"), id("shows-again"), &shown()).unwrap();
     for round in 0..2 {
         let worker = start_brain_that(zenoh, rest, sensor_to_motor_genome(BURSTS_PER_SECOND), true);
         let before = geometry(rest);
@@ -123,7 +123,7 @@ fn an_agent_that_only_shows_takes_nothing_else() {
     let pose = Unit::Motor(MotorUnit::PoseEstimation);
     let refused = |units: &[Unit]| {
         let units: Vec<_> = units.iter().copied().map(CorticalUnitSpawnRequest::new).collect();
-        FeagiAgent::display_only(network(free_address()), id("refused"), &units).err()
+        FeagiAgent::display_only(network(free_address()), test_uuid("refused"), id("refused"), &units).err()
     };
     for actuator in [MotorUnit::RotaryMotor, MotorUnit::PositionalServo, MotorUnit::DigitalGpioOutput] {
         assert!(matches!(refused(&[Unit::Motor(actuator)]), Some(FeagiAgentError::NotForDisplay { unit: 0 })));

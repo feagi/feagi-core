@@ -63,7 +63,7 @@ use crate::feagi_agent_loop::agent::{AgentEvent, BurstReport, FeagiAgent, LostRe
 use crate::feagi_agent_loop::connection::{Connection, ConnectionError};
 use crate::feagi_agent_loop::frames::is_newer;
 use crate::feagi_agent_loop::frames::{read_brain_frame, FrameError, FrameWriter, SensorHeader};
-use crate::feagi_agent_loop::registration::{AgentRegistrationReply, CorticalIdBytes, FeagiAgentIdentifier, RegistrationRefusal, REGISTRATION_VERSION};
+use crate::feagi_agent_loop::registration::{AgentRegistrationReply, CorticalIdBytes, FeagiAgentIdentifier, RegistrationRefusal, test_uuid, REGISTRATION_VERSION};
 use crate::feagi_agent_loop::safe_stop::SafeStop;
 use crate::basis::parallelism::block_on_thread;
 use crate::basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelReceiver;
@@ -168,11 +168,22 @@ fn id(name: &str) -> FeagiAgentIdentifier {
 }
 
 fn new_agent(address: SocketAddr, name: &str) -> FeagiAgent {
-    FeagiAgent::new(network(address), id(name), &[proximity(), count_motor()], SafeStop::LeftToController).unwrap()
+    FeagiAgent::new(network(address), test_uuid(name), id(name), &[proximity(), count_motor()], SafeStop::LeftToController).unwrap()
 }
 
 fn connection(address: SocketAddr, name: &str, units: &[CorticalUnitSpawnRequest]) -> Result<Connection, ConnectionError> {
     stimulating_connection(address, name, units, &[])
+}
+
+/// As [`connection`], once the brain has seen that the other program of this agent left
+fn connection_once_free(address: SocketAddr, name: &str, units: &[CorticalUnitSpawnRequest]) -> Result<Connection, ConnectionError> {
+    let start = Instant::now();
+    loop {
+        match connection(address, name, units) {
+            Err(ConnectionError::Refused(RegistrationRefusal::AgentElsewhere)) if start.elapsed() < LIMIT => {}
+            outcome => return outcome,
+        }
+    }
 }
 
 fn stimulating_connection(
@@ -182,7 +193,7 @@ fn stimulating_connection(
     stimulated: &[CorticalIdBytes],
 ) -> Result<Connection, ConnectionError> {
     let units = heapless::Vec::from_slice(units).unwrap();
-    Connection::open(network(address), &id(name), &units, &heapless::Vec::from_slice(stimulated).unwrap())
+    Connection::open(network(address), test_uuid(name), &id(name), &units, &heapless::Vec::from_slice(stimulated).unwrap())
 }
 
 //endregion
@@ -222,7 +233,7 @@ fn next_burst(agent: &mut FeagiAgent) -> BurstReport {
             // connection, in case the brain was only busy. A brain that is gone makes it connect again
             AgentEvent::Lost(LostReason::Silence) => is_silent = true,
             AgentEvent::Lost(reason) => panic!("lost the brain: {reason:?}"),
-            AgentEvent::Connected if is_silent => panic!("lost the brain: it stayed silent"),
+            AgentEvent::Connected { .. } if is_silent => panic!("lost the brain: it stayed silent"),
             other => assert!(start.elapsed() < LIMIT, "no burst, but {other:?}"),
         }
     }
@@ -463,7 +474,7 @@ fn the_brain_can_stop_and_start() {
     for round in 0..ROUNDS {
         let brain = start_brain(address);
         let start = Instant::now();
-        while !matches!(agent.next_event(LIMIT), AgentEvent::Connected) {
+        while !matches!(agent.next_event(LIMIT), AgentEvent::Connected { .. }) {
             assert!(start.elapsed() < LIMIT, "round {round}: not connected again");
         }
         let connected = start.elapsed();
@@ -848,7 +859,7 @@ fn frames_without_motor_values_have_a_key_of_their_own() {
         }
     }
     agent.disconnect();
-    let mut sensing = FeagiAgent::new(network(address), id("senses"), &[proximity()], SafeStop::LeftToController).unwrap();
+    let mut sensing = FeagiAgent::new(network(address), test_uuid("senses"), id("senses"), &[proximity()], SafeStop::LeftToController).unwrap();
     next_burst(&mut sensing);
     while motors.try_recv_ref().is_ok() {}
     next_burst(&mut sensing);
@@ -898,25 +909,25 @@ fn registrations_that_do_not_fit_are_refused_with_the_reason() {
 
 //endregion
 
-/// The older one is told and stays away, so they don't push each other out forever
+/// So two programs of one agent don't push each other out
 #[test]
-fn a_second_agent_of_the_same_name_takes_over() {
+fn a_second_program_of_an_agent_is_refused_until_the_first_left() {
     let address = free_address();
     let brain = start_brain(address);
     let mut first = new_agent(address, "same");
     next_burst(&mut first);
     let mut second = new_agent(address, "same");
-    next_burst(&mut second);
-    let start = Instant::now();
-    loop {
-        match first.next_event(LIMIT) {
-            AgentEvent::Lost(reason) => break assert_eq!(reason, LostReason::Replaced),
-            _ => assert!(start.elapsed() < LIMIT),
-        }
-    }
-    assert!(matches!(first.next_event(Duration::from_secs(1)), AgentEvent::Nothing));
-    check_values(&mut second, &round_values(0));
+    let refused = second.next_event(LIMIT);
+    assert!(matches!(refused, AgentEvent::NotConnected(ConnectionError::Refused(RegistrationRefusal::AgentElsewhere))), "{refused:?}");
+    check_values(&mut first, &round_values(0));
     first.disconnect();
+    // It asks again by itself
+    let start = Instant::now();
+    while !matches!(second.next_event(LIMIT), AgentEvent::Connected { .. }) {
+        assert!(start.elapsed() < LIMIT, "still refused");
+    }
+    next_burst(&mut second);
+    check_values(&mut second, &round_values(0));
     second.disconnect();
     stop_brain(brain);
 }
@@ -927,7 +938,7 @@ fn two_agents_get_the_same_motor_values() {
     let address = free_address();
     let brain = start_brain(address);
     let mut sensing = new_agent(address, "sensing");
-    let mut watching = FeagiAgent::new(network(address), id("watching"), &[count_motor()], SafeStop::LeftToController).unwrap();
+    let mut watching = FeagiAgent::new(network(address), test_uuid("watching"), id("watching"), &[count_motor()], SafeStop::LeftToController).unwrap();
     next_burst(&mut sensing);
     next_burst(&mut watching);
     let value = &old_core_values()[0];

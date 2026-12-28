@@ -32,14 +32,14 @@ fn each_new_unit_is_sent_and_read_once() {
     // As a brain that was saved to a file and loaded again
     let saved = connected_genome(BURSTS_PER_SECOND, &units, &connections).to_file_bytes().expect("saved");
     let brain = Brain::start_with_genome(GenomeStorageLiteOrFull::from_file_bytes(&saved).expect("loaded"));
-    let mut agent = FeagiAgent::new(network(brain.zenoh), id("new units"), &units, SafeStop::LeftToController).unwrap();
+    let mut agent = FeagiAgent::new(network(brain.zenoh), test_uuid("new units"), id("new units"), &units, SafeStop::LeftToController).unwrap();
     let nothing = |agent: &mut FeagiAgent| {
         for _ in 0..5 {
             next_burst(agent);
             assert!(agent.read_pose(7, 0).is_none() && agent.read_on(8, 0).is_none());
         }
     };
-    assert!(matches!(agent.next_event(LIMIT), AgentEvent::Connected));
+    assert!(matches!(agent.next_event(LIMIT), AgentEvent::Connected { .. }));
     nothing(&mut agent);
 
     let mut picture = [0; 4 * 2 * 3];

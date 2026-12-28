@@ -9,11 +9,13 @@ use feagi::interop::transport::zenoh::zenoh_configuration::{ZenohConfigurationBu
 use feagi::io_units::{CorticalUnitSpawnRequest, MotorUnit, RequestError, SensorUnit, Unit};
 use feagi::pns::agent::{AgentEvent, FeagiAgent, FeagiAgentError};
 use feagi::pns::motor_gate::SpeedLimit;
-use feagi::pns::registration::FeagiAgentIdentifier;
+use feagi::pns::registration::{AgentUuidBytes, FeagiAgentIdentifier};
 use feagi::pns::safe_stop::SafeStop;
 
 const DEFAULT_BRAIN_ADDRESS: &str = "127.0.0.1:7446";
 const DEFAULT_AGENT_NAME: &str = "simple_agent";
+// The brain keeps this agent's areas by it. In your own agent, make your own once and keep it
+const AGENT_UUID: &str = "3d5e8c1a-7b24-4f69-a0d3-95c2e4b718f6";
 const DEPTH: u32 = 100;
 
 // The places of the units in the list the agent is made with
@@ -30,6 +32,8 @@ enum ExampleError {
     Network(#[from] ZenohConfigurationError),
     #[error(transparent)]
     Unit(#[from] RequestError),
+    #[error(transparent)]
+    Uuid(#[from] feagi::pns::registration::NotAnAgentUuid),
     #[error(transparent)]
     Agent(#[from] FeagiAgentError),
 }
@@ -58,6 +62,7 @@ fn run() -> Result<(), ExampleError> {
     ];
     let mut agent = FeagiAgent::new(
         zenoh_config.build()?,
+        AgentUuidBytes::from_uuid_text(AGENT_UUID)?,
         FeagiAgentIdentifier::try_new(&agent_name).map_err(|error| ExampleError::Name(error.to_string()))?,
         &units,
         SafeStop::LeftToController,
@@ -93,7 +98,7 @@ fn run() -> Result<(), ExampleError> {
         let mut just_lost = false;
         match agent.next_event(Duration::from_millis(20)) {
             AgentEvent::Nothing => {}
-            AgentEvent::Connected => {
+            AgentEvent::Connected { .. } => {
                 said_not_connected = false;
                 println!("Connected. Press Enter to let the brain move the servo.");
             }

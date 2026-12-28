@@ -23,7 +23,7 @@ fn drive(motor: CorticalUnitSpawnRequest, fires: impl Fn(u32) -> Vec<(u32, [u32;
     let asked = units;
     let (connected, is_connected) = mpsc::channel();
     let agent = std::thread::spawn(move || {
-        let mut agent = FeagiAgent::new(network(address), id("misses"), &asked, SafeStop::LeftToController).unwrap();
+        let mut agent = FeagiAgent::new(network(address), test_uuid("misses"), id("misses"), &asked, SafeStop::LeftToController).unwrap();
         if has_stop_timer {
             agent.stop_without_brain(Duration::from_millis(450)).expect("a stop time");
         }
@@ -35,7 +35,7 @@ fn drive(motor: CorticalUnitSpawnRequest, fires: impl Fn(u32) -> Vec<(u32, [u32;
             agent.send();
             agent.allow_motion();
             match agent.next_event(Duration::from_millis(10)) {
-                AgentEvent::Connected => connected.send(()).unwrap(),
+                AgentEvent::Connected { .. } => connected.send(()).unwrap(),
                 AgentEvent::Burst(report) => {
                     let value = agent.motor_values(MOTOR, 0).map_or(0.0, |values| values[0]);
                     heard.push((report.burst, agent.may_move(), value));

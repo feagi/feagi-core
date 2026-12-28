@@ -143,7 +143,7 @@ fn an_area_stays_locked_until_the_last_agent_left() {
     let brain = Brain::start();
     let (sensor, motor) = (brain.sensor(), brain.motor());
     let mut both = new_agent(brain.zenoh, "both");
-    let mut watching = FeagiAgent::new(network(brain.zenoh), id("watching"), &[count_motor()], SafeStop::LeftToController).unwrap();
+    let mut watching = FeagiAgent::new(network(brain.zenoh), test_uuid("watching"), id("watching"), &[count_motor()], SafeStop::LeftToController).unwrap();
     next_burst(&mut both);
     next_burst(&mut watching);
     both.disconnect();
@@ -163,12 +163,14 @@ fn a_replaced_agent_only_leaves_what_the_new_one_does_not_use() {
     let (sensor, motor) = (brain.sensor(), brain.motor());
     let mut first = new_agent(brain.zenoh, "same");
     next_burst(&mut first);
-    let mut second = FeagiAgent::new(network(brain.zenoh), id("same"), &[count_motor()], SafeStop::LeftToController).unwrap();
-    next_burst(&mut second);
-    brain.assert_gets_free(&sensor);
-    brain.assert_stays_locked(&motor);
-    // Says nothing about the second one, which is on another node
     first.disconnect();
+    let mut second = FeagiAgent::new(network(brain.zenoh), test_uuid("same"), id("same"), &[count_motor()], SafeStop::LeftToController).unwrap();
+    // Once the brain saw that the first left
+    let start = Instant::now();
+    while !matches!(second.next_event(LIMIT), AgentEvent::Connected { .. }) {
+        assert!(start.elapsed() < LIMIT, "still refused");
+    }
+    brain.assert_gets_free(&sensor);
     brain.assert_stays_locked(&motor);
     second.disconnect();
     brain.assert_gets_free(&motor);
@@ -195,7 +197,7 @@ fn an_agent_too_many_locks_nothing() {
         let mut node = [7; 8];
         node[0] = number as u8;
         let units = heapless::Vec::from_slice(&[unit]).unwrap();
-        let request = AgentRegistrationRequest::new(id(&number.to_string()), FeagiNodeID::from_id_bytes(node), units, StimulatedAreas::new());
+        let request = AgentRegistrationRequest::new(test_uuid(&number.to_string()), id(&number.to_string()), FeagiNodeID::from_id_bytes(node), units, StimulatedAreas::new());
         let mut buffer = [0; 1024];
         let payload = request.write(&mut buffer).unwrap().to_vec();
         let key = registration_key(brain_node).as_str().to_owned();
@@ -288,7 +290,7 @@ fn wait_until_refused(agent: &mut FeagiAgent) {
 /// Without doing anything for it
 fn wait_until_connected(agent: &mut FeagiAgent) {
     let start = Instant::now();
-    while !matches!(agent.next_event(LIMIT), AgentEvent::Connected) {
+    while !matches!(agent.next_event(LIMIT), AgentEvent::Connected { .. }) {
         assert!(start.elapsed() < LIMIT, "still refused");
     }
     next_burst(agent);
@@ -319,23 +321,6 @@ fn the_second_program_gets_the_sensor_once_the_link_of_the_first_broke() {
     relay.cut();
     wait_until_connected(&mut second);
     first.disconnect();
-    second.disconnect();
-    brain.stop();
-}
-
-#[test]
-fn the_second_program_gets_the_sensor_once_the_first_was_replaced_without_it() {
-    let brain = Brain::start();
-    let mut first = new_agent(brain.zenoh, "first");
-    next_burst(&mut first);
-    let mut second = new_agent(brain.zenoh, "second");
-    wait_until_refused(&mut second);
-    let mut without_sensor = FeagiAgent::new(network(brain.zenoh), id("first"), &[count_motor()], SafeStop::LeftToController).unwrap();
-    next_burst(&mut without_sensor);
-    wait_until_connected(&mut second);
-    next_burst(&mut without_sensor);
-    first.disconnect();
-    without_sensor.disconnect();
     second.disconnect();
     brain.stop();
 }

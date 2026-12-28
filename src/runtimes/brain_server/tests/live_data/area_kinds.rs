@@ -223,7 +223,7 @@ fn sensors_of_changes_give_each_change_once() {
 
     // One program sends the sensors, another reads what fires behind them
     let watch = connection(zenoh, "watch", &units[3..]).expect("accepted");
-    let mut agent = FeagiAgent::new(network(zenoh), id("changes"), &sensors, SafeStop::LeftToController).unwrap();
+    let mut agent = FeagiAgent::new(network(zenoh), test_uuid("changes"), id("changes"), &sensors, SafeStop::LeftToController).unwrap();
     next_burst(&mut agent);
     // The places that fired behind a sensor, once for each burst in which some did
     let once = |agent: &mut FeagiAgent, sensor: usize, channel: u16, value: f32| {

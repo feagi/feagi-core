@@ -39,7 +39,7 @@ fn a_wheel_a_servo_and_a_muscle_across_a_reset() {
     let (builder, ids) = connected_builder(BURSTS_PER_SECOND, &units(), &[(0, 1), (2, 3), (6, 7)]);
     let genome = GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite());
     let brain = start_brain_with_genome(zenoh, rest, genome);
-    let mut agent = FeagiAgent::new(network(zenoh), id("reset"), &units(), SafeStop::LeftToController).unwrap();
+    let mut agent = FeagiAgent::new(network(zenoh), test_uuid("reset"), id("reset"), &units(), SafeStop::LeftToController).unwrap();
     allowed_burst(&mut agent);
     agent.set_start_position(SERVO_UNIT, 0, 0.5).unwrap();
     for _ in 0..30 {

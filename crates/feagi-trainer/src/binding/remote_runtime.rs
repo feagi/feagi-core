@@ -8,6 +8,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use feagi_core::genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use feagi_core::interop::node::agent_uuid::AgentUuidBytes;
 use feagi_core::interop::transport::zenoh::zenoh_configuration::{ZenohConfiguration, ZenohConfigurationBuilder};
 use feagi_core::io_units::CorticalUnitSpawnRequest;
 use feagi_core::pns::connection::{Connection, ConnectionError};
@@ -59,7 +60,9 @@ const REGISTRATION_RETRY_PAUSE: Duration = Duration::from_millis(100);
 pub struct RemoteRuntimeConfig {
     /// Where FEAGI's WebSocket server listens.
     pub server: SocketAddr,
-    /// Name this agent registers with. A second agent with the same name replaces the first.
+    /// The brain keeps this agent's areas by it. Made once and kept, one running program per UUID.
+    pub agent_uuid: AgentUuidBytes,
+    /// Name this agent registers with, a label for people.
     pub agent_name: String,
     /// Every sensor and motor unit the run uses. See [`run_units`](crate::binding::run_units).
     pub units: Vec<CorticalUnitSpawnRequest>,
@@ -407,7 +410,7 @@ impl RemoteFeagiRuntime {
 
         let deadline = Instant::now() + config.registration_timeout;
         let connection = loop {
-            match Connection::open(network(config.server)?, &agent, &units, &rewards.areas) {
+            match Connection::open(network(config.server)?, config.agent_uuid, &agent, &units, &rewards.areas) {
                 Ok(connection) => break connection,
                 Err(error) if is_worth_another_try(&error) && Instant::now() < deadline => {
                     sleep(REGISTRATION_RETRY_PAUSE);
@@ -786,6 +789,8 @@ mod tests {
                 time_ms: 0,
                 created: Default::default(),
                 skipped_kinds: 0,
+                groups: Default::default(),
+                changed_motors: Default::default(),
             },
         }
     }

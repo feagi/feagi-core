@@ -853,7 +853,7 @@ pub(super) mod tests {
     use crate::feagi_agent_loop::connection::Registered;
     use crate::feagi_agent_loop::frames::{place_of, BrainHeader, BrainState, FrameWriter, SensorNote};
     use crate::feagi_agent_loop::keys::{brain_frame_keys, sensor_key};
-    use crate::feagi_agent_loop::registration::{AcceptedRegistration, FeagiAgentIdentifier, RegisteredArea};
+    use crate::feagi_agent_loop::registration::{test_uuid, AcceptedRegistration, FeagiAgentIdentifier, RegisteredArea};
     use crate::feagi_agent_loop::safe_stop::SafeStop;
     use core::net::{Ipv4Addr, SocketAddr};
     use core::time::Duration;
@@ -873,6 +873,7 @@ pub(super) mod tests {
         network.set_ws_server_bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)));
         FeagiAgent::new(
             network.build().unwrap(),
+            test_uuid("one"),
             None::<FeagiAgentIdentifier>,
             &[request],
             SafeStop::LeftToController,
@@ -890,6 +891,8 @@ pub(super) mod tests {
             stimulated_areas: Default::default(),
             has_death_signal: false,
             created: Default::default(),
+            groups: Default::default(),
+            changed_motors: Default::default(),
         };
         let registered = Registered {
             sensor_key: sensor_key(node, node),
@@ -1023,7 +1026,7 @@ pub(super) mod tests {
         let mut network = ZenohConfigurationBuilder::new();
         network.set_ws_server_bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)));
         let network = network.build().unwrap();
-        let mut agent = FeagiAgent::new(network, None::<FeagiAgentIdentifier>, &requests, SafeStop::LeftToController).unwrap();
+        let mut agent = FeagiAgent::new(network, test_uuid("one"), None::<FeagiAgentIdentifier>, &requests, SafeStop::LeftToController).unwrap();
         register_instruments(&mut agent, &requests);
         (agent, layouts)
     }
@@ -1050,6 +1053,8 @@ pub(super) mod tests {
             stimulated_areas: Default::default(),
             has_death_signal: false,
             created: Default::default(),
+            groups: Default::default(),
+            changed_motors: Default::default(),
         };
         let registered = Registered {
             sensor_key: sensor_key(node, node),

@@ -47,7 +47,7 @@ fn start_brain_of_the_body(zenoh: SocketAddr) -> DesignerBrainServerWorker {
 impl Body {
     fn new() -> Self {
         let brain = Brain::start_with_genome(connected_genome(BURSTS_PER_SECOND, &units(), &[(0, TARGET_AREA), (1, STEP_AREA)]));
-        let mut agent = FeagiAgent::new(network(brain.zenoh), id("limits"), &units(), SafeStop::LeftToController).unwrap();
+        let mut agent = FeagiAgent::new(network(brain.zenoh), test_uuid("limits"), id("limits"), &units(), SafeStop::LeftToController).unwrap();
         allowed_burst(&mut agent);
         Self { brain, agent }
     }
@@ -140,7 +140,7 @@ fn a_stuck_joint_is_held_until_its_position_is_reported_again() {
 fn nothing_old_comes_back_after_a_lost_link() {
     let zenoh = free_address();
     let brain = start_brain_of_the_body(zenoh);
-    let mut agent = FeagiAgent::new(network(zenoh), id("limits"), &units(), SafeStop::LeftToController).unwrap();
+    let mut agent = FeagiAgent::new(network(zenoh), test_uuid("limits"), id("limits"), &units(), SafeStop::LeftToController).unwrap();
     allowed_burst(&mut agent);
     agent.set_start_position(SERVO_UNIT, 0, 0.5).unwrap();
     assert!(drive(&mut agent, TARGET, 0, 3).last().copied().flatten().is_some());
@@ -154,7 +154,7 @@ fn nothing_old_comes_back_after_a_lost_link() {
 
     let brain = start_brain_of_the_body(zenoh);
     let start = Instant::now();
-    while !matches!(agent.next_event(LIMIT), AgentEvent::Connected) {
+    while !matches!(agent.next_event(LIMIT), AgentEvent::Connected { .. }) {
         assert!(start.elapsed() < LIMIT, "the agent does not come back");
     }
     allowed_burst(&mut agent);
@@ -176,7 +176,7 @@ fn a_pointer_moves_from_its_reported_position_only_once_a_brain_commands_it() {
             .expect("a pointer has an area 0"),
     ];
     let brain = Brain::start_with_genome(connected_genome(BURSTS_PER_SECOND, &units, &[(0, 1)]));
-    let mut agent = FeagiAgent::new(network(brain.zenoh), id("pointer"), &units, SafeStop::LeftToController).unwrap();
+    let mut agent = FeagiAgent::new(network(brain.zenoh), test_uuid("pointer"), id("pointer"), &units, SafeStop::LeftToController).unwrap();
     allowed_burst(&mut agent);
     // After the connect, which clears every position
     for axis in 0..3 {

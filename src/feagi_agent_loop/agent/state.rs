@@ -391,7 +391,7 @@ impl Confirmation {
                 }
                 self.bursts_waited += 1;
             }
-            AgentEvent::Connected => self.bursts_waited = SEND_AGAIN_AFTER_BURSTS,
+            AgentEvent::Connected { .. } => self.bursts_waited = SEND_AGAIN_AFTER_BURSTS,
             AgentEvent::Lost(reason) => return ControlFlow::Break(Outcome::Lost(reason)),
             AgentEvent::Nothing | AgentEvent::NotConnected(_) | AgentEvent::Paused => {}
         }
@@ -412,7 +412,7 @@ mod tests {
     use crate::feagi_io_units::{Joint, SpectrumColumn};
     use crate::feagi_agent_loop::frames::{place_of, BrainHeader, BrainState, FrameWriter, SensorNote};
     use crate::feagi_agent_loop::keys::{brain_frame_keys, sensor_key};
-    use crate::feagi_agent_loop::registration::{AcceptedRegistration, RegisteredArea};
+    use crate::feagi_agent_loop::registration::{test_uuid, AcceptedRegistration, RegisteredArea};
     use crate::feagi_interop::node::feagi_node_id::FeagiNodeID;
     use crate::feagi_io_units::{CorticalUnitSpawnRequest, Frames, MotorUnit, Unit};
     use crate::feagi_agent_loop::motor_gate::{MotorGateError, SpeedLimit};
@@ -442,7 +442,7 @@ mod tests {
             assert_eq!(confirmation.take(burst(None)), ControlFlow::Continue(true), "round {round}");
         }
         assert_eq!(confirmation.take(AgentEvent::Nothing), ControlFlow::Continue(false));
-        assert_eq!(confirmation.take(AgentEvent::Connected), ControlFlow::Continue(true));
+        assert_eq!(confirmation.take(AgentEvent::Connected { groups: Default::default(), changed_motors: Default::default() }), ControlFlow::Continue(true));
         assert!(matches!(confirmation.take(burst(Some(8))), ControlFlow::Break(Outcome::Used(_))));
         let mut refused = Confirmation::new(Some(7));
         let report = BurstReport {
@@ -539,6 +539,8 @@ mod tests {
                 stimulated_areas: Default::default(),
                 has_death_signal: false,
                 created: Default::default(),
+                groups: Default::default(),
+                changed_motors: Default::default(),
             };
             let node = FeagiNodeID::new_random();
             let (sensor_key, brain_keys) = (sensor_key(node, node), brain_frame_keys(node, node));
@@ -646,6 +648,14 @@ mod tests {
 
     /// Spatial places are 0 to 1 and angles -1 to 1, from depth 0 down, as the pointer coder reads them
     #[test]
+    fn every_accepted_registration_takes_away_the_permission_to_move() {
+        let mut moving = Moving::new(10);
+        assert!(moving.state.may_move(moving.now));
+        moving.register();
+        assert!(!moving.state.may_move(moving.now));
+    }
+
+    #[test]
     fn a_pointer_waits_for_a_command_and_moves_from_the_reported_position_to_the_decoded_one() {
         let mut agent = pointers();
         for (unit, lowest) in LOWEST.into_iter().enumerate() {
@@ -726,7 +736,7 @@ mod tests {
         network.set_ws_client_target("127.0.0.1:1".parse().unwrap()); // Never connected to
         let requests = [CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::PositionalServo))];
         let id = FeagiAgentIdentifier::try_new("calls").unwrap();
-        let mut agent = FeagiAgent::new(network.build().unwrap(), id, &requests, SafeStop::LeftToController).unwrap();
+        let mut agent = FeagiAgent::new(network.build().unwrap(), test_uuid("state"), id, &requests, SafeStop::LeftToController).unwrap();
         core::mem::swap(&mut agent.state, &mut moving.state);
         let result = call(&mut agent);
         core::mem::swap(&mut agent.state, &mut moving.state);

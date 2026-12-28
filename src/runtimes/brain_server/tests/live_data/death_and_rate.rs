@@ -143,7 +143,7 @@ fn a_motor_rate_above_the_burst_rate_or_of_zero_is_refused() {
     let address = free_address();
     let brain = start_brain(address);
     let units = heapless::Vec::from_slice(&[count_motor()]).unwrap();
-    let open = |rate: f64| Connection::open_with_motor_rate(network(address), &id("rate"), &units, &heapless::Vec::new(), Some(rate as f32));
+    let open = |rate: f64| Connection::open_with_motor_rate(network(address), test_uuid("rate"), &id("rate"), &units, &heapless::Vec::new(), Some(rate as f32));
     for rate in [BURSTS_PER_SECOND * 2.0, 0.0, -1.0, f64::NAN] {
         let refused = matches!(open(rate), Err(ConnectionError::Refused(RegistrationRefusal::MotorRateRefused)));
         assert!(refused, "{rate}");
@@ -215,7 +215,7 @@ fn an_agent_that_loses_the_data_frame_with_a_death_hears_of_it_once() {
     let stand = Stand::start(4);
     let address = stand.address;
     let agent = std::thread::spawn(move || {
-        let mut agent = FeagiAgent::new(network(address), id("mortal"), &[count_motor()], SafeStop::LeftToController).unwrap();
+        let mut agent = FeagiAgent::new(network(address), test_uuid("mortal"), id("mortal"), &[count_motor()], SafeStop::LeftToController).unwrap();
         next_burst(&mut agent);
         agent
     });
@@ -285,7 +285,7 @@ fn a_death_in_a_burst_without_areas_is_said_with_the_next_ones() {
     let address = stand.address;
     let agent = std::thread::spawn(move || {
         let asked = heapless::Vec::from_slice(&[count_motor()]).unwrap();
-        Connection::open_with_motor_rate(network(address), &id("slow"), &asked, &heapless::Vec::new(), Some(5.0)).expect("registered")
+        Connection::open_with_motor_rate(network(address), test_uuid("slow"), &id("slow"), &asked, &heapless::Vec::new(), Some(5.0)).expect("registered")
     });
     stand.answer_with_death(&units, 30.0, Some(DEATH_IN_ENGINE));
     let link = agent.join().expect("the agent");

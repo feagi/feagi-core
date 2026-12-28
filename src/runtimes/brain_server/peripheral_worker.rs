@@ -22,10 +22,10 @@ use crate::feagi_agent_loop::motor_units::{is_in_steps, moves};
 use crate::feagi_agent_loop::keys::{agent_of_sensor_key, all_sensors_key, motor_key, registration_key, state_key};
 use crate::feagi_agent_loop::registration::{
     FeagiAgentIdentifier,
-    AcceptedRegistration, AgentRegistrationReply, AgentRegistrationRequest, RegisteredArea, RegistrationRefusal, SizeConflict, SizeConflicts,
+    AcceptedRegistration, AgentRegistrationReply, AgentRegistrationRequest, RegisteredArea, RegistrationRefusal, SizeConflict, SizeConflicts, UnitSet,
     MAX_REGISTRATION_BYTES, MAX_VOXELS_OF_AGENT,
 };
-use crate::feagi_agent_loop::registry::{AgentArea, AgentRegistry, AreaDirection, RegisteredAgent, MAX_AGENTS};
+use crate::feagi_agent_loop::registry::{AgentArea, AgentRegistry, AreaDirection, RegisterError, RegisteredAgent, MAX_AGENTS};
 use crate::basis::feagi_id::feagi_id::FeagiID;
 use crate::basis::feagi_info;
 use crate::basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiCategoryResponder, FeagiRequestCategory};
@@ -503,9 +503,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
 
     /// What is away gives way at once to a newcomer that needs its sensor or its place
     fn make_way(&mut self, request: &AgentRegistrationRequest, areas: &[AgentArea<AreaLink<FIQ>>]) {
-        let is_replaced = |agent: &&RegisteredAgent<AreaLink<FIQ>>| {
-            (request.agent_id.is_some() && agent.id() == request.agent_id.as_ref()) || agent.node_id() == request.agent_node_id
-        };
+        let is_replaced = |agent: &&RegisteredAgent<AreaLink<FIQ>>| agent.uuid() == request.agent_uuid || agent.node_id() == request.agent_node_id;
         let uses_one = |agent: &RegisteredAgent<AreaLink<FIQ>>| {
             let mut sensors = agent.areas().iter().filter(|used| used.direction == AreaDirection::Sensor);
             sensors.any(|used| areas.iter().any(|new| new.direction == AreaDirection::Sensor && new.link.engine_index == used.link.engine_index))
@@ -668,8 +666,13 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 .waiting_registrations
                 .extract_if(.., |waiting| waiting.request.agent_node_id == request.agent_node_id);
             self.ended_sessions.extend(given_up.map(|waiting| waiting.session));
-            let is_replaced =
-                |agent: &&RegisteredAgent<AreaLink<FIQ>>| (request.agent_id.is_some() && agent.id() == request.agent_id.as_ref()) || agent.node_id() == request.agent_node_id;
+            // Refused before anything is made for it
+            let is_away = |node| self.away.iter().any(|(away, _)| *away == node);
+            if self.agents.is_elsewhere(request.agent_uuid, request.agent_node_id, is_away) {
+                reply(&query, &AgentRegistrationReply::Refused(RegistrationRefusal::AgentElsewhere));
+                continue;
+            }
+            let is_replaced = |agent: &&RegisteredAgent<AreaLink<FIQ>>| agent.uuid() == request.agent_uuid || agent.node_id() == request.agent_node_id;
             // What is away stands in nobody's way
             let others = self.agents.agents().iter().filter(|agent| !is_replaced(agent) && !self.is_away(agent));
             let other_agents: Vec<u32> = others.map(|agent| agent.session().get()).collect();
@@ -875,6 +878,14 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
         let stimulated_links = stimulated.into_iter().map(stimulated_link);
         // Framed like a motor area. Its number comes after all others
         let has_death_signal = death_signal.is_some();
+        // Units are found by the group they ask for, and only made ones change, until the whole difference is applied
+        let groups = request.units.iter().map(|unit| unit.group()).collect();
+        let mut changed_motors = UnitSet::default();
+        for (place, _) in &made_places {
+            if let Some(area) = found.get(usize::from(*place)).filter(|area| matches!(area.unit_area.role(), UnitAreaRole::Motor { .. })) {
+                changed_motors.insert(area.unit);
+            }
+        }
         let death_link = death_signal.map(|area| AgentArea {
             direction: AreaDirection::Motor,
             ..stimulated_link(area)
@@ -912,9 +923,16 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
         };
         let kept_name = kept.name.clone();
         self.make_way(&request, &links);
-        let Ok(replaced) = self.agents.register(request.agent_id, request.agent_node_id, session, links) else {
-            self.ended_sessions.push(session);
-            return Err(RegistrationRefusal::TooManyAgents);
+        let is_away = |node| self.away.iter().any(|(away, _)| *away == node);
+        let replaced = match self.agents.register(request.agent_uuid, request.agent_id, request.agent_node_id, session, links, is_away) {
+            Ok(replaced) => replaced,
+            Err(error) => {
+                self.ended_sessions.push(session);
+                return Err(match error {
+                    RegisterError::TooManyAgents => RegistrationRefusal::TooManyAgents,
+                    RegisterError::AgentElsewhere => RegistrationRefusal::AgentElsewhere,
+                });
+            }
         };
         for agent in &replaced {
             self.send_last_frame(agent, BrainState::Replaced);
@@ -952,6 +970,8 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             }
         }
         Ok(AcceptedRegistration {
+            groups,
+            changed_motors,
             created,
             session,
             time_ms: self.now_ms(),
@@ -965,7 +985,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
     /// The first sensor that another agent gives values to. One this registration replaces is not another
     fn find_sensor_in_use(&self, request: &AgentRegistrationRequest, found: &[FoundUnitArea<FIQ>]) -> Option<RegistrationRefusal> {
         let is_other = |agent: &&RegisteredAgent<AreaLink<FIQ>>| {
-            (request.agent_id.is_none() || agent.id() != request.agent_id.as_ref()) && agent.node_id() != request.agent_node_id && !self.is_away(agent)
+            agent.uuid() != request.agent_uuid && agent.node_id() != request.agent_node_id && !self.is_away(agent)
         };
         found
             .iter()

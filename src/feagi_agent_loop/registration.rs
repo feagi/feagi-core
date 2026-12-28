@@ -3,18 +3,21 @@
 use crate::feagi_agent_loop::description::ReadDescriptionError;
 use crate::feagi_agent_loop::frames::areas_bytes;
 use core::num::NonZeroU32;
+use crate::feagi_interop::node::agent_uuid::AgentUuidBytes;
 use crate::feagi_interop::node::feagi_node_id::FeagiNodeID;
 pub use crate::feagi_interop::registration::{FeagiAgentIdentifier, FeagiAgentIdentifierError};
 use crate::feagi_io_units::{CorticalUnitSpawnRequest, CreationFailure, RequestError, MAX_AREAS};
 use serde::{Deserialize, Serialize};
 
 /// Changes with the request and the reply, apart from the version of the frames. Lower ones were in use before
-pub const REGISTRATION_VERSION: u8 = 6;
+pub const REGISTRATION_VERSION: u8 = 7;
 
 pub const MAX_UNITS_OF_AGENT: usize = 32;
 pub const MAX_AREAS_OF_AGENT: usize = 96;
 /// A set of areas of an agent holds all of them
 const _: () = assert!(MAX_AREAS_OF_AGENT <= crate::feagi_agent_loop::frames::AreaSet::NUMBERS as usize);
+/// And a [`UnitSet`] all of its units
+const _: () = assert!(MAX_UNITS_OF_AGENT <= u32::BITS as usize);
 
 /// How many areas an agent can stimulate besides the ones of its units
 pub const MAX_STIMULATED_AREAS_OF_AGENT: usize = 16;
@@ -36,7 +39,7 @@ pub const MAX_REGISTRATION_BYTES: usize = 6 * 1024;
 const _: () = assert!(MAX_REGISTRATION_BYTES > MAX_AREAS_OF_AGENT * (2 + 8 + 2 * 3 * 5) + 16);
 
 const _: () =
-    assert!(MAX_REGISTRATION_BYTES > MAX_UNITS_OF_AGENT * (MAX_AREAS * 16 + 26) + MAX_STIMULATED_AREAS_OF_AGENT * size_of::<CorticalIdBytes>() + FeagiAgentIdentifier::MAX_BYTES + 48);
+    assert!(MAX_REGISTRATION_BYTES > MAX_UNITS_OF_AGENT * (MAX_AREAS * 16 + 26) + MAX_STIMULATED_AREAS_OF_AGENT * size_of::<CorticalIdBytes>() + FeagiAgentIdentifier::MAX_BYTES + 64);
 
 /// The ID of a cortical area, as the brain writes it
 pub type CorticalIdBytes = [u8; 8];
@@ -48,7 +51,9 @@ pub type StimulatedAreas = heapless::Vec<CorticalIdBytes, MAX_STIMULATED_AREAS_O
 pub struct AgentRegistrationRequest {
     /// Stays the first field in every version
     pub version: u8,
-    /// None for an agent without a name
+    /// What the brain keeps for this agent is found by this. Stays the second field, so that zeros can be told apart
+    pub agent_uuid: AgentUuidBytes,
+    /// A label for people. None for an agent without a name
     pub agent_id: Option<FeagiAgentIdentifier>,
     pub agent_node_id: FeagiNodeID,
     pub units: heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT>,
@@ -62,6 +67,7 @@ pub struct AgentRegistrationRequest {
 
 impl AgentRegistrationRequest {
     pub fn new(
+        agent_uuid: AgentUuidBytes,
         agent_id: impl Into<Option<FeagiAgentIdentifier>>,
         agent_node_id: FeagiNodeID,
         units: heapless::Vec<CorticalUnitSpawnRequest, MAX_UNITS_OF_AGENT>,
@@ -69,6 +75,7 @@ impl AgentRegistrationRequest {
     ) -> Self {
         Self {
             version: REGISTRATION_VERSION,
+            agent_uuid,
             agent_id: agent_id.into(),
             agent_node_id,
             units,
@@ -88,6 +95,10 @@ impl AgentRegistrationRequest {
                 })
             }
             None => return Err(RegistrationRefusal::Unreadable),
+        }
+        // Zeros are no UUID, so the request couldn't even be read
+        if bytes.get(1..17) == Some(&[0; 16][..]) {
+            return Err(RegistrationRefusal::NoAgentUuid);
         }
         let (request, description) = postcard::take_from_bytes::<Self>(bytes).map_err(|_| RegistrationRefusal::Unreadable)?;
         // How fast is too fast only the brain knows
@@ -163,6 +174,29 @@ pub struct RegisteredArea {
     pub size: [u32; 3],
 }
 
+/// Units of an agent, by their places in its list
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnitSet(u32);
+
+impl UnitSet {
+    /// A place that no unit can have is left out
+    pub fn insert(&mut self, unit: u8) {
+        self.0 |= 1u32.checked_shl(unit.into()).unwrap_or(0);
+    }
+
+    pub fn contains(&self, unit: u8) -> bool {
+        self.0 & 1u32.checked_shl(unit.into()).unwrap_or(0) != 0
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0 == 0
+    }
+
+    pub fn iter(self) -> impl Iterator<Item = u8> {
+        (0..u32::BITS as u8).filter(move |unit| self.contains(*unit))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AcceptedRegistration {
     /// In every frame of this registration
@@ -178,6 +212,11 @@ pub struct AcceptedRegistration {
     pub created: heapless::Vec<(u8, CorticalIdBytes), MAX_AREAS_OF_AGENT>,
     /// The parts of the description the brain doesn't know and left out, a bit for the number of each kind
     pub skipped_kinds: u32,
+    /// The group each unit has in the brain, in the order of the request. It can differ from the one asked for
+    pub groups: heapless::Vec<u16, MAX_UNITS_OF_AGENT>,
+    /// The motor units that the brain made, resized, took over or completed for this registration. Their wiring may now
+    /// drive other joints than before, so a person should look before motion is allowed
+    pub changed_motors: UnitSet,
 }
 
 impl AcceptedRegistration {
@@ -262,6 +301,11 @@ pub enum RegistrationRefusal {
     MotorRateRefused,
     #[error("The brain has no room for another agent")]
     TooManyAgents,
+    #[error("This agent's UUID is all zeros. Make a UUID once and give it to this agent")]
+    NoAgentUuid,
+    /// Also for a while after the agent crashed, so asking again helps
+    #[error("This agent is still connected from somewhere else. Stop the other program, or wait a moment if it just ended")]
+    AgentElsewhere,
     #[error("The units have too many areas")]
     TooManyAreas,
     #[error("The areas have too many voxels")]
@@ -287,4 +331,13 @@ pub enum RegistrationRefusal {
     CreationRefused { unit: u8, area: u8, reason: CreationFailure },
     #[error(transparent)]
     Description(ReadDescriptionError),
+}
+
+/// The same name gives the same agent
+#[cfg(test)]
+pub(crate) fn test_uuid(name: &str) -> AgentUuidBytes {
+    use crate::basis::feagi_id::feagi_id::FeagiID;
+    let mut bytes = [1; 16];
+    bytes.iter_mut().zip(name.bytes()).for_each(|(byte, letter)| *byte = letter);
+    AgentUuidBytes::try_from_id_bytes(bytes).expect("not zeros")
 }

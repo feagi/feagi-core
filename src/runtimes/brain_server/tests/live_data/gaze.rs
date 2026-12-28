@@ -84,7 +84,7 @@ fn run(centre: [u32; 3], voxels: &[usize], expected: [f32; 2], has_stop_timer: b
     let units = units(centre);
     let genome = connected_genome(BURSTS_PER_SECOND, &units, &[(0, 2), (1, 3)]);
     let brain = start_brain_with_genome(address, rest, genome);
-    let mut agent = FeagiAgent::new(network(address), id("gaze"), &units, SafeStop::LeftToController).unwrap();
+    let mut agent = FeagiAgent::new(network(address), test_uuid("gaze"), id("gaze"), &units, SafeStop::LeftToController).unwrap();
     if has_stop_timer {
         agent.stop_without_brain(Duration::from_millis(450)).expect("a stop time");
     }
