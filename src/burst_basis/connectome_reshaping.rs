@@ -154,10 +154,26 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepEnum<FIQ> {
 
 //region Check Room
 
-/// Asks if there is room to add again what an edit takes out. Changes nothing, so bursting does not pause for it.
+/// Asks if there is room for the steps of a change, in their order. Changes nothing, so bursting does not pause for it.
+/// Each step counts what it adds to what is held and to what the earlier ones add, and nothing is counted as given back.
 /// Refused with the error an add would give: `WouldExceedMemory` or `TooManySynapses`
 #[derive(Debug, Clone)]
 pub struct ConnectomeReshapeStepCheckRoom<FIQ: FeagiIndexQuantization> {
+    pub steps: Vec<RoomStep<FIQ>>,
+}
+
+/// One step of a change that needs room
+#[derive(Debug, Clone)]
+pub enum RoomStep<FIQ: FeagiIndexQuantization> {
+    /// An area that isn't there yet, as it will be added
+    NewArea(NMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>),
+    /// What a resize takes out and adds again
+    AddAgain(RoomToAddAgain<FIQ>),
+}
+
+/// The areas and mappings that are added again after they were taken out
+#[derive(Debug, Clone)]
+pub struct RoomToAddAgain<FIQ: FeagiIndexQuantization> {
     /// Every area that gets new neurons or has inputs added again, each once
     pub areas: Vec<AreaRoom<FIQ>>,
     /// Of all mappings added again, at their new sizes

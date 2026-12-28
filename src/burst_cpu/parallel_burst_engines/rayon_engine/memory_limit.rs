@@ -3,13 +3,31 @@
 
 use crate::burst_cpu::parallel_burst_engines::rayon_engine::allocator::RayonConnectomeAllocator;
 use crate::burst_cpu::parallel_burst_engines::rayon_engine::connectome::{
-    RayonConnectome, RayonDataNeuronModelElement, RayonDataSynapseModelElement, RayonNeuronModel, RayonSynapseElement, RayonSynapseModel,
-    RayonTableAxonBundleElement, RayonTableCorticalElement,
+    RayonConnectome, RayonDataCorticalModelElement, RayonDataNeuronModelElement, RayonDataSynapseModelElement, RayonNeuronModel,
+    RayonPhase3Visualization, RayonSynapseElement, RayonSynapseModel, RayonTableAxonBundleElement, RayonTableCorticalElement,
+    RayonVisualizedAreaKind,
 };
+use crate::burst_cpu::parallel_burst_engines::rayon_engine::firing::RayonFiring;
 use crate::burst_cpu::shared_structs::{NeuronInputSlots, PerNeuronUbiquitousFlags};
 #[cfg(feature = "allow-reshape-edits")]
 use crate::burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeResultantCheckRoom, ConnectomeReshapeStepCheckRoom, ConnectomeReshapeStepHandler,
+    RoomStep, RoomToAddAgain,
+};
+#[cfg(feature = "allow-reshape-edits")]
+use crate::{
+    burst_cpu::parallel_burst_engines::rayon_engine::{
+        allocator::runs,
+        area_resize::{checked_layout, properties_of},
+        connectome::{with_neurogenesis, with_neuron_model, with_synapse_model},
+        learned_links::RayonLearnedMapping,
+        mapping_allocator::{bytes_of_new_rings, fits, number_neurons},
+    },
+    connectome_basis::neuron_layout::NeuronLayoutParameters,
+    connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator,
+    connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisStorageOrGeneratorTag,
+    connectome_basis::neuron_models::neuron_models::NMEnum,
+    connectome_basis::quantization_levels::MembranePotentialQuantization,
 };
 use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::{EngineCorticalIndex, EngineNeuronIndex};
 use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -186,6 +204,29 @@ pub(super) fn bytes_of_bundle_table_element<FIQ: FeagiIndexQuantization>() -> us
     core::mem::size_of::<RayonTableAxonBundleElement<FIQ>>()
 }
 
+/// What adding an area of neuron model `NM` takes, with its places in the tables where no free one is there to reuse
+pub(super) fn bytes_of_new_area<FIQ: FeagiIndexQuantization, NM: RayonNeuronModel>(
+    neurons: usize,
+    spike_train_bursts: usize,
+    visualization_kind: RayonVisualizedAreaKind,
+    has_free_area_slot: bool,
+    has_free_model_area_slot: bool,
+) -> Estimate {
+    let mut needed = Estimate::of(0)
+        .items(neurons, bytes_per_neuron::<FIQ, NM>())
+        .items(neurons, bytes_per_spike_train(spike_train_bursts))
+        .bytes(RayonFiring::<FIQ>::bytes_of_groups(neurons))
+        .bytes(RayonPhase3Visualization::<FIQ>::bytes_of_area(neurons, visualization_kind));
+    if !has_free_area_slot {
+        needed = needed.bytes(bytes_of_cortical_table_element::<FIQ>());
+    }
+    if !has_free_model_area_slot {
+        needed = needed.bytes(core::mem::size_of::<RayonDataCorticalModelElement<NM>>());
+    }
+    // Its place in the list of the areas that run their cortical level dynamics
+    needed.bytes(core::mem::size_of::<EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>>())
+}
+
 /// Answers if there is room for an edit. Changes nothing
 #[cfg(feature = "allow-reshape-edits")]
 impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepCheckRoom<FIQ>, RayonConnectome<FIQ>> for RayonConnectomeAllocator<FIQ> {
@@ -200,24 +241,60 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
 
 #[cfg(feature = "allow-reshape-edits")]
 impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
-    /// Bounds every add: all held plus all added, nothing taken off. Holds if only what was taken out comes back: first the learned
-    /// mappings, area by area, into areas with no entries at that time, then all mapping entries in one step
+    /// Bounds every add of the steps: all held plus all added, nothing taken off. For what is added again it holds if only what was
+    /// taken out comes back: first the learned mappings, area by area, into areas with no entries at that time, then all mapping
+    /// entries in one step
     fn check_room(&self, edit: &ConnectomeReshapeStepCheckRoom<FIQ>, data: &RayonConnectome<FIQ>) -> Result<(), ConnectomeReshapeError<FIQ>> {
-        use crate::burst_cpu::parallel_burst_engines::rayon_engine::connectome::{with_neuron_model, with_synapse_model, RayonPhase3Visualization};
-        use crate::burst_cpu::parallel_burst_engines::rayon_engine::firing::RayonFiring;
-        use crate::burst_cpu::parallel_burst_engines::rayon_engine::learned_links::RayonLearnedMapping;
-        use crate::burst_cpu::parallel_burst_engines::rayon_engine::mapping_allocator::{bytes_of_new_rings, fits, number_neurons};
-        use crate::connectome_basis::quantization_levels::MembranePotentialQuantization;
-
-        let new_synapses = edit.new_synapses.quant_to_usize();
-        if !fits::<FIQ::SynapseIndexCountQuant>(data.phase_5_synapse_dynamics.synapses.len(), new_synapses) {
-            return Err(ConnectomeReshapeError::TooManySynapses);
-        }
         let mut needed = data.estimate_held();
-        let mut new_slots = 0usize;
+        let (mut new_slots, mut new_synapses) = (0usize, 0usize);
+        for (step, room) in edit.steps.iter().enumerate() {
+            let earlier = &edit.steps[..step];
+            match room {
+                RoomStep::NewArea(neurogenesis) => needed = needed.plus(self.room_of_new_area(neurogenesis, earlier)?),
+                RoomStep::AddAgain(again) => {
+                    new_synapses = new_synapses.saturating_add(again.new_synapses.quant_to_usize());
+                    if !fits::<FIQ::SynapseIndexCountQuant>(data.phase_5_synapse_dynamics.synapses.len(), new_synapses) {
+                        return Err(ConnectomeReshapeError::TooManySynapses);
+                    }
+                    needed = self.room_to_add_again(again, earlier, needed, &mut new_slots, data)?;
+                }
+            }
+        }
+        needed.check::<FIQ>(self.most_bytes())
+    }
+
+    /// What the add of this area takes once the earlier steps are done, which may have used the free places
+    fn room_of_new_area(
+        &self,
+        neurogenesis: &NMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>,
+        earlier: &[RoomStep<FIQ>],
+    ) -> Result<Estimate, ConnectomeReshapeError<FIQ>> {
+        let kind = neurogenesis.kind();
+        if !runs(kind) {
+            return Err(ConnectomeReshapeError::NeuronModelNotRunnable);
+        }
+        let new_areas = |of_kind: bool| {
+            earlier.iter().filter(|step| matches!(step, RoomStep::NewArea(other) if !of_kind || other.kind() == kind)).count()
+        };
+        let has_free_area_slot = new_areas(false) < self.number_free_area_slots();
+        let has_free_model_area_slot = new_areas(true) < self.number_free_model_area_slots(kind);
+        Ok(with_neurogenesis!(neurogenesis, neurogenesis, NM => {
+            let (neurons, spike_train_bursts) = neurons_and_bursts::<FIQ, NM>(neurogenesis).ok_or(ConnectomeReshapeError::UnknownFailure)?;
+            bytes_of_new_area::<FIQ, NM>(neurons, spike_train_bursts, Self::visualization_kind(kind), has_free_area_slot, has_free_model_area_slot)
+        }))
+    }
+
+    fn room_to_add_again(
+        &self,
+        again: &RoomToAddAgain<FIQ>,
+        earlier: &[RoomStep<FIQ>],
+        mut needed: Estimate,
+        new_slots: &mut usize,
+        data: &RayonConnectome<FIQ>,
+    ) -> Result<Estimate, ConnectomeReshapeError<FIQ>> {
         // The largest of the synapse models that enter the named areas, so of those that come back
         let mut synapse_bytes = 0;
-        for room in &edit.areas {
+        for room in &again.areas {
             let details = self.area_details(&room.area)?;
             let (level, neuron_bytes) = with_neuron_model!(
                 details.neuron_model,
@@ -226,7 +303,18 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
             );
             let new_neurons = room.new_neurons.quant_to_usize();
             let input_slots = room.input_slots.quant_to_usize();
-            let neurons = if new_neurons > 0 { new_neurons } else { number_neurons(details) };
+            // An earlier step may have given the area other neurons than it has now
+            let resized_before = earlier.iter().rev().find_map(|step| match step {
+                RoomStep::AddAgain(before) => {
+                    before.areas.iter().find(|other| other.area == room.area && other.new_neurons.quant_to_usize() > 0)
+                }
+                RoomStep::NewArea(_) => None,
+            });
+            let neurons = match (new_neurons, resized_before) {
+                (0, Some(before)) => before.new_neurons.quant_to_usize(),
+                (0, None) => number_neurons(details),
+                _ => new_neurons,
+            };
             if new_neurons > 0 {
                 needed = needed
                     .items(neurons, neuron_bytes)
@@ -249,16 +337,16 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
 
             // Learned slots are laid out, and then again with the entries after other areas took the room behind them
             let grows = input_slots.saturating_add(details.learned_incoming.len().saturating_mul(neurons));
-            new_slots = new_slots.saturating_add(grows);
+            *new_slots = new_slots.saturating_add(grows);
             let number_slots = data.neuron_input_slots.len_of(level).ok_or(ConnectomeReshapeError::UnknownFailure)?;
-            if !fits::<FIQ::SynapseIndexCountQuant>(number_slots, new_slots) {
+            if !fits::<FIQ::SynapseIndexCountQuant>(number_slots, *new_slots) {
                 return Err(ConnectomeReshapeError::TooManySynapses);
             }
             // Twice, as the rings of an add before are still held while the next makes its own
             let old_ring = data
                 .delayed_inputs
                 .ring_length_of(data.table_cortical.cortical_lookups.get(room.area).and_then(|area| area.delayed_inputs));
-            let rings = bytes_of_new_rings(level, neurons, input_slots, edit.longest_delay, old_ring);
+            let rings = bytes_of_new_rings(level, neurons, input_slots, again.longest_delay, old_ring);
             needed = needed.items(grows, bytes_per_input_slot(level)).bytes(rings).bytes(rings);
 
             for bundle in &details.incoming_axon_bundles {
@@ -270,8 +358,17 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
                 synapse_bytes = synapse_bytes.max(with_synapse_model!(table.synapse_model_quant_identifier, SM => bytes_per_synapse::<FIQ, SM>()));
             }
         }
-        needed.items(new_synapses, synapse_bytes).check::<FIQ>(self.most_bytes())
+        Ok(needed.items(again.new_synapses.quant_to_usize(), synapse_bytes))
     }
+}
+
+/// The neurons the area will have and how far back its neuron model looks at their fires. None if the neurogenesis is not sound
+#[cfg(feature = "allow-reshape-edits")]
+fn neurons_and_bursts<FIQ: FeagiIndexQuantization, NM: RayonNeuronModel>(
+    neurogenesis: &NeurogenesisStorageOrGenerator<FIQ, NM>,
+) -> Option<(usize, usize)> {
+    let layout = checked_layout(neurogenesis)?;
+    Some((layout.get_number_neurons_to_allocate_for().quant_to_usize(), NM::spike_train_bursts(properties_of(neurogenesis))))
 }
 
 #[cfg(all(test, feature = "allow-reshape-edits"))]
@@ -315,7 +412,7 @@ mod tests {
     use crate::connectome_basis::synapse_models::voxel_to_voxel::SynapseCount;
     use crate::basis::neurons::CorticalAreaNeuronCount;
     use crate::burst_cpu::parallel_burst_engines::rayon_engine::mapping_allocator::tests::add;
-    use crate::burst_basis::connectome_reshaping::{AreaRoom, ConnectomeReshapeStepCheckRoom, ConnectomeReshapeStepLearnedMappingRemove, ConnectomeReshapeStepMemoryInputRemove};
+    use crate::burst_basis::connectome_reshaping::{AreaRoom, ConnectomeReshapeStepCheckRoom, RoomStep, RoomToAddAgain, ConnectomeReshapeStepLearnedMappingRemove, ConnectomeReshapeStepMemoryInputRemove};
     use crate::connectome_basis::synapse_models::voxel_to_voxel::delay::SynapticDelay;
     use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::PlasticityMode;
     use crate::basis::parallelism::block_on_thread;
@@ -414,11 +511,12 @@ mod tests {
         // What the engine counts the input slot array to grow by: the slots of each area, and the learned ones of the resized area again
         let learned_again = brain.engine.connectome_allocator.area_details(&brain.area(RESIZED)).unwrap().learned_incoming.len() * neurons;
         let counted = areas.iter().map(|room| room.input_slots.quant_to_usize()).sum::<usize>() + learned_again;
-        let question = ConnectomeReshapeStepCheckRoom {
+        let again = RoomToAddAgain {
             areas,
             new_synapses: SynapseCount::quant_from_usize_unchecked(new_synapses),
             longest_delay: delay,
         };
+        let question = ConnectomeReshapeStepCheckRoom { steps: vec![RoomStep::AddAgain(again)] };
 
         let before = (brain.state(), brain.lengths(), brain.engine.rayon_data.estimate_held().needed());
         let Err(Error::WouldExceedMemory { needed_bytes: answer, .. }) = ask(&mut brain, &question, 0) else {

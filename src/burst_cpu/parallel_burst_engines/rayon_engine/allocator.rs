@@ -140,6 +140,14 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         self.cortical_model_free_slots.iter().any(|(known, free)| *known == kind && !free.is_empty())
     }
 
+    pub(super) fn number_free_area_slots(&self) -> usize {
+        self.engine_cortical_area_indexes_free.len()
+    }
+
+    pub(super) fn number_free_model_area_slots(&self, kind: NMKind) -> usize {
+        self.cortical_model_free_slots.iter().find(|(known, _)| *known == kind).map_or(0, |(_, free)| free.len())
+    }
+
     /// The same for its data in a synapse model
     pub(super) fn number_free_model_bundle_slots(&self, definition: SMV2VDefinition) -> usize {
         self.axon_bundle_model_free_slots.iter().find(|(known, _)| *known == definition).map_or(0, |(_, free)| free.len())
@@ -452,6 +460,9 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
 //region ReShaping
 
 #[cfg(feature = "allow-reshape-edits")]
+pub(super) use reshaping::runs;
+
+#[cfg(feature = "allow-reshape-edits")]
 mod reshaping {
     use super::free_list_for;
     use super::CorticalAreaDetails;
@@ -503,7 +514,7 @@ mod reshaping {
     }
 
     /// Whether the neurons of a model run in this engine. The others panic it on the next burst, or take charge and never fire
-    fn runs(kind: NMKind) -> bool {
+    pub(in crate::burst_cpu::parallel_burst_engines::rayon_engine) fn runs(kind: NMKind) -> bool {
         match kind {
             NMKind::ExclusivePower(power) => matches!(power, NMExclusivePowerQuantKind::Float32(_)),
             NMKind::FeagiLegacy(_) | NMKind::FeagiLegacyMemory(_) => true,
@@ -743,21 +754,14 @@ mod reshaping {
             // Before the first change. A slot of a removed area is reused, so it adds nothing to the tables
             if cortical_slot.is_none() {
                 let visualization_kind = Self::visualization_kind(kind);
-                let mut needed = data
-                    .estimate_held()
-                    .items(neuron_count, crate::burst_cpu::parallel_burst_engines::rayon_engine::memory_limit::bytes_per_neuron::<FIQ, NM>())
-                    .items(neuron_count, bytes_per_spike_train(NM::spike_train_bursts(method.get_model_cortical_properties())))
-                    .bytes(RayonFiring::<FIQ>::bytes_of_groups(neuron_count))
-                    .bytes(crate::burst_cpu::parallel_burst_engines::rayon_engine::connectome::RayonPhase3Visualization::<FIQ>::bytes_of_area(neuron_count, visualization_kind));
-                if !self.has_free_area_slot() {
-                    needed = needed.bytes(crate::burst_cpu::parallel_burst_engines::rayon_engine::memory_limit::bytes_of_cortical_table_element::<FIQ>());
-                }
-                if !self.has_free_model_area_slot(kind) {
-                    needed = needed.bytes(core::mem::size_of::<RayonDataCorticalModelElement<NM>>());
-                }
-                // Its place in the list of the areas that run their cortical level dynamics
-                needed = needed.bytes(core::mem::size_of::<EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>>());
-                needed.check::<FIQ>(self.most_bytes())?;
+                let new_area = crate::burst_cpu::parallel_burst_engines::rayon_engine::memory_limit::bytes_of_new_area::<FIQ, NM>(
+                    neuron_count,
+                    NM::spike_train_bursts(method.get_model_cortical_properties()),
+                    visualization_kind,
+                    self.has_free_area_slot(),
+                    self.has_free_model_area_slot(kind),
+                );
+                data.estimate_held().plus(new_area).check::<FIQ>(self.most_bytes())?;
             }
             let cortical_variance = method.get_model_cortical_variance().clone();
             let universal_properties = method.get_universal_cortical_properties().clone();

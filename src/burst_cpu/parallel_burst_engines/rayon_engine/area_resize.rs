@@ -52,7 +52,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
 }
 
 /// The layout of the new neurons, if their neurogenesis is sound
-fn checked_layout<FIQ: FeagiIndexQuantization, NMK: RayonNeuronModel>(
+pub(super) fn checked_layout<FIQ: FeagiIndexQuantization, NMK: RayonNeuronModel>(
     neurogenesis: &NeurogenesisStorageOrGenerator<FIQ, NMK>,
 ) -> Option<NeuronLayoutOf<FIQ, NMK>> {
     match neurogenesis {
@@ -68,7 +68,7 @@ fn checked_layout<FIQ: FeagiIndexQuantization, NMK: RayonNeuronModel>(
 }
 
 /// The properties the new neurons share
-fn properties_of<FIQ: FeagiIndexQuantization, NMK: RayonNeuronModel>(neurogenesis: &NeurogenesisStorageOrGenerator<FIQ, NMK>) -> &NMK::CorticalDataProperties {
+pub(super) fn properties_of<FIQ: FeagiIndexQuantization, NMK: RayonNeuronModel>(neurogenesis: &NeurogenesisStorageOrGenerator<FIQ, NMK>) -> &NMK::CorticalDataProperties {
     match neurogenesis {
         NeurogenesisStorageOrGenerator::Storage(storage) => storage.get_model_cortical_properties(),
         NeurogenesisStorageOrGenerator::Generator(generator) => generator.get_model_cortical_properties(),

@@ -43,7 +43,7 @@ use crate::feagi_connectome::connectome_burst::burst_basis::connectome_editing::
     LearningTarget,
 };
 use crate::feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
-    AreaRoom, ConnectomeReshapeStepCheckRoom, ConnectomeReshapeStepCorticalAreaResize, ConnectomeReshapeStepMemoryTemporalDepthSet, ConnectomeReshapeStepResultantEnum,
+    AreaRoom, ConnectomeReshapeStepCheckRoom, ConnectomeReshapeStepCorticalAreaResize, RoomStep, RoomToAddAgain, ConnectomeReshapeStepMemoryTemporalDepthSet, ConnectomeReshapeStepResultantEnum,
     ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
 };
 use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMCorticalPropertiesTag;
@@ -329,7 +329,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let needed = self.check_resize_by(id, dimensions, channels, None, ResizeMemories::Forget, locks)?;
         if matches!(needed, ResizeNeeded::Neurons(_)) {
             let layout = new_layout_of::<FIQ>(dimensions)?;
-            self.rebuilt_entries(&self.areas_resized_with(id), &layout)?;
+            let resized = self.areas_resized_with(id);
+            self.rebuilt_entries(&resized, &with_layout(&resized, &layout))?;
         }
         Ok(needed)
     }
@@ -447,7 +448,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let new_layout = new_layout_of::<FIQ>(dimensions)?;
         let resize = self.new_neurons(id, &new_layout, properties)?;
         let mut attached = self.attached_to(&resize.areas, &new_layout).await?;
-        let room = self.room_needed(&resize.areas, &new_layout, &attached)?;
+        let again = self.room_needed(&resize.areas, &with_layout(&resize.areas, &new_layout), &attached.entries)?;
+        let room = ConnectomeReshapeStepCheckRoom { steps: vec![RoomStep::AddAgain(again)] };
 
         let edit_paused = self.edit_will_pause();
         self.hold_connectome().await?;
@@ -724,7 +726,11 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// Everything attached to the resized areas, with every mapping entry made again for the new size. What learned mappings have counted and
     /// whether they are frozen is asked of the connectome, as only it knows
     /// The mapping entries of the resized areas with their rules built for the new size, in the order they are added
-    fn rebuilt_entries(&self, resized: &[CorticalIdentifier], new_layout: &NeuronLayoutVoxel<FIQ>) -> Result<Vec<RebuiltEntry<FIQ>>, ResizeCorticalAreaError<FIQ>> {
+    fn rebuilt_entries(
+        &self,
+        resized: &[CorticalIdentifier],
+        layouts: &[(CorticalIdentifier, NeuronLayoutVoxel<FIQ>)],
+    ) -> Result<Vec<RebuiltEntry<FIQ>>, ResizeCorticalAreaError<FIQ>> {
         use ResizeCorticalAreaError as Error;
         let mut entries: Vec<RebuiltEntry<FIQ>> = Vec::new();
         for (mapping_id, (container, mapping_context)) in &self.mappings_voxel_to_voxel {
@@ -735,8 +741,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 let Some(bundle) = mapping_context.axon_bundle_indexes.get(entry_id) else { return Err(GenomeConnectomeEditError::from(FeagiRequestResponseError::UnexpectedResponse).into()) };
                 let rule = self.connectivity_rules.get(&entry.connectivity_rule_id()).ok_or(Error::RuleCannotSpawnMapper)?;
                 let (old_source, old_destination) = mapper_layouts(entry.synapse_model_parameters());
-                let source = if resized.contains(&mapping_id.source) { new_layout.clone() } else { old_source };
-                let destination = if resized.contains(&mapping_id.destination) { new_layout.clone() } else { old_destination };
+                let source = layout_in(layouts, &mapping_id.source).cloned().unwrap_or(old_source);
+                let destination = layout_in(layouts, &mapping_id.destination).cloned().unwrap_or(old_destination);
                 let mapper = rule.0.spawn_mapper(source, destination).map_err(|error| match error {
                     ConnectivityRuleMapperInitError::TooManySynapses => Error::TooManySynapses,
                     _ => Error::RuleCannotSpawnMapper,
@@ -751,7 +757,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     async fn attached_to(&mut self, resized: &[CorticalIdentifier], new_layout: &NeuronLayoutVoxel<FIQ>) -> Result<Attached<FIQ>, ResizeCorticalAreaError<FIQ>> {
-        let entries = self.rebuilt_entries(resized, new_layout)?;
+        let entries = self.rebuilt_entries(resized, &with_layout(resized, new_layout))?;
 
         let mut pairs: Vec<CorticalMappingLearnedMappingIdentifier> = self.learned_mappings.keys().filter(|pair| resized.contains(&pair.destination)).copied().collect();
         pairs.sort_by_key(|pair| (pair.source.to_bytes(), pair.destination.to_bytes()));
@@ -776,23 +782,22 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     fn room_needed(
         &self,
         resized: &[CorticalIdentifier],
-        new_layout: &NeuronLayoutVoxel<FIQ>,
-        attached: &Attached<FIQ>,
-    ) -> Result<ConnectomeReshapeStepCheckRoom<FIQ>, ResizeCorticalAreaError<FIQ>> {
+        layouts: &[(CorticalIdentifier, NeuronLayoutVoxel<FIQ>)],
+        entries: &[RebuiltEntry<FIQ>],
+    ) -> Result<RoomToAddAgain<FIQ>, ResizeCorticalAreaError<FIQ>> {
         let synapses = |count: usize| SynapseCount::<FIQ::SynapseIndexCountQuant>::quant_try_from_usize(count).map_err(|_| ResizeCorticalAreaError::TooManySynapses);
-        let new_neurons = new_layout.get_number_neurons_to_allocate_for();
         let mut affected = resized.to_vec();
-        affected.extend(attached.entries.iter().map(|entry| entry.mapping.destination));
+        affected.extend(entries.iter().map(|entry| entry.mapping.destination));
         let affected = self.in_connectome_order(affected);
 
         let mut areas = Vec::with_capacity(affected.len());
         for area in &affected {
-            let is_resized = resized.contains(area);
-            let mut neurons = if is_resized { new_neurons.quant_to_usize() } else { 0 };
+            let new_neurons = layout_in(layouts, area).filter(|_| resized.contains(area)).map(|layout| layout.get_number_neurons_to_allocate_for());
+            let mut neurons = new_neurons.map_or(0, |neurons| neurons.quant_to_usize());
             let mut slots = 0usize;
             for (pair, (container, _)) in self.mappings_voxel_to_voxel.iter().filter(|(pair, _)| pair.destination == *area) {
                 for (entry_id, entry) in container.get_mappings() {
-                    let made_again = attached.entries.iter().find(|known| known.mapping == *pair && known.entry == *entry_id);
+                    let made_again = entries.iter().find(|known| known.mapping == *pair && known.entry == *entry_id);
                     let mapper = mapper_of(made_again.map_or(entry.synapse_model_parameters(), |known| &known.new));
                     slots = slots.saturating_add(mapper.number_of_neuron_pairs().quant_to_usize());
                     neurons = mapper.destination_layout().get_number_neurons_to_allocate_for().quant_to_usize();
@@ -801,20 +806,32 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             let learned_into = self.learned_mappings.keys().filter(|pair| pair.destination == *area).count();
             areas.push(AreaRoom {
                 area: self.index_of(area),
-                new_neurons: if is_resized { new_neurons } else { CorticalAreaNeuronCount::quant_from_usize_unchecked(0) },
+                new_neurons: new_neurons.unwrap_or(CorticalAreaNeuronCount::quant_from_usize_unchecked(0)),
                 input_slots: synapses(slots.saturating_add(learned_into.saturating_mul(neurons)))?,
             });
         }
 
-        let pairs = attached.entries.iter().map(|entry| mapper_of::<FIQ>(&entry.new).number_of_neuron_pairs().quant_to_usize());
-        let delays = attached.entries.iter().map(|entry| entry.delay);
-        let learned_delays = attached.learned.iter().filter_map(|(pair, _)| Some(self.learned_mappings.get(pair)?.delay));
-        Ok(ConnectomeReshapeStepCheckRoom {
+        let pairs = entries.iter().map(|entry| mapper_of::<FIQ>(&entry.new).number_of_neuron_pairs().quant_to_usize());
+        let delays = entries.iter().map(|entry| entry.delay);
+        let learned_delays = self.learned_mappings.iter().filter(|(pair, _)| resized.contains(&pair.destination)).map(|(_, learned)| learned.delay);
+        Ok(RoomToAddAgain {
             areas,
             new_synapses: synapses(pairs.fold(0, usize::saturating_add))?,
             longest_delay: delays.chain(learned_delays).max().unwrap_or(SynapticDelay::SHORTEST),
         })
     }
+}
+
+/// The one layout for each of the areas
+fn with_layout<FIQ: FeagiIndexQuantization>(areas: &[CorticalIdentifier], layout: &NeuronLayoutVoxel<FIQ>) -> Vec<(CorticalIdentifier, NeuronLayoutVoxel<FIQ>)> {
+    areas.iter().map(|area| (*area, layout.clone())).collect()
+}
+
+fn layout_in<'a, FIQ: FeagiIndexQuantization>(
+    layouts: &'a [(CorticalIdentifier, NeuronLayoutVoxel<FIQ>)],
+    area: &CorticalIdentifier,
+) -> Option<&'a NeuronLayoutVoxel<FIQ>> {
+    layouts.iter().find(|(known, _)| known == area).map(|(_, layout)| layout)
 }
 
 /// What an area of a unit is for once it has this size, if its unit can have it
