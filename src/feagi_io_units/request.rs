@@ -388,6 +388,25 @@ impl CheckedUnit {
         self.group
     }
 
+    /// Whether an area as wide as this one is for the asked channels could also be of another number of channels, with the
+    /// kind, frames and placement asked for. Then its size doesn't tell the number
+    pub(in crate) fn width_allows_other_channels(&self, area: u8) -> bool {
+        let definition = self.unit.definition();
+        let index = usize::from(area);
+        let Some(limits) = definition.areas.get(index) else { return false };
+        let [width, height, depth] = self.channel_size(index);
+        let total = width.saturating_mul(u32::from(self.channels.get()));
+        let coding = limits.coding.resolve(self.frames, self.placement).with_pose_schema(self.pose_schema);
+        (limits.size_smallest[0].max(1)..=limits.size_largest[0].min(total)).any(|other| {
+            let Ok(channels) = u16::try_from(total / other) else { return false };
+            let Some(channels) = NonZeroU16::new(channels) else { return false };
+            other != width
+                && total % other == 0
+                && (limits.variants.is_empty() || limits.variants.iter().any(|variant| variant.frames == self.frames && variant.width == other))
+                && other >= columns_needed(definition, index, coding, self.frames, channels, [other, height, depth])
+        })
+    }
+
     /// The columns one channel takes in an area, so that a voxel at `x` is of channel `x / width`
     pub fn channel_width(&self, area: u8) -> u32 {
         let definition = self.unit.definition();

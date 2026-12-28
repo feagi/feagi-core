@@ -237,7 +237,7 @@ pub mod genome {
 #[cfg(feature = "alloc")]
 pub mod interop {
     pub mod node {
-        pub use crate::feagi_interop::node::{feagi_node_flags, feagi_node_id, feagi_role};
+        pub use crate::feagi_interop::node::{agent_uuid, feagi_node_flags, feagi_node_id, feagi_role};
     }
 
     pub mod transport {

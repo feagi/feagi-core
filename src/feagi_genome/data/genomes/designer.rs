@@ -125,7 +125,7 @@ pub(in crate::feagi_genome) use regions::{DeleteBrainRegionAndMembersError, Edit
 pub(in crate::feagi_genome) use regions::MoveReport;
 pub(in crate::feagi_genome) use resize::{voxel_dimensions, ForgettingMemoryArea, ResizeCorticalAreaError, ResizeMemories, ResizeNeeded, ResizedForMemories, MOST_AREAS_PER_RESIZE};
 pub(in crate::feagi_genome) use missing_units::NotMade;
-pub(in crate::feagi_genome) use unit_owners::{OwnerRecord, OwnerRecords, OwnerUuidBytes};
+pub(in crate::feagi_genome) use unit_owners::{OwnerRecord, OwnerRecords};
 pub(in crate::feagi_genome) use units::{CreateCorticalUnitError, NewUnitPlace, UnitAreasMade};
 
 pub(in crate::feagi_genome) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {

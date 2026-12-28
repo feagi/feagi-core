@@ -4,54 +4,13 @@
 
 use super::units::area_size;
 use super::GenomeDesigner;
-use crate::basis::feagi_id::feagi_id;
-use crate::basis::feagi_id::feagi_id::FeagiID;
 use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
-use crate::feagi_genome::basis::cortical_unit::{Unit, MAX_AREAS};
+use crate::feagi_genome::basis::cortical_unit::{Unit, UnitArea, MAX_AREAS};
+use crate::feagi_interop::node::agent_uuid::AgentUuidBytes;
 use crate::feagi_io_units::CheckedUnit;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
-
-/// Text is not the hyphenated form of a UUID, or all of its bytes are zero
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("Not a UUID, or a UUID of zeros only")]
-pub struct NotAnOwnerUuid;
-
-fn refuse_zeros(bytes: [u8; 16]) -> Result<OwnerUuidBytes, NotAnOwnerUuid> {
-    if bytes == [0; 16] {
-        return Err(NotAnOwnerUuid);
-    }
-    Ok(OwnerUuidBytes(bytes))
-}
-
-feagi_id! {
-    /// The lasting UUID of a program that owns areas, of any version. `Display` writes plain bytes: for texts and REST use
-    /// [`OwnerUuidBytes::to_uuid_text`] and [`OwnerUuidBytes::from_uuid_text`]
-    pub OwnerUuidBytes: 16,
-    try_from = (NotAnOwnerUuid, refuse_zeros),
-}
-
-/// How long the text of a UUID with hyphens is
-const UUID_TEXT_LENGTH: usize = 36;
-
-impl OwnerUuidBytes {
-    /// The usual text with hyphens, in lower case
-    pub(in crate::feagi_genome) fn to_uuid_text(self) -> heapless::String<UUID_TEXT_LENGTH> {
-        let mut buffer = [0; UUID_TEXT_LENGTH];
-        let text = uuid::Uuid::from_bytes(*self.get_id_bytes()).hyphenated().encode_lower(&mut buffer);
-        heapless::String::try_from(&*text).expect("a hyphenated UUID is 36 characters")
-    }
-
-    /// Reads the text with hyphens, in either case. No other way of writing a UUID is taken
-    pub(in crate::feagi_genome) fn from_uuid_text(text: &str) -> Result<Self, NotAnOwnerUuid> {
-        if text.len() != UUID_TEXT_LENGTH {
-            return Err(NotAnOwnerUuid);
-        }
-        let uuid = uuid::Uuid::try_parse(text).map_err(|_| NotAnOwnerUuid)?;
-        refuse_zeros(uuid.into_bytes())
-    }
-}
+use std::collections::{HashMap, HashSet};
 
 /// Most bytes of an owner's label
 pub(in crate::feagi_genome) const OWNER_LABEL_BYTES: usize = 64;
@@ -88,59 +47,128 @@ pub(in crate::feagi_genome) struct OwnerRecord {
     pub units: Vec<OwnedUnit>,
 }
 
-pub(in crate::feagi_genome) type OwnerRecords = HashMap<OwnerUuidBytes, OwnerRecord>;
+/// Why a brain can't keep a record
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub(in crate::feagi_genome) enum WrongOwnerRecord {
+    #[error("A unit has no cortical area")]
+    NoAreas,
+    #[error("Cortical area {0} does not exist")]
+    AreaMissing(CorticalIdentifier),
+    #[error("Cortical area {0} is not of a sensor or motor unit")]
+    NotOfAUnit(CorticalIdentifier),
+    #[error("Cortical area {0} is of another kind of unit")]
+    OtherKind(CorticalIdentifier),
+    #[error("Cortical area {0} is in another group")]
+    OtherGroup(CorticalIdentifier),
+    #[error("Cortical area {0} would have more than one owner")]
+    AreaOwnedTwice(CorticalIdentifier),
+    #[error("A unit is listed twice")]
+    UnitListedTwice,
+}
 
-/// How the areas in a genome compare with a unit that is asked for
+/// What a record has to be, when it is set and when it is loaded. `unit_area_of` gives None for an area that does not exist,
+/// and `is_owned_by_another` says whether another owner has it
+pub(in crate::feagi_genome) fn check_owner_record(
+    record: &OwnerRecord,
+    unit_area_of: impl Fn(&CorticalIdentifier) -> Option<Option<UnitArea>>,
+    is_owned_by_another: impl Fn(&CorticalIdentifier) -> bool,
+) -> Result<(), WrongOwnerRecord> {
+    use WrongOwnerRecord as Wrong;
+    let mut units = HashSet::new();
+    let mut areas = HashSet::new();
+    for unit in &record.units {
+        if !units.insert((unit.kind, unit.asked_group)) {
+            return Err(Wrong::UnitListedTwice);
+        }
+        if unit.areas.is_empty() {
+            return Err(Wrong::NoAreas);
+        }
+        for id in &unit.areas {
+            let area = unit_area_of(id).ok_or(Wrong::AreaMissing(*id))?.ok_or(Wrong::NotOfAUnit(*id))?;
+            if area.unit() != unit.kind {
+                return Err(Wrong::OtherKind(*id));
+            }
+            if area.group() != unit.group {
+                return Err(Wrong::OtherGroup(*id));
+            }
+            if !areas.insert(*id) || is_owned_by_another(id) {
+                return Err(Wrong::AreaOwnedTwice(*id));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(in crate::feagi_genome) type OwnerRecords = HashMap<AgentUuidBytes, OwnerRecord>;
+
+/// What a genome has of a unit that is asked for, in its group
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::feagi_genome) enum UnitMatch {
+pub(in crate::feagi_genome) enum UnitFound {
     /// No area of this kind is in the group
     Nothing,
+    /// There are areas of this kind in the group, and none of them was to be counted
+    LeftOut,
+    /// Only areas with another coding
+    OtherCodingOnly,
     /// Every area of the unit, with the asked coding, sizes and channels
     Fits(Vec<CorticalIdentifier>),
     /// Areas with the asked coding, of which some are missing or have another size or number of channels
     Differs(Vec<CorticalIdentifier>),
-    /// Only areas with another coding, which makes it another unit
-    OtherCoding(Vec<CorticalIdentifier>),
+    /// Every area of the unit with the asked coding and size, but an area doesn't know its number of channels and its size
+    /// allows others than the one asked for. Doesn't fit an area without an owner
+    ChannelsNotTold(Vec<CorticalIdentifier>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::feagi_genome) struct UnitMatch {
+    pub found: UnitFound,
+    /// The areas of the unit in the group that have another coding, which makes them part of another unit
+    pub other_coding: Vec<CorticalIdentifier>,
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
-    /// Keeps the record of an owner, in the place of the one it had
-    pub(in crate::feagi_genome) fn set_unit_owner(&mut self, owner: OwnerUuidBytes, record: OwnerRecord) {
+    /// Keeps the record of an owner, in the place of the one it had. A record the brain can't keep changes nothing
+    pub(in crate::feagi_genome) fn set_unit_owner(&mut self, owner: AgentUuidBytes, record: OwnerRecord) -> Result<(), WrongOwnerRecord> {
+        check_owner_record(
+            &record,
+            |id| self.cortical_areas.get(id).map(|(area, _)| area.unit_area),
+            |id| self.owner_of(id).is_some_and(|other| other != owner),
+        )?;
         self.unit_owners.insert(owner, record);
+        Ok(())
     }
 
     /// Drops the record of an owner. Its areas and their connections stay. False if it had none
-    pub(in crate::feagi_genome) fn forget_unit_owner(&mut self, owner: &OwnerUuidBytes) -> bool {
+    pub(in crate::feagi_genome) fn forget_unit_owner(&mut self, owner: &AgentUuidBytes) -> bool {
         self.unit_owners.remove(owner).is_some()
     }
 
     /// The owner's own unit of this kind that it asked for under this group, whichever group the unit is in
-    pub(in crate::feagi_genome) fn own_unit(&self, owner: &OwnerUuidBytes, kind: Unit, asked_group: u16) -> Option<&OwnedUnit> {
+    pub(in crate::feagi_genome) fn own_unit(&self, owner: &AgentUuidBytes, kind: Unit, asked_group: u16) -> Option<&OwnedUnit> {
         self.unit_owners.get(owner)?.units.iter().find(|unit| unit.kind == kind && unit.asked_group == asked_group)
     }
 
-    pub(in crate::feagi_genome) fn owner_of(&self, area: &CorticalIdentifier) -> Option<OwnerUuidBytes> {
+    pub(in crate::feagi_genome) fn owner_of(&self, area: &CorticalIdentifier) -> Option<AgentUuidBytes> {
         self.unit_owners
             .iter()
             .find(|(_, record)| record.units.iter().any(|unit| unit.areas.contains(area)))
             .map(|(owner, _)| *owner)
     }
 
-    /// Compares the unit with those areas of its kind and group that `counts` takes. Channels that aren't known can't be
-    /// said to differ, as when a unit is created
+    /// Compares the unit with those areas of its kind and group that `counts` takes
     pub(in crate::feagi_genome) fn compare_unit(&self, asked: &CheckedUnit, counts: impl Fn(&CorticalIdentifier) -> bool) -> UnitMatch {
-        let of_unit: Vec<_> = self
+        let there: Vec<_> = self
             .cortical_areas
             .iter()
-            .filter(|(id, (area, _))| {
-                counts(id) && area.unit_area.is_some_and(|there| there.unit() == asked.unit() && there.group() == asked.group())
-            })
+            .filter(|(_, (area, _))| area.unit_area.is_some_and(|there| there.unit() == asked.unit() && there.group() == asked.group()))
             .collect();
+        let of_unit: Vec<_> = there.iter().copied().filter(|(id, _)| counts(id)).collect();
         if of_unit.is_empty() {
-            return UnitMatch::Nothing;
+            let found = if there.is_empty() { UnitFound::Nothing } else { UnitFound::LeftOut };
+            return UnitMatch { found, other_coding: Vec::new() };
         }
-        let mut found = Vec::new();
-        let mut is_complete = true;
+        let mut matching = Vec::new();
+        let (mut is_complete, mut are_channels_told) = (true, true);
         for new in asked.areas(0) {
             let wanted = new.unit_area();
             let same_place = of_unit.iter().find(|(_, (area, _))| area.unit_area.is_some_and(|there| there.occupies_same_place(&wanted)));
@@ -148,18 +176,24 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 is_complete = false;
                 continue;
             };
-            let channels = area.unit_area.and_then(|there| there.channels());
-            is_complete &= area_size(area) == Some(new.size()) && (channels.is_none() || channels == wanted.channels());
-            found.push(**id);
-        }
-        match (found.is_empty(), is_complete) {
-            (true, _) => {
-                let mut others: Vec<_> = of_unit.iter().map(|(id, _)| **id).collect();
-                others.sort_by_key(|id| id.to_bytes());
-                UnitMatch::OtherCoding(others)
+            let is_same_size = area_size(area) == Some(new.size());
+            match area.unit_area.and_then(|there| there.channels()) {
+                Some(channels) => is_complete &= is_same_size && Some(channels) == wanted.channels(),
+                None => {
+                    is_complete &= is_same_size;
+                    are_channels_told &= !asked.width_allows_other_channels(wanted.area());
+                }
             }
-            (false, true) => UnitMatch::Fits(found),
-            (false, false) => UnitMatch::Differs(found),
+            matching.push(**id);
         }
+        let mut other_coding: Vec<CorticalIdentifier> = of_unit.iter().map(|(id, _)| **id).filter(|id| !matching.contains(id)).collect();
+        other_coding.sort_by_key(|id| id.to_bytes());
+        let found = match (matching.is_empty(), is_complete, are_channels_told) {
+            (true, ..) => UnitFound::OtherCodingOnly,
+            (false, false, _) => UnitFound::Differs(matching),
+            (false, true, false) => UnitFound::ChannelsNotTold(matching),
+            (false, true, true) => UnitFound::Fits(matching),
+        };
+        UnitMatch { found, other_coding }
     }
 }

@@ -414,7 +414,7 @@ pub enum EditRegionError {
     EngineDamaged,
     #[error("Deleting the circuit failed. Some of its cortical areas may be gone already. Look at the brain to see what changed. If it doesn't run, load it again")]
     ConnectomeEditFailed,
-    #[error("A cortical area of this circuit is reserved by a connection. Forget the connection first")]
+    #[error("A cortical area of this circuit belongs to an agent. Forget the agent first")]
     AreaOwned,
 }
 
