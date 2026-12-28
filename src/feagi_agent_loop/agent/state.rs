@@ -1570,6 +1570,169 @@ mod tests {
         assert!((given - 0.1).abs() <= 0.1 / 6.0 + 1e-5, "{given}");
     }
 
+    impl Moving {
+        /// The next pass of a program's loop, 20 ms later: `next_event` with the frame that waits, if any
+        fn pass(&mut self, frame: Option<(BrainState, u32, &[(u16, u8, u32, bool)])>) -> [Option<AgentEvent>; 2] {
+            self.now += Duration::from_millis(20);
+            let said = frame.and_then(|(state, burst, fired)| {
+                self.used += 1;
+                self.state.motion.sent(self.used, self.state.time(self.now));
+                self.send(state, burst, state == BrainState::Running, fired)
+            });
+            [said, self.state.on_time(self.now)]
+        }
+
+        fn read(&mut self) -> Option<f32> {
+            self.state.read_gate(0, self.now)
+        }
+
+        fn start_at(&mut self, position: f32) {
+            self.state.link.gate.set_start_position(0, position).expect("a position");
+        }
+    }
+
+    /// `next_event`, report, read. The joint is moved by hand in a pause or a silence, and reported on
+    #[test]
+    fn a_reported_servo_moves_from_its_last_report_after_a_pause_and_a_silence() {
+        use crate::feagi_agent_loop::motor_gate::SpeedLimit;
+        for limit in [SpeedLimit::Cautious, SpeedLimit::TopSpeed(0.5), SpeedLimit::ByController] {
+            for pause in [true, false] {
+                let what = format!("{limit:?}, pause {pause}");
+                let mut agent = Moving::by_default(100);
+                agent.state.link.gate.set_speed_limit(0, limit).expect("a limit");
+                let (mut joint, mut given) = (0.5, None);
+                for burst in 101..111 {
+                    agent.pass(Some((BrainState::Running, burst, &BOTH)));
+                    agent.joint_at(joint);
+                    given = agent.read();
+                    joint = given.unwrap_or(joint);
+                }
+                assert!(given.is_some(), "{what}: not moving");
+                for step in 0..150 {
+                    agent.pass((pause && step % 5 == 0).then_some((BrainState::Paused, 110, &[])));
+                    // A silence is only noticed after 0.45 s, and until then the move goes on
+                    if !pause && step < 30 {
+                        agent.joint_at(joint);
+                        joint = agent.read().unwrap_or(joint);
+                    } else {
+                        agent.joint_at(0.1);
+                        assert_eq!(agent.read(), None, "{what}: pass {step}");
+                    }
+                }
+                for burst in 400..405 {
+                    agent.pass(Some((BrainState::Running, burst, &[])));
+                    agent.joint_at(0.1);
+                    assert_eq!(agent.read(), None, "{what}: no new command");
+                }
+                agent.pass(Some((BrainState::Running, 405, &BOTH)));
+                agent.joint_at(0.1);
+                let value = agent.read().unwrap_or_else(|| panic!("{what}: not moved"));
+                let is_right = match limit {
+                    SpeedLimit::Cautious => value > 0.1 && value <= 0.1 + 0.1 / 6.0 + 1e-5,
+                    SpeedLimit::TopSpeed(speed) => value > 0.1 && value <= 0.1 + speed * 0.05 + 1e-5,
+                    SpeedLimit::ByController => (value - 1.0).abs() < 1e-5,
+                };
+                assert!(is_right, "{what}: {value}");
+            }
+        }
+    }
+
+    /// Report, `next_event`, read every 2 s, with the whole target given to the controller
+    #[test]
+    fn a_slow_loop_moves_a_servo_by_controller() {
+        use crate::feagi_agent_loop::motor_gate::SpeedLimit;
+        let mut agent = Moving::by_default(100);
+        agent.state.link.gate.set_speed_limit(0, SpeedLimit::ByController).expect("a limit");
+        for pass in 0..10 {
+            let (start, burst) = (agent.now, 101 + 60 * pass);
+            let back = start + Duration::from_secs(2);
+            agent.now = back;
+            agent.joint_at(0.5);
+            for step in 0..60 {
+                agent.now = start + Duration::from_micros(33_333 * u64::from(step + 1));
+                agent.used += 1;
+                agent.state.motion.sent(agent.used, agent.state.time(agent.now));
+                let frame = agent.frame_bytes(BrainState::Running, burst + step, true, &[(SERVO, 0, 0, 0)]);
+                let came = agent.now;
+                agent.state.on_frame(&frame, came, back);
+            }
+            agent.now = back;
+            agent.state.on_time(back);
+            assert_eq!(agent.read(), Some(1.0), "pass {pass}");
+        }
+    }
+
+    /// Without reports, the program gives the last value as the start position at `Connected`, `Paused` and `Lost`
+    #[test]
+    fn a_servo_without_reports_moves_from_the_start_position_given_at_each_event() {
+        use crate::feagi_agent_loop::motor_gate::SpeedLimit;
+        for limit in [SpeedLimit::Cautious, SpeedLimit::TopSpeed(0.5), SpeedLimit::ByController] {
+            for timer in [None, Some(500)] {
+                for pause in [true, false] {
+                    let what = format!("{limit:?}, timer {timer:?}, pause {pause}");
+                    let mut agent = Moving::stopping_after(100, timer);
+                    agent.state.link.gate.set_speed_limit(0, limit).expect("a limit");
+                    // At `Connected`
+                    agent.start_at(0.5);
+                    let mut last = 0.5;
+                    for burst in 101..111 {
+                        agent.pass(Some((BrainState::Running, burst, &BOTH)));
+                        last = agent.read().unwrap_or(last);
+                    }
+                    assert!(last > 0.5, "{what}: {last}");
+                    let (mut told, mut since) = (0, 0);
+                    // 3 s of looks after the event, and a bound if none comes
+                    for step in 0..400 {
+                        if since == 150 {
+                            break;
+                        }
+                        let frame = (pause && step % 5 == 0).then_some((BrainState::Paused, 110, &[][..]));
+                        for event in agent.pass(frame).into_iter().flatten() {
+                            if matches!(event, AgentEvent::Paused | AgentEvent::Lost(_)) {
+                                agent.start_at(last);
+                                told += 1;
+                            }
+                        }
+                        // Until the event, which for a silence takes 0.45 s, the move goes on
+                        if told == 0 {
+                            last = agent.read().unwrap_or(last);
+                        } else {
+                            since += 1;
+                            assert_eq!(agent.read(), None, "{what}: pass {step} after the event");
+                        }
+                    }
+                    assert_eq!((told, since), (1, 150), "{what}");
+                    for burst in 400..405 {
+                        agent.pass(Some((BrainState::Running, burst, &[])));
+                    }
+                    if timer.is_some() {
+                        assert!(agent.allow(), "{what}");
+                    }
+                    agent.pass(Some((BrainState::Running, 405, &[(SERVO, 0, 0, false)])));
+                    let value = agent.read().unwrap_or_else(|| panic!("{what}: not moved"));
+                    let is_right = match limit {
+                        SpeedLimit::Cautious => value < last && value >= last - 0.1 / 6.0 - 1e-5,
+                        SpeedLimit::TopSpeed(speed) => value < last && value >= last - speed * 0.05 - 1e-5,
+                        SpeedLimit::ByController => value.abs() < 1e-5,
+                    };
+                    assert!(is_right, "{what}: {value} from {last}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_stop_time_of_half_a_second_needs_6_bursts_a_second() {
+        // 5.9 and 6 bursts a second
+        for (period_us, is_allowed) in [(169_492, false), (166_667, true)] {
+            let mut agent = Moving::new(100);
+            agent.state.motion.stop_without_brain(Duration::from_millis(500));
+            agent.period_us = period_us;
+            agent.after(10, 100, true, &[]);
+            assert_eq!(agent.allow(), is_allowed, "{period_us} us between bursts");
+        }
+    }
+
     #[test]
     fn a_command_fired_in_a_gap_is_not_applied() {
         for (timer, gap) in TIMERS_AND_GAPS {
