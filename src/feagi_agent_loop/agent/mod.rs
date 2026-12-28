@@ -777,7 +777,11 @@ impl FeagiAgent {
             if now >= end {
                 return AgentEvent::Nothing;
             }
-            let wake_at = self.state.wake_at().map_or(end, |at| at.min(end));
+            let mut wake_at = self.state.wake_at().map_or(end, |at| at.min(end));
+            // A program that waits here looks on, as in `next_event`: else its servos would count it as gone
+            if self.state.link.is_registered() {
+                wake_at = wake_at.min(now + SILENCE / 2);
+            }
             let timer = sleep(wake_at.saturating_duration_since(now));
             // Without a registration, what arrives is of no use
             let Some(node) = self.node.as_ref().filter(|_| self.state.link.is_registered()) else {

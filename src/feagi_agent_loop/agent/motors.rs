@@ -567,17 +567,24 @@ impl FeagiAgent {
 
     /// The servo's position to move to, at most as fast as its [`SpeedLimit`] allows. None until its position is given and the brain
     /// then commands it, and again after a pause, a silent brain or a lost permission. A new connection, or with a stop timer a
-    /// silent brain, clears the position too. A servo whose position was ever reported needs a new report after each of
-    /// these, so go on reporting it, also in a pause. One that never reported goes on from its last value, so nothing
-    /// may move it by hand. While it is held
-    /// as stuck, the position its joint was found at. A limited servo moves slower when it is read fewer than 20 times a
+    /// silent brain, clears the position too.
+    ///
+    /// Moves also end when the program didn't look (`next_event`) for 0.45 s. After any of these a servo that was ever
+    /// reported goes on from its newest report if that is younger than 0.45 s, and else waits for a new one. So go on
+    /// reporting it, also in a pause. In each pass call `next_event`, report, read. A loop slower than 0.45 s reads the
+    /// servo, reports it, then calls `next_event` and read: reporting after `next_event` it would lose every command.
+    /// One that never reported goes on from its last value only with [`SpeedLimit::Cautious`] and
+    /// [`SpeedLimit::TopSpeed`]: it has to keep its power and must not be moved by hand. With
+    /// [`SpeedLimit::ByController`] a commanded servo always needs a new report or start position.
+    ///
+    /// While it is held as stuck, the position its joint was found at. A limited servo moves slower when it is read fewer than 20 times a
     /// second. A full push moves the described step size (0.002 of the range without one), and a speed limit cuts larger steps.
     /// A changed limit forgets the position: report it again, also if unchanged.
     /// While steps are followed, a report can change the value without a new command: don't take that for one
     pub fn read_servo(&mut self, unit: usize, channel: u16) -> Option<f32> {
         self.open_unit(unit)?;
         let slot = self.servo_slot(unit, channel)?;
-        self.state.link.gate.read(slot, self.state.time(Instant::now()))
+        self.state.read_gate(slot, Instant::now())
     }
 
     /// The speed the brain's speed area asks of the servo, 0 to 1, where 0 is to stand still. None until that area fires, and while
@@ -608,14 +615,15 @@ impl FeagiAgent {
     }
 
     /// Where axis 0, 1 or 2 of a pointer is to move to: 0 to 1, or -1 to 1 for angles. As [`Self::read_servo`], but None
-    /// until the brain commands an axis whose position is known, also after a pause or a lost permission or link.
+    /// until the brain commands an axis whose position is known, also after a pause or a lost permission or link, or 0.45 s
+    /// without a `next_event`.
     /// A full push moves an axis 0.002 of its range, and a speed limit cuts larger steps
     pub fn read_pointer(&mut self, unit: usize, channel: u16, axis: u8) -> Option<f32> {
         self.state.read_pointer(unit, channel, axis, Instant::now())
     }
 
-    /// Where the axis of a pointer is, at any time, in the range of [`Self::read_pointer`]. As [`Self::report_position`]: an
-    /// axis that was ever reported needs a new report after a pause or a lost brain
+    /// Where the axis of a pointer is, at any time, in the range of [`Self::read_pointer`]. As [`Self::report_position`]: after
+    /// a pause, a lost brain or a late `next_event`, an axis that was ever reported needs a report younger than 0.45 s
     pub fn report_pointer_position(&mut self, unit: usize, channel: u16, axis: u8, position: f32) -> Result<(), MotorGateError> {
         self.state.report_pointer_position(unit, channel, axis, position, Instant::now())
     }
@@ -755,7 +763,7 @@ impl AgentState {
             return None;
         }
         let (slot, lowest) = self.pointer_slot(unit, channel, axis)?;
-        let value = self.link.gate.read(slot, self.time(now))?;
+        let value = self.read_gate(slot, now)?;
         Some(f32::from(lowest) + value * (1.0 - f32::from(lowest)))
     }
 

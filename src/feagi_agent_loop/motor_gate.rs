@@ -6,6 +6,7 @@
 //! **Temporary.** This module, and the agent calls that use it, will be removed and replaced by pipeline stages.
 //! Add nothing here that a pipeline stage does
 
+use crate::feagi_agent_loop::agent_loop::SILENCE;
 use core::time::Duration;
 
 /// The largest move in a quarter of a second, as a fraction of the range, without a declared top speed. For robots whose top speed is not known
@@ -84,8 +85,10 @@ pub struct Slot {
     /// If a command came since [`MotorGate::end_moves`], a clear or a start position. Nothing moves by itself: without
     /// one a read gives nothing, and the position is what was reported last
     commanded: bool,
-    /// The servo has feedback: once a position was reported, [`MotorGate::end_moves`] doesn't keep one
+    /// The servo has feedback: once a position was reported, [`MotorGate::end_moves`] keeps only a fresh report
     reports: bool,
+    /// The newest report and when it came. None once a newer start position was set
+    reported: Option<(f32, Duration)>,
 }
 
 impl Slot {
@@ -104,6 +107,7 @@ impl Slot {
             rest: None,
             commanded: false,
             reports: false,
+            reported: None,
         }
     }
 
@@ -337,7 +341,7 @@ where
     }
 
     /// Where the joint is. A program with feedback goes on reporting it at any time, also while the brain is silent or
-    /// paused: after [`Self::end_moves`] the servo takes no command before its next report. A held servo goes on from it, a quarter second after it was held at the
+    /// paused: after [`Self::end_moves`] the servo takes no command unless its newest report is fresh. A held servo goes on from it, a quarter second after it was held at the
     /// earliest. A joint that got no further towards the last value given for 0.3 s, and is more than 0.10 from it, is
     /// stuck: the servo is held, a read gives where the joint is, and it does not jump once it is free. Any reading
     /// further than all before it counts, so a slow joint is only held if it gets no further than before for 0.3 s: one
@@ -355,7 +359,7 @@ where
             return Err(MotorGateError::NotAPosition);
         }
         let slot = self.servo(slot)?;
-        slot.reports = true;
+        (slot.reports, slot.reported) = (true, Some((position, now)));
         if slot.speed_limit == SpeedLimit::ByController {
             slot.known = Some(position);
             slot.follow(position);
@@ -373,16 +377,18 @@ where
     }
 
     /// A start position the controller knows to be right. With the next command the servo goes on from it, also out of a
-    /// hold. It is not checked, and a speed limit counts from it: a wrong one makes the servo jump. A servo without
-    /// feedback keeps its position over [`Self::end_moves`] and goes on from the last value given, so nothing may move it
-    /// by hand. One that has ever reported doesn't: see [`Self::report_position`]
+    /// hold. It is not checked, and a speed limit counts from it: a wrong one makes the servo jump. A servo that never
+    /// reported goes on from its last value after [`Self::end_moves`] with [`SpeedLimit::Cautious`] and
+    /// [`SpeedLimit::TopSpeed`] only: it has to keep its power and must not be moved by hand. With
+    /// [`SpeedLimit::ByController`] a commanded servo always needs a new report or start position. One that has ever
+    /// reported needs a report: see [`Self::report_position`]
     pub fn set_start_position(&mut self, slot: usize, position: f32) -> Result<(), MotorGateError> {
         if !is_position(position) {
             return Err(MotorGateError::NotAPosition);
         }
         let slot = self.servo(slot)?;
         slot.set_position(position);
-        slot.commanded = false;
+        (slot.commanded, slot.reported) = (false, None);
         if slot.speed_limit == SpeedLimit::ByController {
             slot.known = Some(position);
         }
@@ -394,20 +400,28 @@ where
         self.slots.as_ref().get(slot).is_none_or(|slot| slot.position.is_none())
     }
 
-    /// Ends every move towards a target: for when the brain stops driving, as in a pause. The joint may then sag or
-    /// be moved by hand, so the position of a servo that reports is forgotten, on every call: it needs a report or a
-    /// start position before it takes a command. A servo that never reported keeps where it was, or it would stay held
-    /// after every pause. With [`SpeedLimit::ByController`] the position is forgotten if the servo was commanded, and
-    /// kept if not
-    pub fn end_moves(&mut self) {
+    /// Ends every move towards a target: for when the brain stops driving, as in a pause, or when the program may have
+    /// stood still. The joint may then sag or be moved by hand. A servo that reports goes on from its newest report if
+    /// that is younger than 0.45 s at `now`, and else needs a report or a start position before it takes a command. With
+    /// [`SpeedLimit::ByController`] a commanded servo that never reported needs one too. One that never reported keeps
+    /// where it was with [`SpeedLimit::Cautious`] and [`SpeedLimit::TopSpeed`], or it would stay held after every pause:
+    /// it has to keep its power and must not be moved by hand
+    pub fn end_moves(&mut self, now: Duration) {
         for slot in self.slots.as_mut() {
             // Steps that no read took are dropped
-            slot.position = match slot.speed_limit {
-                SpeedLimit::ByController if slot.commanded => None,
-                SpeedLimit::ByController => slot.position,
-                SpeedLimit::Cautious | SpeedLimit::TopSpeed(_) if slot.reports => None,
-                SpeedLimit::Cautious | SpeedLimit::TopSpeed(_) => slot.position.and(slot.given),
-            };
+            if slot.reports {
+                let is_free = slot.held_since.is_none_or(|at| now.saturating_sub(at) >= HELD_FOR);
+                match slot.reported {
+                    Some((position, at)) if is_free && now.saturating_sub(at) < SILENCE => slot.set_position(position),
+                    _ => slot.position = None,
+                }
+            } else {
+                slot.position = match slot.speed_limit {
+                    SpeedLimit::ByController if slot.commanded => None,
+                    SpeedLimit::ByController => slot.position,
+                    SpeedLimit::Cautious | SpeedLimit::TopSpeed(_) => slot.position.and(slot.given),
+                };
+            }
             (slot.target, slot.commanded, slot.reach) = (None, false, None);
         }
     }
@@ -489,12 +503,11 @@ mod tests {
         assert_eq!(value(&mut gate, 0, 850), None, "pushes that cancel out");
         gate.add(0, Command::Absolute(0.0));
         assert!(close(value(&mut gate, 0, 900), 0.7 - READ));
-        // A pause, or a clear after a lost link: nothing until the next command
-        gate.end_moves();
+        // A pause, or a clear after a lost link: nothing until the next command. The joint followed and says so, and the
+        // move goes on from that fresh report
+        gate.report_position(0, 0.7 - READ, ms(950)).unwrap();
+        gate.end_moves(ms(950));
         assert_eq!(value(&mut gate, 0, 1000), None);
-        // The servo reports, so the position from before the pause isn't kept: it may have been moved since
-        assert!(gate.is_held(0));
-        gate.report_position(0, 0.7 - READ, ms(1050)).unwrap();
         gate.add(0, Command::Step(0.002));
         assert!(close(value(&mut gate, 0, 1100), 0.702 - READ));
         gate.clear();
@@ -631,7 +644,7 @@ mod tests {
             at += 50;
         }
         assert!(close(value(&mut gate, 0, at), 0.5));
-        gate.end_moves();
+        gate.end_moves(ms(at));
         assert_eq!(value(&mut gate, 0, at + 50), None);
     }
 
@@ -658,43 +671,54 @@ mod tests {
         let mut gate = gate();
         gate.add(0, Command::Absolute(1.0));
         let reached = value(&mut gate, 0, 50).unwrap();
-        gate.end_moves();
+        gate.end_moves(ms(50));
         assert_eq!(value(&mut gate, 0, 100), None);
         gate.add(0, Command::Step(0.002));
         assert!(close(value(&mut gate, 0, 150), reached + 0.002));
     }
 
     #[test]
-    fn a_servo_that_reports_goes_on_from_the_report_after_ended_moves() {
+    fn ended_moves_keep_only_a_fresh_report() {
         for (limit, most) in [(SpeedLimit::Cautious, READ), (SpeedLimit::TopSpeed(0.5), 0.025)] {
             let mut gate = gate_with(limit);
-            gate.report_position(0, 0.5, ms(1)).unwrap();
             gate.add(0, Command::Absolute(1.0));
-            value(&mut gate, 0, 50);
-            // The brain stays silent, so the moves end over and over, with reports in between
-            for (at, joint) in [(100, 0.7), (200, 0.2)] {
-                gate.end_moves();
-                gate.end_moves();
-                assert!(gate.is_held(0));
-                gate.add(0, Command::Absolute(1.0));
-                gate.report_position(0, joint, ms(at)).unwrap();
-                assert_eq!(value(&mut gate, 0, at), None, "the command before the report was dropped");
-            }
+            gate.report_position(0, 0.2, ms(1000)).unwrap();
+            // Fresh: the report is the new start, not the value given before
+            gate.end_moves(ms(1449));
+            assert_eq!(value(&mut gate, 0, 1449), None, "the move ended");
             gate.add(0, Command::Absolute(1.0));
-            assert!(close(value(&mut gate, 0, 300), 0.2 + most));
-            // A clear doesn't take away that it reports
+            assert!(close(value(&mut gate, 0, 1449), 0.2 + most));
+            // Too old, and again and again
+            gate.end_moves(ms(1450));
+            gate.end_moves(ms(1500));
+            assert!(gate.is_held(0));
+            gate.add(0, Command::Absolute(1.0));
+            assert_eq!(value(&mut gate, 0, 1500), None);
+            // A clear doesn't take away that it reports, and a start position is newer than every report
+            gate.report_position(0, 0.7, ms(1600)).unwrap();
             gate.clear();
             gate.set_start_position(0, 0.5).unwrap();
-            gate.end_moves();
+            gate.end_moves(ms(1601));
             assert!(gate.is_held(0));
         }
+    }
+
+    #[test]
+    fn a_reported_servo_by_controller_waits_too_if_it_was_never_commanded() {
+        let mut gate = new_gate();
+        gate.set_speed_limit(0, SpeedLimit::ByController).unwrap();
+        gate.report_position(0, 0.5, ms(0)).unwrap();
+        // Moved to 0.1 without reports
+        gate.end_moves(ms(3000));
+        gate.add(0, Command::Step(0.002));
+        assert_eq!(value(&mut gate, 0, 3000), None);
     }
 
     #[test]
     fn a_servo_without_reports_keeps_its_position_over_ended_moves() {
         let mut gate = gate();
         for _ in 0..3 {
-            gate.end_moves();
+            gate.end_moves(ms(1));
         }
         assert!(!gate.is_held(0));
         gate.add(0, Command::Absolute(1.0));
@@ -1024,7 +1048,7 @@ mod tests {
     fn an_ended_move_by_controller_is_not_finished_by_a_step() {
         let mut gate = sent_by_controller();
         value(&mut gate, 0, 50);
-        gate.end_moves();
+        gate.end_moves(ms(50));
         gate.add(0, Command::Step(-0.002));
         assert_eq!(value(&mut gate, 0, 100), None);
         gate.report_position(0, 0.6, ms(150)).unwrap();
@@ -1037,7 +1061,7 @@ mod tests {
         let mut gate = gate_with(SpeedLimit::ByController);
         gate.set_start_position(0, 0.5).unwrap();
         for _ in 0..3 {
-            gate.end_moves();
+            gate.end_moves(ms(1));
         }
         gate.add(0, Command::Absolute(1.0));
         assert_eq!(value(&mut gate, 0, 50), Some(1.0));

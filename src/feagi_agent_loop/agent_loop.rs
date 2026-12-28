@@ -310,14 +310,24 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
         });
     }
 
+    /// A program that didn't look for [`SILENCE`] or longer may have stood still, so its moves end: call it before the
+    /// gate is used. Counted in looks and not in frames read, as a slow brain sends few. A gap of the link is told by
+    /// the silence
+    pub fn end_moves_if_away(&mut self, now: Duration, motion: &Motion) {
+        if motion.not_looked_for(now, SILENCE) {
+            self.gate.end_moves(now);
+        }
+    }
+
     /// Takes a brain frame. None if it isn't one of this registration, or says nothing new
     /// `motion` is told what the frame proves, and what ends it. While the brain may not move the body, the gate's moves end.
     /// For the permission to move, the frame counts from when it `came`, which is `now` for a caller that reads it at once
     pub fn on_frame<'a>(&mut self, payload: &'a [u8], came: Duration, now: Duration, motion: &mut Motion) -> Option<LoopEvent<'a>> {
+        self.end_moves_if_away(now, motion);
         motion.look(now, motion.proof_limit(self.burst_period_us()));
         let event = self.take_frame(payload, came, now, motion);
         if !motion.may_move(came) {
-            self.gate.end_moves();
+            self.gate.end_moves(now);
         }
         event
     }
@@ -442,10 +452,11 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
 
     /// What time alone does: a connection falls silent, and is given up after the lease time without any brain frame
     pub fn on_time(&mut self, now: Duration, motion: &mut Motion) -> Option<LostReason> {
+        self.end_moves_if_away(now, motion);
         motion.look(now, motion.proof_limit(self.burst_period_us()));
         // All that waited was read, so a permission that ran out is over
         if !motion.may_move(now) {
-            self.gate.end_moves();
+            self.gate.end_moves(now);
         }
         let link = self.link.as_mut()?;
         let is_over = now >= link.last_read + self.lease;
@@ -456,10 +467,13 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
             if motion.has_stop_timer() {
                 self.gate.clear();
             } else {
-                self.gate.end_moves();
+                self.gate.end_moves(now);
             }
             motion.silent();
             said = Some(LostReason::Silence);
+        } else if is_silent || link.told == Told::Silent {
+            // On every look, or a report made early in the silence would stay good for any time
+            self.gate.end_moves(now);
         }
         if is_over {
             self.disconnect(Some(now), motion);

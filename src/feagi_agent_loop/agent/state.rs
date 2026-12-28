@@ -322,6 +322,13 @@ impl AgentState {
         }
     }
 
+    /// A read of the gate. A program that reads before it looks again, after it stood still, gets nothing old
+    pub(super) fn read_gate(&mut self, slot: usize, now: Instant) -> Option<f32> {
+        let now = self.time(now);
+        self.link.end_moves_if_away(now, &self.motion);
+        self.link.gate.read(slot, now)
+    }
+
     /// What time alone does
     pub(super) fn on_time(&mut self, now: Instant) -> Option<AgentEvent> {
         let now = self.time(now);
@@ -398,6 +405,7 @@ impl Confirmation {
 
 #[cfg(test)]
 mod tests {
+    use crate::feagi_agent_loop::connection::BRAIN_FRAME_CAPACITY;
     use super::super::motors::gate_slots;
     use super::super::LostReason;
     use super::*;
@@ -1432,6 +1440,133 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The program stood still, with a full queue of frames waiting or none, and the arm dropped meanwhile. Frames came
+    /// every 10 ms. No value until a report and a new command, also with a report just before it stood still
+    #[test]
+    fn a_frozen_program_gives_nothing_until_a_new_report() {
+        for waiting in [0, 10, BRAIN_FRAME_CAPACITY, 300] {
+            for report_first in [true, false] {
+                let what = format!("{waiting} frames waiting, report first {report_first}");
+                let mut agent = Moving::by_default(100);
+                agent.joint_at(0.5);
+                for burst in 100..110 {
+                    agent.after(10, burst, true, &BOTH);
+                    agent.joint_at(0.5);
+                }
+                assert!(agent.servo().is_some(), "{what}");
+                let start = agent.now;
+                let back = start + Duration::from_secs(3);
+                // Moved to 0.1 while the program stood
+                for step in 0..waiting {
+                    agent.now = start + Duration::from_millis(10 * (step as u64 + 1));
+                    agent.used += 1;
+                    agent.state.motion.sent(agent.used, agent.state.time(agent.now));
+                    let frame = agent.frame_bytes(BrainState::Running, 110 + step as u32, true, &[(SERVO, 0, 0, 0)]);
+                    let came = agent.now;
+                    agent.state.on_frame(&frame, came, back);
+                }
+                agent.now = back;
+                if report_first {
+                    // As a program that reads before it looks
+                    agent.joint_at(0.1);
+                    assert_eq!(agent.state.read_gate(0, back), None, "{what}: before the look");
+                } else {
+                    agent.state.on_time(back);
+                    assert_eq!(agent.servo(), None, "{what}: before the report");
+                    agent.joint_at(0.1);
+                }
+                agent.state.on_time(back);
+                assert_eq!(agent.servo(), None, "{what}: no new command");
+                agent.after(10, 500, true, &BOTH);
+                let given = agent.servo().expect("commanded");
+                assert!((given - 0.1).abs() <= 0.1 / 6.0 + 1e-5, "{what}: {given}");
+            }
+        }
+    }
+
+    /// Looks often enough, so nothing ends: also with a brain of 0.1 bursts a second
+    #[test]
+    fn a_program_that_looks_every_100_ms_loses_nothing() {
+        for period_ms in [100, 10_000] {
+            let mut agent = Moving::by_default(100);
+            agent.period_us = period_ms * 1000;
+            let (mut joint, mut given) = (0.5_f32, 0);
+            agent.joint_at(joint);
+            for step in 1..=400u32 {
+                agent.now += Duration::from_millis(100);
+                if step % (period_ms / 100) == 0 {
+                    agent.used += 1;
+                    agent.state.motion.sent(agent.used, agent.state.time(agent.now));
+                    agent.frame(100 + step, true, &BOTH);
+                }
+                agent.state.on_time(agent.now);
+                agent.joint_at(joint);
+                if let Some(value) = agent.servo() {
+                    assert!((value - joint).abs() <= 0.1 / 6.0 + 1e-5, "period {period_ms} ms: {value} from {joint}");
+                    (joint, given) = (value, given + 1);
+                }
+            }
+            assert!(given >= 10, "period {period_ms} ms: {given} values, joint at {joint}");
+        }
+    }
+
+    /// The loop of a slow program: read the joint, report it, look, read the servo, every 2 s. The joint also sags between
+    /// the passes, and each value starts from where it was just reported
+    #[test]
+    fn a_slow_loop_that_reports_before_it_looks_moves_its_servo() {
+        for bursts_a_second in [30, 100] {
+            let mut agent = Moving::by_default(100);
+            agent.period_us = 1_000_000 / bursts_a_second;
+            agent.joint_at(0.5);
+            let mut joint = 0.5_f32;
+            let mut burst = 100;
+            for pass in 0..10 {
+                let start = agent.now;
+                let back = start + Duration::from_secs(2);
+                joint -= 0.005;
+                agent.now = back;
+                agent.joint_at(joint);
+                for step in 0..2 * bursts_a_second {
+                    agent.now = start + Duration::from_micros(u64::from(agent.period_us) * u64::from(step + 1));
+                    agent.used += 1;
+                    agent.state.motion.sent(agent.used, agent.state.time(agent.now));
+                    burst += 1;
+                    let frame = agent.frame_bytes(BrainState::Running, burst, true, &[(SERVO, 0, 0, 0)]);
+                    let came = agent.now;
+                    agent.state.on_frame(&frame, came, back);
+                }
+                agent.now = back;
+                agent.state.on_time(back);
+                let value = agent.servo().unwrap_or_else(|| panic!("{bursts_a_second} a second, pass {pass}: nothing"));
+                let moved = value - joint;
+                assert!(moved > 0.0 && moved <= 0.1 / 6.0 + 1e-5, "{bursts_a_second} a second: {value} from {joint}");
+                joint = value;
+            }
+        }
+    }
+
+    /// A report just as the brain fell silent is not good for any time
+    #[test]
+    fn a_report_early_in_a_silence_is_old_when_the_brain_is_back() {
+        let mut agent = Moving::by_default(100);
+        agent.joint_at(0.5);
+        for burst in 100..110 {
+            agent.after(10, burst, true, &BOTH);
+            agent.joint_at(0.5);
+        }
+        while agent.silent_for(50).is_empty() {}
+        agent.joint_at(0.5);
+        agent.silent_for(3000);
+        // Moved to 0.1 without a report
+        agent.after(10, 400, true, &BOTH);
+        agent.after(10, 401, true, &BOTH);
+        assert_eq!(agent.servo(), None, "no report since");
+        agent.joint_at(0.1);
+        agent.after(10, 402, true, &BOTH);
+        let given = agent.servo().expect("commanded");
+        assert!((given - 0.1).abs() <= 0.1 / 6.0 + 1e-5, "{given}");
     }
 
     #[test]

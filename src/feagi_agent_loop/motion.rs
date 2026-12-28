@@ -207,6 +207,11 @@ impl Motion {
         self.allowed && !self.found_run_out.load(Ordering::Relaxed)
     }
 
+    /// Whether the program didn't look for `this_long` or longer, before [`Self::look`] notes this look
+    pub fn not_looked_for(&self, now: Duration, this_long: Duration) -> bool {
+        self.looked.is_some_and(|at| now.saturating_sub(at) >= this_long)
+    }
+
     /// What arrived is looked at. A program that didn't look for longer than `lasts`, which is how long a proof lasts,
     /// loses the permission, whatever waits to be read
     pub fn look(&mut self, now: Duration, lasts: Duration) {
