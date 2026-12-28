@@ -60,7 +60,7 @@ fn notes_and_controls_of_two_instruments_come_back_and_are_released_by_silence()
     let brain = Brain::start_with_genome(GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite()));
     for area in areas {
         let edit = json!({ "cortical_id": area.to_base_64().as_str(), "neuron_fire_threshold": THRESHOLD });
-        let (status, body) = brain.call("PUT", "/v1/cortical_area/cortical_area", &edit.to_string());
+        let (status, body) = brain.call("PUT", "/v1/cortical_area/cortical_area", edit.to_string());
         assert_eq!(status, 200, "{body}");
     }
     let mut agent = FeagiAgent::new(network(brain.zenoh), id("midi"), &units, SafeStop::LeftToController).unwrap();

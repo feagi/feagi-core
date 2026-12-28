@@ -4,7 +4,9 @@
 use feagi_interop::transport::zenoh::zenoh_std::zenoh_configuration_builder::transport::ZenohLinkTx;
 use feagi_interop::transport::zenoh::zenoh_worker_requests::ZenohSample;
 use feagi_io_units::GivenName;
+use super::ordered::{OrderedMotors, OrderedQueue};
 use super::{AgentEvent, BurstReport, SensorName, TooOldData, UnitState};
+use crate::frames::read_brain_frame;
 use crate::frames::AreaSet;
 use crate::agent_loop::{AgentLoop, LoopEvent, SILENCE};
 use crate::connection::Registered;
@@ -45,7 +47,9 @@ pub(super) struct AgentState {
     /// Where the sensor frames of the registration go
     pub(super) sensor_key: Option<Key>,
     /// Where the brain writes to this agent. None before the first registration
-    brain_keys: Option<[Key; 2]>,
+    pub(super) brain_keys: Option<[Key; 2]>,
+    /// None unless the program asked for the values of every burst
+    pub(super) ordered: Option<OrderedQueue>,
 }
 
 impl AgentState {
@@ -66,6 +70,7 @@ impl AgentState {
             oldest_of_frame: [(0, 0); FRAMES_REMEMBERED],
             sensor_key: None,
             brain_keys: None,
+            ordered: None,
         }
     }
 
@@ -170,6 +175,9 @@ impl AgentState {
         let Registered { sensor_key, brain_keys, registration } = registered;
         self.units.iter_mut().for_each(UnitState::forget_values);
         self.shown = self.shown.map(|_| false);
+        if let Some(queue) = &mut self.ordered {
+            queue.clear();
+        }
         let shows_only = self.shows_only();
         let mut movable = AreaSet::default();
         for (number, area) in registration.areas.iter().enumerate() {
@@ -204,9 +212,20 @@ impl AgentState {
     /// Takes a brain frame, which counts from when it `came`. None if it says nothing to the program
     pub(super) fn on_frame(&mut self, payload: &[u8], came: Instant, now: Instant) -> Option<AgentEvent> {
         let (came, now) = (self.time(came), self.time(now));
+        let heard = self.link.last_burst();
         let event = self.link.on_frame(payload, came, now, &mut self.motion);
+        // With a motor rate in force, a frame without values says which burst the brain is at: that one isn't lost.
+        // Before the first snapshot the burst may be the one kept from before the agent registered
+        if let (Some(queue), Some(burst), Some(_)) = (&mut self.ordered, self.link.last_burst(), self.motor_rate_hz) {
+            let has_no_values = read_brain_frame(payload).is_ok_and(|(header, _)| !header.has_motor_values);
+            if heard != Some(burst) && queue.has_started() && has_no_values {
+                queue.hear(burst);
+            }
+        }
         let may_move = self.motion.may_move(came);
         if self.link.take_gap() {
+            // A release may be among the values that were dropped
+            self.units.iter_mut().for_each(UnitState::release_notes);
             self.end_showing();
         }
         let shows_only = self.shows_only();
@@ -220,6 +239,7 @@ impl AgentState {
                 // What waited unread this long is too old to act on
                 let waited = now.saturating_sub(came) >= SILENCE;
                 if waited {
+                    self.units.iter_mut().for_each(UnitState::release_notes);
                     self.end_showing();
                 } else {
                     self.shown = self.shown.map(|_| true);
@@ -242,9 +262,19 @@ impl AgentState {
                     }
                 }
                 self.motor_frame_came = Some(came);
+                if let Some(queue) = &mut self.ordered {
+                    if waited {
+                        queue.skip(report.burst);
+                    } else {
+                        queue.push(report, &self.units, came);
+                    }
+                }
                 AgentEvent::Burst(report)
             }
             LoopEvent::Paused => {
+                if let Some(queue) = &mut self.ordered {
+                    queue.interrupt(OrderedMotors::Paused);
+                }
                 self.silence();
                 self.units.iter_mut().for_each(UnitState::reset_controls);
                 AgentEvent::Paused
@@ -271,6 +301,9 @@ impl AgentState {
     }
 
     fn lost(&mut self, reason: super::LostReason) -> AgentEvent {
+        if let Some(queue) = &mut self.ordered {
+            queue.interrupt(OrderedMotors::Lost(reason));
+        }
         self.silence();
         AgentEvent::Lost(reason)
     }
@@ -304,6 +337,9 @@ impl AgentState {
     pub(super) fn disconnect(&mut self, next_attempt: Option<Instant>) {
         let next_attempt = next_attempt.map(|at| self.time(at));
         self.link.disconnect(next_attempt, &mut self.motion);
+        if let Some(queue) = &mut self.ordered {
+            queue.clear();
+        }
     }
 }
 

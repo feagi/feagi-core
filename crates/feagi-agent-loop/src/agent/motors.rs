@@ -7,7 +7,7 @@ use crate::motor_gate::{Command, MotorGateError, Slot, SpeedLimit};
 use core::num::NonZeroUsize;
 use core::time::Duration;
 use feagi_io_units::coders::servo::DEFAULT_STEP;
-use feagi_io_units::{GazeCommands, GazeState, GridLayout, Joint, MidiControl, MidiControls, PercentageLayout, PointerState, ServoState, SlidersState, SpectrumColumn, Voxel};
+use feagi_io_units::{GazeCommands, GazeState, GridLayout, Joint, MidiControl, MidiControls, MidiLayout, PercentageLayout, PointerState, ServoState, SlidersState, SpectrumColumn, Voxel};
 use std::time::Instant;
 
 /// Long enough for a program that fires a speed every few bursts, short enough that a motor doesn't run far
@@ -165,8 +165,14 @@ impl UnitState {
                 columns.fill(SpectrumColumn::default());
                 changed.fill(true);
             }
-            Self::Midi { notes, .. } => notes.fill(0.0),
+            Self::Midi { .. } => self.release_notes(),
             _ => {}
+        }
+    }
+
+    pub(super) fn release_notes(&mut self) {
+        if let Self::Midi { notes, .. } = self {
+            notes.fill(0.0);
         }
     }
 
@@ -406,6 +412,18 @@ impl UnitState {
     }
 }
 
+/// One channel's part of the values of all channels
+pub(super) fn midi_channel<'a>(
+    layout: &MidiLayout,
+    notes: &'a [f32],
+    controls: &'a [Option<f32>],
+    channel: u16,
+) -> Option<(&'a [f32], &'a MidiControls)> {
+    let notes = notes.chunks_exact(layout.notes() as usize).nth(usize::from(channel))?;
+    let controls = controls.get(usize::from(channel) * MidiControl::COUNT..)?.first_chunk()?;
+    Some((notes, controls))
+}
+
 impl FeagiAgent {
     //region Motors
 
@@ -525,16 +543,17 @@ impl FeagiAgent {
     }
 
     /// The notes and controls of one channel of a MIDI output after the last burst: a strength of 0 to 1 per note, 0 when
-    /// silent, and None for a control that didn't fire.
+    /// silent, and None for a control that didn't fire, which means pedal up, pitch bend centred and no modulation.
+    /// None for volume says nothing, so keep the last volume.
+    /// MIDI needs no permission to move: don't drive with it what can move or hurt someone. Notes are released when
+    /// values are dropped. A motor rate leaves bursts out, and a short note with them, so set none for an instrument.
+    /// [`Self::disconnect`] releases nothing: the program has to
     /// A pause releases the notes and sets the controls to None. A lost brain releases the notes and keeps the controls
     pub fn motor_midi(&self, unit: usize, channel: u16) -> Option<(&[f32], &MidiControls)> {
         let UnitState::Midi { layout, notes, controls, .. } = self.open_unit(unit)? else {
             return None;
         };
-        let per_channel = layout.notes() as usize;
-        let notes = notes.chunks_exact(per_channel).nth(usize::from(channel))?;
-        let controls = controls.get(usize::from(channel) * MidiControl::COUNT..)?.first_chunk()?;
-        Some((notes, controls))
+        midi_channel(layout, notes, controls, channel)
     }
 
     // The calls below are temporary, as is `crate::motor_gate`: pipeline stages will replace them
@@ -808,7 +827,7 @@ pub(super) fn gate_slots(units: &[UnitState]) -> (Vec<Slot>, Vec<Vec<usize>>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::{AgentEvent, FeagiAgentError, LostReason};
     use super::*;
     use crate::connection::Registered;
@@ -820,7 +839,7 @@ mod tests {
     use core::time::Duration;
     use feagi_interop::node::feagi_node_id::FeagiNodeID;
     use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
-    use feagi_io_units::{CorticalUnitSpawnRequest, Frames, MidiLayout, MotorUnit, Unit, UnitCoder};
+    use feagi_io_units::{CorticalUnitSpawnRequest, Frames, MotorUnit, Unit, UnitCoder};
 
     const SIZE: [u32; 3] = [3, 1, 10];
 
@@ -828,7 +847,7 @@ mod tests {
         CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::ImageEnhancements))
     }
 
-    fn agent_of(request: CorticalUnitSpawnRequest) -> Result<FeagiAgent, FeagiAgentError> {
+    pub(in super::super) fn agent_of(request: CorticalUnitSpawnRequest) -> Result<FeagiAgent, FeagiAgentError> {
         let mut network = ZenohConfigurationBuilder::new();
         // Never opened. Port 0 leaves the choice to the system
         network.set_ws_server_bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)));
@@ -969,7 +988,7 @@ mod tests {
     }
 
     /// Two MIDI outputs of two channels and four notes, registered
-    fn instruments() -> (FeagiAgent, [MidiLayout; 2]) {
+    pub(in super::super) fn instruments() -> (FeagiAgent, [MidiLayout; 2]) {
         let requests = [0, 1].map(|group| {
             CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::MidiOutput))
                 .with_group(group)
@@ -989,7 +1008,7 @@ mod tests {
         (agent, layouts)
     }
 
-    fn register_instruments(agent: &mut FeagiAgent, requests: &[CorticalUnitSpawnRequest]) {
+    pub(in super::super) fn register_instruments(agent: &mut FeagiAgent, requests: &[CorticalUnitSpawnRequest]) {
         let node = FeagiNodeID::new_random();
         let areas = requests
             .iter()
@@ -1021,7 +1040,13 @@ mod tests {
     }
 
     /// A burst in which these voxels fired, each in an area by its number
-    fn fire(agent: &mut FeagiAgent, burst: u32, fired: &[(u16, Voxel)]) {
+    pub(in super::super) fn fire(agent: &mut FeagiAgent, burst: u32, fired: &[(u16, Voxel)]) {
+        let payload = midi_payload(agent, burst, fired);
+        agent.state.on_frame(&payload, Instant::now(), Instant::now()).expect("a burst");
+    }
+
+    /// The brain frame of a burst in which these voxels fired
+    pub(in super::super) fn midi_payload(agent: &FeagiAgent, burst: u32, fired: &[(u16, Voxel)]) -> Vec<u8> {
         let header = BrainHeader {
             state: BrainState::Running,
             session: 1,
@@ -1048,12 +1073,11 @@ mod tests {
                 writer.write_voxel(place, voxel.strength_value()).expect("room");
             }
         }
-        let length = writer.finish().len();
-        agent.state.on_frame(&buffer[..length], Instant::now(), Instant::now()).expect("a burst");
+        writer.finish().to_vec()
     }
 
     /// The voxels of one channel as its coder writes them, for the areas of the instrument at `unit`
-    fn played(layout: MidiLayout, unit: u16, channel: u16, notes: &[f32], controls: &MidiControls) -> Vec<(u16, Voxel)> {
+    pub(in super::super) fn played(layout: MidiLayout, unit: u16, channel: u16, notes: &[f32], controls: &MidiControls) -> Vec<(u16, Voxel)> {
         let mut voxels = Vec::new();
         layout
             .encode_notes(channel, notes, |voxel| {

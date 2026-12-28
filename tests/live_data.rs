@@ -40,6 +40,8 @@ mod new_units;
 mod old_data;
 #[path = "live_data/old_motor_values.rs"]
 mod old_motor_values;
+#[path = "live_data/ordered.rs"]
+mod ordered;
 #[path = "live_data/pictures.rs"]
 mod pictures;
 #[path = "live_data/sliders.rs"]

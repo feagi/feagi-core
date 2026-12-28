@@ -209,6 +209,12 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
         self.motor_rate_hz
     }
 
+    /// The burst heard of last, also from a frame without motor values
+    #[cfg(feature = "std")]
+    pub(crate) fn last_burst(&self) -> Option<u32> {
+        self.link.as_ref().and_then(|link| link.last_burst)
+    }
+
     pub fn session(&self) -> Option<u32> {
         self.link.as_ref().map(|link| link.session)
     }

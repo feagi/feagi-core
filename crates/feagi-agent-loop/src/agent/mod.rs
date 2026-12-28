@@ -2,8 +2,10 @@
 //! Nothing runs in the background: call [`FeagiAgent::next_event`] often.
 
 mod motors;
+mod ordered;
 mod sensors;
 mod state;
+pub use ordered::{MotorSnapshot, OrderedMotors};
 pub use sensors::{ValueShape, LONGEST_WAIT_FOR_TIME};
 
 pub use crate::agent_loop::{BurstReport, LostReason};
@@ -64,6 +66,8 @@ pub enum FeagiAgentError {
     TooManyUnits,
     #[error("Unit {unit} is of a kind agents can't handle yet")]
     NotSupportedYet { unit: u8 },
+    #[error("Unit {unit} (counting from 0) can't give its values burst by burst. This works only for numbers, grids and MIDI that move nothing")]
+    NotOrdered { unit: u8 },
     #[error("Unit {unit} (counting from 0) can't be used here, because this agent only shows what the brain gives. Use only poses and miscellaneous outputs here, and a normal agent for the others")]
     NotForDisplay { unit: u8 },
     #[error("An agent that only shows what the brain gives moves nothing, so it has no stop time to set")]

@@ -157,7 +157,7 @@ pub mod migrator {
 #[cfg(feature = "std")]
 pub mod pns {
     pub mod agent {
-        pub use feagi_agent_loop::agent::{AgentEvent, BurstReport, FeagiAgent, FeagiAgentError, LostReason, NotConfirmed, ValueShape};
+        pub use feagi_agent_loop::agent::{AgentEvent, BurstReport, FeagiAgent, FeagiAgentError, LostReason, MotorSnapshot, NotConfirmed, OrderedMotors, ValueShape};
         /// What the calls for sound and poses, and their errors, take and give
         pub use feagi_io_units::{CoderError, Colours, Joint, SpectrumColumn, ValueCount};
     }
