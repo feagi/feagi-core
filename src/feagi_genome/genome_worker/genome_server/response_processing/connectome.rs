@@ -39,9 +39,7 @@ pub(in crate::feagi_genome) async fn connectome_response<FIQ: FeagiIndexQuantiza
             }
             ConnectomeRequests::ReadAgentAreas(_) => ConnectomeResponses::ReadAgentAreas(Ok(agent_areas(graph))),
             ConnectomeRequests::DeleteAgentAreas(request) => ConnectomeResponses::DeleteAgentAreas(forget_agent(graph, &request.agent_uuid)),
-            ConnectomeRequests::EditAgentAreasScope(request) => ConnectomeResponses::EditAgentAreasScope(tell_scope(told_scope, &request.scope).inspect(|told| {
-                graph.adopt_owner_scope(&told.scope);
-            })),
+            ConnectomeRequests::EditAgentAreasScope(request) => ConnectomeResponses::EditAgentAreasScope(tell_scope(told_scope, &request.scope)),
             ConnectomeRequests::ReadCorticalAreaListTypes(_) => {
                 ConnectomeResponses::ReadCorticalAreaListTypes(Ok(ReadCorticalAreaListTypesFeagiRequestMessageResponse {
                     types: areas_by_unit(graph),
@@ -143,7 +141,7 @@ fn forget_agent<FIQ: FeagiIndexQuantization>(
     Ok(DeleteAgentAreasFeagiRequestMessageResponse { cortical_area_ids: areas.iter().map(|id| id.to_base_64()).collect() })
 }
 
-/// Remembers the scope for the loads to come. It never drops an agent of the running brain, which may be saved next
+/// Remembers the scope for the loads to come. The running brain, which may be saved next, stays as it is
 fn tell_scope(
     told_scope: &mut Option<String>,
     scope: &str,

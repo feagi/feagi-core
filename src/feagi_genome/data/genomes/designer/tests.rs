@@ -5315,17 +5315,14 @@ fn a_connected_agent_is_not_forgotten_and_a_forgotten_unit_goes_to_the_next_with
 }
 
 #[test]
-fn telling_a_scope_never_drops_an_agent_and_entering_another_one_keeps_every_connection() {
+fn entering_another_scope_drops_every_agent_and_no_connection() {
     let (mut brain, ids, areas) = brain_with(&[vision(8)]);
-    brain.designer.note_areas_used_by_agent(7, areas[0].clone());
-    // A brain without a scope takes the one told, one that has a scope keeps it
-    brain.designer.adopt_owner_scope("here");
-    brain.designer.adopt_owner_scope("there");
-    assert_eq!(brain.designer.owner_scope(), Some("here"));
-    assert_eq!(brain.record_of(1).len(), 1);
+    // A brain without a scope takes the first one and keeps its agents
+    assert!(brain.designer.enter_owner_scope("here").is_empty());
     assert!(brain.designer.enter_owner_scope("here").is_empty());
     assert_eq!(brain.designer.enter_owner_scope("there"), [owner(1)]);
     assert!(brain.designer.unit_owners.is_empty());
+    assert_eq!(brain.designer.owner_scope(), Some("there"));
     assert!(brain.designer.cortical_areas[&areas[0][0]].1.incoming_mappings.contains(&ids.a));
     brain.stop();
 }

@@ -160,12 +160,13 @@ fn forget_scope_and_the_file_to_share() {
     let told = |name: &str| (200, json!({"scope": name, "dropped_plate_ids": []}));
     let forgotten_two = (Some(json!(2)), 0);
 
+    let running = || call(address, "GET", "/v1/connectome/agent_areas", None).1["scope"].clone();
     // No scope told and none given
     assert_eq!(load(&saved, ""), (None, 2));
     assert_eq!(scope("  "), (400, refusal(400, "scope must not be empty")));
-    // Telling another scope leaves the running brain its agents, and the next load forgets them
+    // Telling another scope leaves the running brain as it is, and the next load forgets its agents
     assert_eq!(scope("there"), told("there"));
-    assert_eq!(kept(), 2);
+    assert_eq!((kept(), running()), (2, json!("here")));
     assert_eq!(load(&saved, ""), forgotten_two);
     assert_eq!(scope("here"), told("here"));
     assert_eq!(load(&saved, ""), (None, 2));
@@ -176,6 +177,13 @@ fn forget_scope_and_the_file_to_share() {
     assert_eq!(load(&saved, ""), (None, 2));
     // A shared copy has no scope that could differ, and no agents
     assert_eq!(load(&shared, "?scope=elsewhere"), (None, 0));
+    // A brain without a scope gets the told one when it is loaded, not before
+    assert_eq!(load(&shared, ""), (None, 0));
+    assert_eq!(running(), json!("elsewhere"));
+    assert_eq!(scope("here"), told("here"));
+    assert_eq!(running(), json!("elsewhere"));
+    assert_eq!(load(&shared, ""), (None, 0));
+    assert_eq!(running(), json!("here"));
     assert_eq!(call(address, "GET", "/v1/connectome/properties/mappings", None).1, mappings);
     // Told without a brain
     let (status, _) = send(address, "POST", "/v1/genome/reset", "application/json", b"");
