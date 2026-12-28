@@ -48,13 +48,15 @@ fn hears_of(connection: &Connection, number: u16) -> bool {
 }
 
 /// Sends one signal to the Death area and waits until the agent with a motor hears of it. False if the brain refused the
-/// signal as too old. Panics if the news doesn't come although it wasn't refused, and says if the brain used the signal
-fn fire_death_once(moving: &Connection, number: u16, sensing: &Connection, area: u16, sequence: u32) -> bool {
+/// signal as too old, as it does with one that says it is `age_ms` old. Panics if the news doesn't come although the signal
+/// wasn't refused, and says if the brain used it.
+/// Can't see one case: a late burst uses the signal, which then counts as too old, and the news of that death gets lost
+fn fire_death_once(moving: &Connection, number: u16, sensing: &Connection, area: u16, sequence: u32, age_ms: u32) -> bool {
     let mut buffer = [0; 64];
     let header = SensorHeader {
         session: sensing.registration().session.get(),
         sequence,
-        echo_ms: super::time_now(sensing),
+        echo_ms: super::time_now(sensing).wrapping_sub(age_ms),
     };
     let mut writer = FrameWriter::new_sensor(&mut buffer, header).unwrap();
     writer.start_area(area).unwrap();
@@ -69,7 +71,9 @@ fn fire_death_once(moving: &Connection, number: u16, sensing: &Connection, area:
         if let Some((refused, used)) = sensing.read_next(|header, _| (header.refused, header.sensor_note.used())).expect("connected") {
             was_used |= used == Some(sequence);
             match refused {
-                Some((of, FrameError::TooOld)) if of == sequence => refused_at = Some(Instant::now()),
+                // Said again with every brain frame until a newer signal is used
+                Some((of, FrameError::TooOld)) if of == sequence => _ = refused_at.get_or_insert_with(Instant::now),
+                Some((of, FrameError::TooOld)) if of < sequence => {}
                 Some(other) => panic!("the signal was refused: {other:?}"),
                 None => {}
             }
@@ -98,8 +102,9 @@ fn only_an_agent_with_a_motor_hears_that_the_brain_died() {
 
     let area = sensing.registration().number_of_stimulated_area(0).unwrap();
     // Only one that the brain refused for its age may be sent again. After any other, the news has to come
+    assert!(!fire_death_once(&moving, number, &sensing, area, 1, 1000), "a signal of a second ago is too old");
     let mut refusals = 0;
-    while !fire_death_once(&moving, number, &sensing, area, refusals + 1) {
+    while !fire_death_once(&moving, number, &sensing, area, refusals + 2, 0) {
         refusals += 1;
         assert!(refusals < 5, "every one of {refusals} signals was refused as too old");
     }
