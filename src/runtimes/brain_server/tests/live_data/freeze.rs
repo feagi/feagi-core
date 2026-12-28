@@ -211,7 +211,8 @@ fn an_edit_does_not_stop_a_body() {
 #[test]
 fn a_body_keeps_moving_at_the_lowest_motor_rate_on_the_slowest_brain_for_it() {
     let brain = Brain::start_with_genome(body_genome(10.0));
-    let mut agent = body_agent(brain.zenoh);
+    // Room for a busy computer. The exact limit is tested with a clock of its own, in the agent's state
+    let mut agent = agent_stopping_after(brain.zenoh, Duration::from_secs(1));
     agent.set_motor_rate(Some(5.0));
     move_steadily(&mut agent, STEADY * 3);
     agent.disconnect();
@@ -222,13 +223,21 @@ fn a_body_keeps_moving_at_the_lowest_motor_rate_on_the_slowest_brain_for_it() {
 fn a_low_motor_rate_and_a_slow_program_still_stop_in_time() {
     let brain = Brain::start_with_genome(body_genome(30.0));
     let (address, cut_to_brain, cut_from_brain) = cable(brain.zenoh);
-    let mut agent = body_agent(address);
+    // Room for a busy computer while it moves
+    let mut agent = agent_stopping_after(address, Duration::from_secs(1));
     agent.set_motor_rate(Some(5.0));
     move_steadily(&mut agent, STEADY);
     for _ in 0..20 {
         thread::sleep(Duration::from_millis(100));
         agent.next_event(Duration::from_millis(1));
         assert!(agent.may_move(), "a program that looks every 100 ms");
+    }
+    // The stop after a cut is measured with the shortest time
+    agent.stop_without_brain(Duration::from_millis(450)).expect("a stop time");
+    let start = Instant::now();
+    while !agent.allow_motion() {
+        agent.next_event(Duration::from_millis(1));
+        assert!(start.elapsed() < LIMIT, "no motion allowed");
     }
     cut_to_brain.send(()).expect("a cable");
     cut_from_brain.send(()).expect("a cable");

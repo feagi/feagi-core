@@ -1412,6 +1412,53 @@ mod tests {
         }
     }
 
+    /// The shortest stop time at a motor rate of 5: every frame on time, and only the empty sensor frames that the agent
+    /// sends by itself
+    #[test]
+    fn a_healthy_brain_at_a_motor_rate_of_5_never_stops_a_body_with_the_shortest_timer() {
+        // The time between bursts in microseconds, and every how many bursts a motor frame comes
+        for (period_us, every) in [(100_000u64, 2), (33_333, 6)] {
+            for (look, phase) in core::iter::once((1, 0)).chain((0..100).map(|phase| (100, phase))) {
+                let mut agent = Moving::stopping_after(100, Some(450));
+                agent.state.link.set_motor_rate(Some(5.0));
+                agent.period_us = period_us as u32;
+                let start = agent.now;
+                let at = |ms| start + Duration::from_millis(ms);
+                // Each sensor frame and when it went. The brain uses the newest that went before its burst
+                let mut sent = vec![(agent.used, 0)];
+                let (mut on_the_way, mut commands) = (std::collections::VecDeque::new(), 0);
+                for ms in 1..=10_000u64 {
+                    let burst = ms * 1000 / period_us;
+                    if burst != (ms - 1) * 1000 / period_us {
+                        let is_motor = burst.is_multiple_of(every);
+                        let fired: &[_] = if is_motor { &[(ROTARY, 0, 0, 0)] } else { &[] };
+                        agent.used = sent.iter().rev().find(|(_, went)| *went < ms).expect("one went").0;
+                        agent.now = at(ms);
+                        let frame = agent.frame_bytes(BrainState::Running, 100 + burst as u32, is_motor, fired);
+                        on_the_way.push_back((frame, at(ms + 1), is_motor));
+                    }
+                    if ms % look != phase {
+                        continue;
+                    }
+                    let now = at(ms);
+                    while on_the_way.front().is_some_and(|(_, came, _)| *came <= now) {
+                        let (frame, came, is_motor) = on_the_way.pop_front().expect("a frame");
+                        agent.state.on_frame(&frame, came, now);
+                        commands += u32::from(is_motor);
+                    }
+                    agent.state.on_time(now);
+                    assert!(agent.state.may_move(now), "{period_us} us, looks every {look} ms from {phase}: stopped after {ms} ms");
+                    let &(last, went) = sent.last().expect("one went");
+                    if went == 0 || ms - went >= 100 {
+                        agent.state.motion.sent(last + 1, agent.state.time(now));
+                        sent.push((last + 1, ms));
+                    }
+                }
+                assert!(commands >= 45, "{commands}");
+            }
+        }
+    }
+
     #[test]
     fn nothing_old_is_shown_after_a_stall_or_a_gap() {
         let pose = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::PoseEstimation))

@@ -651,7 +651,8 @@ impl FeagiAgent {
     /// Asks for this many brain frames per second instead of one after every burst, from the next registration on. The brain
     /// refuses more than its burst rate.
     /// With [`Self::stop_without_brain`], a body that can move keeps [`Self::allow_motion`] with 5 a second or more on a
-    /// brain of 10 bursts a second or more. On a slower brain only a frame after every burst keeps it
+    /// brain of 10 bursts a second or more. On a slower brain only a frame after every burst keeps it.
+    /// With a low motor rate, an overloaded computer can stop the body although the brain still runs; a higher rate gives more room
     pub fn set_motor_rate(&mut self, motor_rate_hz: Option<f32>) {
         self.state.link.set_motor_rate(motor_rate_hz);
     }
@@ -694,7 +695,8 @@ impl FeagiAgent {
     }
 
     /// Stops the body once it is `after` without its brain (off by default, 0.5 s suggested, from 0.45 s to the lease).
-    /// Ends the permission to move. Needs 6 bursts a second or more up to 0.5 s, else 3 bursts or more within `after`
+    /// Ends the permission to move. Needs 6 bursts a second or more up to 0.5 s, else 3 bursts or more within `after`.
+    /// With the shortest times, an overloaded computer can stop the body although the brain still runs; a longer time gives more room
     pub fn stop_without_brain(&mut self, after: Duration) -> Result<(), FeagiAgentError> {
         if self.state.shown.is_some() {
             return Err(FeagiAgentError::DisplayMovesNothing);
