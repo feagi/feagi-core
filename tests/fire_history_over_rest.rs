@@ -200,11 +200,34 @@ fn fire_history_and_neuron_state_are_read_over_http_while_bursts_run() {
         std::thread::sleep(Duration::from_millis(5));
     }
 
-    // While bursts run, a burst may drop out of a reply, but one that is in it is never shown as silent
-    for _ in 0..5 {
-        let reply = get(address, &format!("/v1/burst_engine/fire_history?areas={areas}&bursts=20"));
+    // While bursts run, a burst may drop out of a reply, but one that is in it is never shown as silent. The 1,600 neurons fire in every
+    // other burst, so two silent ones in a row are a fault. `since` near the oldest burst of the record makes it lose frames while it is read
+    for round in 0..40 {
+        let now = get(address, &format!("/v1/burst_engine/fire_history?areas={areas}&bursts=20"))["current_burst"]
+            .as_u64()
+            .unwrap();
+        let since = if round % 5 == 4 {
+            String::new()
+        } else {
+            format!("&since={}", now - 19 + round % 5)
+        };
+        let reply = get(address, &format!("/v1/burst_engine/fire_history?areas={areas}&bursts=20{since}"));
         for frame in reply["areas"][POWER]["frames"].as_array().unwrap() {
             assert_eq!(frame["voxels"], json!([[0, 0, 0]]), "burst {}", frame["burst"]);
+        }
+        let driven: Vec<(u64, usize)> = reply["areas"][&id]["frames"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|frame| (frame["burst"].as_u64().unwrap(), frame["voxels"].as_array().unwrap().len()))
+            .collect();
+        for pair in driven.windows(2) {
+            assert!(
+                pair[1].0 != pair[0].0 + 1 || pair[0].1 > 0 || pair[1].1 > 0,
+                "round {round} since '{since}': bursts {} and {} are silent: {driven:?}",
+                pair[0].0,
+                pair[1].0
+            );
         }
     }
 
@@ -283,8 +306,13 @@ fn fire_history_and_neuron_state_are_read_over_http_while_bursts_run() {
         }
     }
     assert_eq!(seen, 1600);
+    // A threshold that is written with many digits makes the longest values
+    let body = json!({"cortical_id": id, "neuron_fire_threshold": 0.1});
+    let (status, set) = call(address, "PUT", "/v1/cortical_area/cortical_area", Some(&body));
+    assert_eq!(status, 200, "{set}");
     // Few fields, so many neurons, and still below the limit (`get` checks it)
     for fields in [
+        "threshold",
         "membrane_potential",
         "membrane_potential,threshold",
         "membrane_potential,threshold,rate_ema",

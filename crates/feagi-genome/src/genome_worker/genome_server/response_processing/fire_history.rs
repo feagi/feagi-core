@@ -161,11 +161,12 @@ impl Reader<'_> {
             let rest = if self.is_oldest_first { ages.start..age + 1 } else { age..ages.end };
             let next = self.part(graph, rest, from_neuron).await?;
             all.fired.extend(next.fired);
-            // Bursts went on: a frame overwritten since an earlier answer is left out, or it would look silent or short
+            // Bursts went on: a frame overwritten since an earlier answer is left out, or it would look silent or short.
+            // Its fires go at once, so that they don't count toward `enough`
             all.held = all.held.min(next.held);
+            all.fired.retain(|(age, _)| *age <= all.held);
             all.reached = next.reached;
         }
-        all.fired.retain(|(age, _)| *age <= all.held);
         Some(all)
     }
 }

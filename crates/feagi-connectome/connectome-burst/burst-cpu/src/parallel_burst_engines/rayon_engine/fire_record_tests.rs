@@ -231,11 +231,12 @@ fn state(brain: &mut Brain, id: usize, first: u32, end: u32) -> NeuronStatePiece
 fn neuron_state_is_what_the_engine_holds() {
     let mut brain = Brain::without_chance();
     brain.add_leaking(1, 3000, Kind::Relay, 1.0, 0.25);
+    brain.set_homeostat(1);
     brain.run_silent(1);
     let area = brain.area(1);
     fire(&mut brain.engine, &area, 2999);
     run_burst(&mut brain.engine);
-
+    run_burst(&mut brain.engine);
     let start = brain
         .engine
         .rayon_data
@@ -245,6 +246,9 @@ fn neuron_state_is_what_the_engine_holds() {
         .unwrap()
         .model_neuron_quant_start
         .quant_to_usize();
+    // The homeostat has measured the fire, so the neurons differ and the comparison below says something
+    let store = brain.engine.rayon_data.neuron_model_data.feagi_legacy_32_bit.store();
+    assert!(store[start + 2999].scratch.leak_state.average != store[start].scratch.leak_state.average);
     let mut first = 0;
     while first < 3000 {
         let piece = state(&mut brain, 1, first, u32::MAX);
