@@ -25,9 +25,9 @@ repository.workspace = true
 homepage.workspace = true
 documentation.workspace = true
 
-# docs.rs shows the server and the ESP32 engine besides the basics
+# docs.rs shows the server besides the basics. Not the ESP32 engine: Rust 1.99 and 1.100 crash while making its pages
 [package.metadata.docs.rs]
-features = ["runtime_feagi_design_server", "old-formats", "burst-esp32"]
+features = ["runtime_feagi_design_server", "old-formats"]
 
 [lints]
 workspace = true
