@@ -42,8 +42,8 @@ use std::collections::HashMap;
 /// The first bytes of every genome file, so that any program can tell it from a JSON file
 pub const GENOME_FILE_MARKER: [u8; 8] = *b"FEAGIGEN";
 
-/// The schema number of the layout of the saved form. Files are made again from their originals
-/// when it changes, until the first launch
+/// The schema of the saved form. Released ones stay readable (0.1.2 releases 11): a change of the format takes a
+/// new number and keeps the reader of the old ones
 pub const GENOME_FILE_SCHEMA: u16 = 11;
 
 /// Which form of a brain a genome file holds, told by its kind byte

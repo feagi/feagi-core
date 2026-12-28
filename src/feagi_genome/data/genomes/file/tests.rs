@@ -697,10 +697,10 @@ fn a_full_genome_cannot_be_saved_yet() {
 #[test]
 fn the_stored_file_still_loads_with_the_same_values() {
     let loaded = GenomeStorageLiteOrFull::<Fiq>::from_file_bytes(STORED_FILE).unwrap_or_else(|error| {
-        panic!("The stored file no longer loads ({error}). The layout of the genome file changed: make the file again with {WRITE_STORED_FILE_VARIABLE}=1 and cargo test --features genome write_the_stored_file -- --ignored")
+        panic!("The stored file no longer loads ({error}). Released files stay readable: give a changed layout a new schema number, keep the reader of this one and never make this file again")
     });
     support::assert_same_genome(&made_up_genome(), &loaded);
-    assert_eq!(STORED_FILE, loaded.to_file_bytes().unwrap(), "The stored file loads, but saving it gives other bytes: make the stored file again");
+    assert_eq!(STORED_FILE, loaded.to_file_bytes().unwrap(), "The stored file loads, but saving it gives other bytes: the layout changed, which needs a new schema number");
 }
 
 /// A file of an older layout is refused for its schema number, and also when its number says it is of this one
@@ -730,8 +730,15 @@ fn a_stored_file_from_before_the_area_record_got_its_last_field_is_refused() {
     assert_refused_as_older(STORED_FILE_BEFORE_UNIT_AREA);
 }
 
+/// Schema 11 is released with 0.1.2, so its stored file is never made again
 #[test]
-#[ignore = "writes the stored file, run it after a change of the layout of the file"]
+fn the_stored_file_of_schema_11_is_the_released_one() {
+    use sha2::{Digest, Sha256};
+    assert_eq!(format!("{:x}", Sha256::digest(STORED_FILE)), "93c5e55d12cf0ab7dfd1fc73a71021b4002a2f1d48c681103dceb4aaf9dfa050");
+}
+
+#[test]
+#[ignore = "writes the stored file of a new schema: point STORED_FILE_PATH at a new file first, never at a released one"]
 fn write_the_stored_file() {
     assert!(std::env::var(WRITE_STORED_FILE_VARIABLE).is_ok(), "set {WRITE_STORED_FILE_VARIABLE} to write {STORED_FILE_PATH}");
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(STORED_FILE_PATH);
