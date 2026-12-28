@@ -40,6 +40,9 @@ const POLL_INTERVAL: Duration = Duration::from_micros(500);
 
 //region Events
 
+/// A program may ignore events it doesn't know: what a body needs to stop also shows without them, some in `is_connected` and some
+/// in the motor values, so check both
+#[non_exhaustive]
 #[allow(clippy::large_enum_variant)] // Given one at a time
 #[derive(Debug)]
 pub enum AgentEvent {
@@ -58,6 +61,7 @@ pub enum AgentEvent {
     Lost(LostReason),
 }
 
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum FeagiAgentError {
     #[error(transparent)]
@@ -87,6 +91,7 @@ pub enum FeagiAgentError {
 }
 
 /// Why a value that had to arrive did not
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum NotConfirmed {
     #[error("The brain stopped controlling this agent before it confirmed the value. The library doesn't stop the body: your program has to")]
@@ -107,6 +112,7 @@ pub enum NotConfirmed {
 
 /// How a sensor is named to a person: by the name the agent gave it, else by its kind, as a program's number for it says
 /// nothing
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SensorName {
     pub kind: &'static str,
@@ -140,6 +146,7 @@ impl SensorName {
 }
 
 /// A data frame that was refused for its age: the sensor with its oldest value, and the limit
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TooOldData {
     pub sensor: SensorName,

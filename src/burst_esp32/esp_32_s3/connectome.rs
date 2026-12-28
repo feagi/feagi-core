@@ -268,6 +268,7 @@ pub struct S3Connectome<FIQ: FeagiIndexQuantization> {
 }
 
 /// Why a brain can't be run as it was handed over
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum S3ConnectomeError {
     #[error("The potentials and the sums must start at a multiple of {POTENTIALS_ALIGNMENT} bytes")]

@@ -4,6 +4,7 @@ use thiserror::Error;
 #[cfg(feature = "std")]
 use crate::feagi_interop::transport::start_errors::cant_listen;
 
+#[non_exhaustive]
 #[derive(Error, Debug)]
 pub enum FeagiRestServerError {
     #[cfg(feature = "std")]

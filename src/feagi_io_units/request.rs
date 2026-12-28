@@ -33,6 +33,7 @@ impl fmt::Display for Axis {
 }
 
 /// Why a request was refused.
+#[non_exhaustive]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RequestError {
     /// A size for an area the unit does not have
@@ -103,6 +104,7 @@ impl fmt::Display for RequestError {
 impl core::error::Error for RequestError {}
 
 /// Why a missing area was not made
+#[non_exhaustive]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CreationFailure {
     NotEnoughMemory { needed_mb: u32, limit_mb: u32 },

@@ -128,6 +128,7 @@ fn run() -> Result<(), ExampleError> {
                 }
                 step += 1;
             }
+            _ => {}
         }
         // A real controller reports what its servo says, and writes what `read_servo` gives. On every pass, as no burst
         // comes in a pause. A refused reading is left out, and said once: ending here could leave a motor moving

@@ -157,6 +157,7 @@ pub struct IdList {
 }
 
 /// The whole report
+#[non_exhaustive]
 #[derive(Debug, Clone, Serialize)]
 pub struct MigrationReport {
     pub schema_in: u32,

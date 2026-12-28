@@ -40,6 +40,7 @@ impl ValueCount {
 }
 
 /// The kind of body a pose area is for. The coder reads every kind the same way. Saved in genome files: new kinds go last
+#[non_exhaustive]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PoseSchema {
     HumanBody,
@@ -68,6 +69,7 @@ impl PoseSchema {
 }
 
 /// How an area writes values as voxels. Saved in genome files: new kinds go last
+#[non_exhaustive]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum AreaCoding {
     Boolean,

@@ -125,6 +125,7 @@ pub fn areas_bytes(voxels_of_areas: impl Iterator<Item = u64>) -> u64 {
 }
 
 /// Why a frame was refused. Nothing in a refused frame is used
+#[non_exhaustive]
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum FrameError {

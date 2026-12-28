@@ -18,6 +18,7 @@ const fn part(position: [i32; 3], size_default: [u32; 3]) -> AreaDefinition {
 }
 
 /// A kind of sensor. Written by hand, also its `ALL`: a new unit goes last in both, and gets an entry in `definition`.
+#[non_exhaustive]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SensorUnit {
     /// Infrared distance sensor for object detection

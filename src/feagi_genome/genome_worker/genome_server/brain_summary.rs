@@ -26,6 +26,7 @@ const CHANNEL_SLOTS: usize = 1;
 pub struct BrainSummaryQuestion;
 
 /// Answered in every state
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrainSummary {
     pub access: BrainAccess,
@@ -44,6 +45,7 @@ pub struct BrainSummary {
 }
 
 /// The size and state of a brain. The counts are totals over all areas, so u64 at every index level
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BrainNumbers {
     pub cortical_areas: u64,

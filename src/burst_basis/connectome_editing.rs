@@ -441,6 +441,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditResultantEnum<FIQ> {
     }
 }
 
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectomeEditError<FIQ: FeagiIndexQuantization> {
     #[error("Burst Engine has failed! {0}")]

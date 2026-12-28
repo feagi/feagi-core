@@ -387,6 +387,7 @@ impl<'a> Description<'a> {
 }
 
 /// A text in a description
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DescribedText {
     UnitName,
@@ -411,6 +412,7 @@ impl fmt::Display for DescribedText {
 }
 
 /// What is wrong with a value that can be read
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
 pub enum DescriptionFault {
     #[error("the agent has no such unit, but a name or a step was given for it. Add the unit, or remove the name and the step")]
@@ -452,6 +454,7 @@ pub struct UnreadablePart {
 }
 
 /// Why a brain refuses a description
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
 pub enum ReadDescriptionError {
     #[error("FEAGI refused this agent. {0}")]
@@ -465,6 +468,7 @@ pub enum ReadDescriptionError {
 }
 
 /// Why an agent doesn't send its description
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum WriteDescriptionError {
     #[error("This agent did not connect to FEAGI. {0}")]

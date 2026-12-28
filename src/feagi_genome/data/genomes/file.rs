@@ -130,6 +130,7 @@ impl core::fmt::Display for StoredDataPlace {
 }
 
 /// Why a genome could not be saved as a file
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum GenomeFileSaveError {
     #[error("This brain can hold learned data, so it can't be saved as a genome. Save it as a Genome+ or a connectome")]
@@ -159,6 +160,7 @@ pub enum GenomeFileSaveError {
 }
 
 /// Why a genome file could not be loaded
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum GenomeFileLoadError {
     #[error("The file is {length} bytes long, which is too short to hold the header of {GENOME_FILE_HEADER_LENGTH} bytes")]

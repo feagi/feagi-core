@@ -137,6 +137,7 @@ pub(in crate::feagi_interop) trait ZenohConfigurationBackend {
 }
 
 
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum ZenohConfigurationError {
     #[error("Failed To Build Configuration!")]

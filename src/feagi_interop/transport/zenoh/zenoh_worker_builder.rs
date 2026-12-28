@@ -351,6 +351,7 @@ fn open_failure(error: zenoh::Error, tcp: Option<SocketAddr>, udp: Option<Socket
     FeagiBuildZenohWorkerError::CantListen { address, port_for, source }
 }
 
+#[non_exhaustive]
 #[derive(thiserror::Error, Debug)]
 pub enum FeagiBuildZenohWorkerError {
     #[error("{}", cant_listen(*.address, .port_for, .source.as_ref().map(std::io::Error::kind)))]

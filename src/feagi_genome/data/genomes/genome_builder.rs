@@ -1064,6 +1064,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
     //endregion
 }
 
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)] // TODO add clone, serde, hash, partial eq support
 pub enum GenomeBuilderError {
     #[error("Brain Region ID {0} is not in this genome!")]

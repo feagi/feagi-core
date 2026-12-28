@@ -5,6 +5,7 @@ use crate::basis::target_frequency::TargetFrequencyError;
 use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierParseError;
 use crate::feagi_genome::data::genomes::genome_builder::GenomeBuilderError;
 
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum MigrateError {
     #[error("the file is not valid JSON: {0}")]

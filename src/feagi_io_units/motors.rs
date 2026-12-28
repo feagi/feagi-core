@@ -8,6 +8,7 @@ use crate::feagi_io_units::definition::{area, percentage, variant, variant_at, A
 const ONE_UNSIGNED: CodingRule = percentage(ValueCount::One, SignRule::Never);
 
 /// A kind of motor. Written by hand, also its `ALL`: a new unit goes last in both, and gets an entry in `definition`.
+#[non_exhaustive]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MotorUnit {
     /// Drives a motor round, forwards or backwards

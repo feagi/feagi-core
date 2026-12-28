@@ -74,6 +74,7 @@ impl fmt::Display for SinkFull {
 }
 
 /// Why a coder refused its input. Small and `Copy`, so it fits on a chip.
+#[non_exhaustive]
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum CoderError {
     /// The place the voxels go to has no room left

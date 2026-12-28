@@ -115,6 +115,7 @@ pub fn is_motor_rate(rate_hz: f32) -> bool {
 }
 
 /// Why units can't be registered together, whatever the brain
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum UnitsError {
     #[error("There are no units")]
@@ -245,6 +246,7 @@ impl core::fmt::Display for SizeConflicts {
 }
 
 /// `unit` is the place of the unit in the request
+#[non_exhaustive]
 #[allow(clippy::large_enum_variant)] // Without a heap there is nowhere else to put the conflicts
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
 pub enum RegistrationRefusal {

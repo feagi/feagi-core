@@ -21,6 +21,7 @@ use crate::feagi_io_units::definition::{CoderRule, UnitDefinition};
 use crate::feagi_io_units::request::{CheckedUnit, MAX_AREAS};
 
 /// The coder of one area that is read or written on its own.
+#[non_exhaustive]
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum AreaCoder {
     Boolean(BooleanLayout),
@@ -87,6 +88,7 @@ impl AreaCoders {
 }
 
 /// The coder of a whole unit. Made from a checked request, so it always fits the areas
+#[non_exhaustive]
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum UnitCoder {
     /// Each area is read or written on its own, in the order of their numbers

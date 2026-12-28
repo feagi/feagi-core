@@ -308,6 +308,7 @@ fn network_text(error: &WorkerStartError<FeagiBuildZenohWorkerError>) -> &'stati
     }
 }
 
+#[non_exhaustive]
 #[allow(clippy::large_enum_variant)] // Only made when a connection fails
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectionError {

@@ -933,6 +933,113 @@ mod tests {
         assert_eq!(is_on(&mut agent), None, "allowed again, but no new command");
     }
 
+    /// What lets [`AgentEvent`] grow: a program that ignores an event still sees what it has to stop
+    #[test]
+    fn what_has_to_stop_shows_without_reading_the_event() {
+        use super::super::motors::tests::played;
+        use crate::feagi_io_units::{MidiControl, UnitCoder};
+        let audio = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::AudioOutput))
+            .with_channel_size(0, [2, 4, 1])
+            .expect("an area");
+        let pose = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::PoseEstimation))
+            .with_channel_size(0, [4, 1, 2])
+            .expect("an area");
+        let plain = |motor| CorticalUnitSpawnRequest::new(Unit::Motor(motor));
+        let requests = [
+            plain(MotorUnit::MidiOutput),
+            audio,
+            plain(MotorUnit::RotaryMotor),
+            plain(MotorUnit::PositionalServo),
+            plain(MotorUnit::DigitalGpioOutput),
+            pose,
+        ];
+        let UnitCoder::Midi(midi) = requests[0].check().expect("a unit").coder().expect("a coder") else {
+            panic!("an instrument")
+        };
+        let mut notes = vec![0.0; midi.notes() as usize];
+        notes[0] = 1.0;
+        let mut fired: Vec<(u16, u32, u32)> = played(midi, 0, 0, &notes, &[None; MidiControl::COUNT])
+            .iter()
+            .map(|(area, voxel)| {
+                assert_eq!(voxel.xyz()[1], 0, "a frame of these tests writes the first row only");
+                (*area, voxel.xyz()[0], voxel.xyz()[2])
+            })
+            .collect();
+        // Sound, wheel, servo position, on/off and pose
+        fired.extend([(2, 1, 0), (3, 0, 0), (4, 0, 0), (7, 0, 0), (8, 3, 1)]);
+        let silent = SpectrumColumn::default();
+
+        #[derive(Debug, Clone, Copy, PartialEq)]
+        enum End {
+            Pause,
+            Silence,
+            SilenceThenPause,
+            Lease,
+            Network,
+            Brain(BrainState),
+        }
+        let ends = [
+            End::Pause,
+            End::Silence,
+            End::SilenceThenPause,
+            End::Lease,
+            End::Network,
+            End::Brain(BrainState::Stopping),
+            End::Brain(BrainState::AreasChanged),
+            End::Brain(BrainState::Replaced),
+        ];
+        for (has_timer, end) in [false, true].into_iter().flat_map(|timer| ends.map(|end| (timer, end))) {
+            let case = format!("{end:?}, stop timer {has_timer}");
+            let mut agent = Moving::with(&requests, 100);
+            if !has_timer {
+                agent.without_stop_timer();
+            }
+            agent.state.link.gate.set_start_position(0, 0.5).expect("a position");
+            agent.tick(&fired);
+            agent.tick(&fired);
+            let read = |agent: &mut Moving| {
+                as_program(agent, |program| {
+                    let is_heard = program.motor_midi(0, 0).is_some_and(|(notes, _)| notes.iter().any(|note| *note > 0.0))
+                        || program.motor_spectrum(1, 0).is_some_and(|columns| columns.iter().any(|column| *column != silent));
+                    let moves = [
+                        program.motor_values(2, 0).is_some_and(|values| values[0] != 0.0),
+                        program.read_servo(3, 0).is_some(),
+                        program.read_on(4, 0) == Some(true),
+                        program.read_pose(5, 0).is_some(),
+                    ];
+                    (program.is_connected(), is_heard, moves)
+                })
+            };
+            assert_eq!(read(&mut agent), (true, true, [true; 4]), "{case}");
+
+            match end {
+                End::Pause => drop(agent.send(BrainState::Paused, 400, false, &[])),
+                End::Silence => agent.wait(1000),
+                End::SilenceThenPause => {
+                    agent.wait(1000);
+                    agent.send(BrainState::Paused, 400, false, &[]);
+                }
+                End::Lease => agent.wait(11_000),
+                End::Network => drop(agent.state.network_ended(agent.now)),
+                End::Brain(state) => drop(agent.send(state, 400, false, &[])),
+            }
+            let (is_connected, is_heard, moves) = read(&mut agent);
+            // A pause shows in the values alone
+            assert_eq!(is_connected, matches!(end, End::Pause | End::SilenceThenPause), "{case}");
+            assert!(!is_heard, "{case}");
+            if is_connected {
+                assert_eq!(moves, [false; 4], "{case}");
+            }
+            if !matches!(end, End::Silence | End::Pause | End::SilenceThenPause) {
+                assert_eq!(moves, [false; 4], "{case}");
+            }
+            // Without a stop timer a silent brain leaves values: there `is_connected` alone says it
+            if end == End::Silence && !has_timer {
+                assert!(moves[2], "{case}");
+            }
+        }
+    }
+
     #[test]
     fn a_queued_sample_counts_from_when_it_came() {
         let mut agent = Moving::new(100);

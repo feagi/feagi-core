@@ -37,6 +37,7 @@ pub struct BurstReport {
     pub burst_period_us: u32,
 }
 
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LostReason {
     /// The brain is gone, stuck, or can't be reached. Said early and once; the next burst says that it is back

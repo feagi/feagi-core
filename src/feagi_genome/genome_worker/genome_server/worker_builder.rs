@@ -203,6 +203,7 @@ impl<FIQ: FeagiIndexQuantization> FeagiWorkerBuilder<FeagiStdThreadSpawner> for 
 }
 
 
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum GenomeManagerWorkerBuilderError {
     #[error("{SERVER_SET_UP_FAILED}")]

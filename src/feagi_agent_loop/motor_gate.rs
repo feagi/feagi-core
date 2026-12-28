@@ -251,6 +251,7 @@ impl Slot {
     }
 }
 
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, thiserror::Error)]
 pub enum MotorGateError {
     #[error("The top speed must be more than 0 and at most {highest} times the joint's full range per second")]

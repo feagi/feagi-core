@@ -75,6 +75,7 @@ pub trait BurstEngineNeuronIo<FIQ: FeagiIndexQuantization> {
     }
 }
 
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum NeuronIoError {
     #[error("The burst engine can't be reached from outside")]

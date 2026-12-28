@@ -504,6 +504,7 @@ fn zenoh_text(error: &WorkerStartError<FeagiBuildZenohWorkerError>) -> String {
     }
 }
 
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum DesignerBrainServerLaunchError {
     #[error("{}", same_address(.0))]
