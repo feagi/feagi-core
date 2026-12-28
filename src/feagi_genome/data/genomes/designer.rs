@@ -101,6 +101,9 @@ mod resize;
 #[cfg(all(test, feature = "std", feature = "burst-cpu"))]
 mod tests;
 mod units;
+// Its callers come with the registration
+#[cfg_attr(not(test), allow(dead_code))]
+mod unit_owners;
 
 pub(in crate::feagi_genome) use add_block::{remake_synapses, AddBlockError};
 pub(in crate::feagi_genome) use board::{BoardRuleError, NamedViolation};
@@ -122,6 +125,7 @@ pub(in crate::feagi_genome) use regions::{DeleteBrainRegionAndMembersError, Edit
 pub(in crate::feagi_genome) use regions::MoveReport;
 pub(in crate::feagi_genome) use resize::{voxel_dimensions, ForgettingMemoryArea, ResizeCorticalAreaError, ResizeMemories, ResizeNeeded, ResizedForMemories, MOST_AREAS_PER_RESIZE};
 pub(in crate::feagi_genome) use missing_units::NotMade;
+pub(in crate::feagi_genome) use unit_owners::{OwnerRecord, OwnerRecords, OwnerUuidBytes};
 pub(in crate::feagi_genome) use units::{CreateCorticalUnitError, NewUnitPlace, UnitAreasMade};
 
 pub(in crate::feagi_genome) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {
@@ -153,6 +157,8 @@ pub(in crate::feagi_genome) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {
     /// The areas of the sensor and motor units that were found for whoever connects bodies to the brain, by the number of
     /// the question. Such an area can't be deleted or resized, as what connects the body holds its place in the engine
     areas_used_by_agents: HashMap<u32, Vec<CorticalIdentifier>>,
+    /// Which connecting program owns which areas, also while it is away
+    unit_owners: OwnerRecords,
 }
 
 
@@ -238,6 +244,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             sent_modulation: Default::default(),
             is_engine_damaged: false,
             areas_used_by_agents: HashMap::new(),
+            unit_owners: OwnerRecords::new(),
         };
 
         // The connectome starts at a rate of its own, so set the genome's. If the connectome is gone

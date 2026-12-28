@@ -799,6 +799,7 @@ async fn delete_one_cortical_area<FIQ: FeagiIndexQuantization>(
         DeleteCorticalAreasError::TwinBelongsToMemory(_) => Error::TwinBelongsToMemory,
         DeleteCorticalAreasError::AreaBelongsToModulator { .. } | DeleteCorticalAreasError::ModulatorUsedElsewhere { .. } => Error::AreaBelongsToModulator,
         DeleteCorticalAreasError::AreaUsedByAgent(_) => Error::AreaUsedByAgent,
+        DeleteCorticalAreasError::AreaOwned(_) => Error::AreaOwned,
         DeleteCorticalAreasError::EngineDamaged => Error::EngineDamaged,
         DeleteCorticalAreasError::Connectome(_) => Error::ConnectomeEditFailed,
     })?;
@@ -861,6 +862,7 @@ async fn delete_several_cortical_areas<FIQ: FeagiIndexQuantization>(
         DeleteCorticalAreasError::TwinBelongsToMemory(_) => Error::TwinBelongsToMemory,
         DeleteCorticalAreasError::AreaBelongsToModulator { .. } | DeleteCorticalAreasError::ModulatorUsedElsewhere { .. } => Error::AreaBelongsToModulator,
         DeleteCorticalAreasError::AreaUsedByAgent(_) => Error::AreaUsedByAgent,
+        DeleteCorticalAreasError::AreaOwned(_) => Error::AreaOwned,
         DeleteCorticalAreasError::EngineDamaged => Error::EngineDamaged,
         DeleteCorticalAreasError::Connectome(_) => Error::ConnectomeEditFailed,
     })?;
@@ -891,6 +893,7 @@ pub(super) fn move_groups<FIQ: FeagiIndexQuantization>(
         MoveGroupsError::ListedTwice(_) => Error::ListedTwice,
         MoveGroupsError::GroupTaken(_) => Error::GroupTaken,
         MoveGroupsError::AreaUsedByAgent(_) => Error::AreaUsedByAgent,
+        MoveGroupsError::AreaOwned(_) => Error::AreaOwned,
     })?;
     Ok(CreateMoveGroupsFeagiRequestMessageResponse {
         moved: changed.iter().map(|id| MovedGroupArea { old_id: id.to_base_64(), new_id: id.to_base_64() }).collect(),
@@ -911,6 +914,7 @@ fn move_edited_groups<FIQ: FeagiIndexQuantization>(
         MoveGroupsError::ListedTwice(_) => Error::ListedTwice,
         MoveGroupsError::GroupTaken(_) => Error::GroupTaken,
         MoveGroupsError::AreaUsedByAgent(_) => Error::AreaUsedByAgent,
+        MoveGroupsError::AreaOwned(_) => Error::AreaOwned,
     })
 }
 
@@ -1367,6 +1371,7 @@ fn resize_error<FIQ: FeagiIndexQuantization>(error: ResizeCorticalAreaError<FIQ>
         ResizeCorticalAreaError::UnitRefused(error) => Error::UnitRefused(error),
         ResizeCorticalAreaError::AreaBelongsToModulator(_) => Error::AreaBelongsToModulator,
         ResizeCorticalAreaError::AreaUsedByAgent(_) => Error::AreaUsedByAgent,
+        ResizeCorticalAreaError::AreaOwned(_) => Error::AreaOwned,
         ResizeCorticalAreaError::InvalidDimensions | ResizeCorticalAreaError::RuleCannotSpawnMapper => Error::InvalidInput,
         ResizeCorticalAreaError::DensityNotSupported => Error::DensityNotSupported,
         ResizeCorticalAreaError::TooManySynapses => Error::TooManySynapses,

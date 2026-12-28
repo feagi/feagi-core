@@ -99,6 +99,8 @@ pub(in crate::feagi_genome) enum ResizeCorticalAreaError<FIQ: FeagiIndexQuantiza
     AreaBelongsToModulator(CorticalIdentifier),
     #[error("Cortical area {0} is used by something connected to the brain")]
     AreaUsedByAgent(CorticalIdentifier),
+    #[error("Cortical area {0} has an owner, which has to be forgotten first")]
+    AreaOwned(CorticalIdentifier),
     #[error("The dimensions are zero, or give more neurons than can be indexed")]
     InvalidDimensions,
     #[error("Only one neuron per voxel is supported")]
@@ -256,6 +258,9 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             if self.is_used_by_agent(id) {
                 return Err(Error::AreaUsedByAgent(*id));
             }
+            if self.owner_of(id).is_some() {
+                return Err(Error::AreaOwned(*id));
+            }
             return Ok(ResizeNeeded::ChannelsOnly(resized_unit_area(id, unit_area, dimensions, channels)?));
         }
 
@@ -274,6 +279,9 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let resized = self.areas_resized_with(id);
         if let Some(used) = resized.iter().find(|area| self.is_used_by_agent(area)) {
             return Err(Error::AreaUsedByAgent(*used));
+        }
+        if let Some(owned) = resized.iter().find(|area| self.owner_of(area).is_some()) {
+            return Err(Error::AreaOwned(*owned));
         }
         if voxel_dimensions::<FIQ>(dimensions).is_none() {
             return Err(Error::InvalidDimensions);

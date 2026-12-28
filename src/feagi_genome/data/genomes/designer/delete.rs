@@ -36,6 +36,8 @@ pub(in crate::feagi_genome) enum DeleteCorticalAreasError<FIQ: FeagiIndexQuantiz
     ModulatorUsedElsewhere { area: CorticalIdentifier, users: usize },
     #[error("Cortical area {0} is used by something connected to the brain")]
     AreaUsedByAgent(CorticalIdentifier),
+    #[error("Cortical area {0} has an owner, which has to be forgotten first")]
+    AreaOwned(CorticalIdentifier),
     #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
     EngineDamaged,
     /// The connectome failed after some of the areas were deleted. Those are gone from the genome as well
@@ -131,6 +133,9 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         for id in &order {
             if self.is_used_by_agent(id) {
                 return Err(DeleteCorticalAreasError::AreaUsedByAgent(*id));
+            }
+            if self.owner_of(id).is_some() {
+                return Err(DeleteCorticalAreasError::AreaOwned(*id));
             }
         }
 

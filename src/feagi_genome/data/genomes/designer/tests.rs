@@ -3988,3 +3988,195 @@ fn keeps_learned_forms_a_clone_of_a_loaded_memory_area_starts_fresh() {
 }
 
 //endregion
+
+//region Owners of units
+
+use super::unit_owners::{owner_label, OwnedUnit, OwnerRecord, OwnerUuidBytes, UnitMatch, OWNER_LABEL_BYTES};
+use crate::basis::feagi_id::feagi_id::FeagiID;
+use crate::feagi_genome::basis::cortical_unit::{Frames, MotorUnit};
+use crate::feagi_genome::data::containers::{GenomeObjectCoordinate2D, GenomeObjectCoordinate3D};
+use std::num::NonZeroU16;
+
+const UUID_TEXT: &str = "1b4e28ba-2fa1-11d2-883f-0016d3cca427";
+
+fn motor() -> Unit {
+    Unit::Motor(MotorUnit::RotaryMotor)
+}
+
+fn owner(number: u8) -> OwnerUuidBytes {
+    OwnerUuidBytes::try_from_id_bytes([number; 16]).unwrap()
+}
+
+fn request(group: u16) -> CorticalUnitSpawnRequest {
+    CorticalUnitSpawnRequest::new(motor()).with_group(group)
+}
+
+impl TestBrain {
+    fn make_unit(&mut self, request: CorticalUnitSpawnRequest) -> Vec<CorticalIdentifier> {
+        let place = NewUnitPlace {
+            parent_region: *self.designer.get_root_brain_region_id(),
+            anchor: GenomeObjectCoordinate3D::new_from_array([0, 0, 0]),
+            position_2d: GenomeObjectCoordinate2D::new_from_array([0, 0]),
+        };
+        block_on_thread(self.designer.create_cortical_unit(request, place, None, ResizeMemories::Refuse, None)).unwrap().created
+    }
+
+    fn own(&mut self, number: u8, asked_group: u16, group: u16, areas: &[CorticalIdentifier]) {
+        let unit = OwnedUnit { kind: motor(), asked_group, group, areas: heapless::Vec::from_slice(areas).unwrap() };
+        let mut record = self.designer.unit_owners.get(&owner(number)).cloned().unwrap_or_default();
+        record.units.push(unit);
+        self.designer.set_unit_owner(owner(number), record);
+    }
+
+    fn compare(&self, request: CorticalUnitSpawnRequest) -> UnitMatch {
+        self.designer.compare_unit(&request.check().unwrap(), |_| true)
+    }
+}
+
+#[test]
+fn a_uuid_reads_and_writes_its_hyphenated_text() {
+    let uuid = OwnerUuidBytes::from_uuid_text(UUID_TEXT).unwrap();
+    assert_eq!(uuid.to_uuid_text().as_str(), UUID_TEXT);
+    assert_eq!(uuid.get_id_bytes()[..4], [0x1b, 0x4e, 0x28, 0xba]);
+    assert_eq!(OwnerUuidBytes::from_uuid_text(&UUID_TEXT.to_uppercase()), Ok(uuid));
+    // Any version, also none that is defined
+    let other = OwnerUuidBytes::try_from_id_bytes([0xff; 16]).unwrap();
+    assert_eq!(OwnerUuidBytes::from_uuid_text(&other.to_uuid_text()), Ok(other));
+}
+
+#[test]
+fn zeros_and_other_ways_of_writing_are_no_uuid() {
+    assert!(OwnerUuidBytes::try_from_id_bytes([0; 16]).is_err());
+    assert!(OwnerUuidBytes::from_uuid_text("00000000-0000-0000-0000-000000000000").is_err());
+    assert!(postcard::from_bytes::<OwnerUuidBytes>(&[0; 16]).is_err());
+    let simple = UUID_TEXT.replace('-', "");
+    for text in [simple.clone(), format!("{{{UUID_TEXT}}}"), format!("urn:uuid:{UUID_TEXT}"), format!("{simple}0000"), String::new()] {
+        assert!(OwnerUuidBytes::from_uuid_text(&text).is_err(), "{text}");
+    }
+}
+
+#[test]
+fn a_label_is_cut_between_characters() {
+    assert_eq!(owner_label("camera").as_str(), "camera");
+    let long = "é".repeat(OWNER_LABEL_BYTES);
+    assert_eq!(owner_label(&long).as_str(), "é".repeat(OWNER_LABEL_BYTES / 2));
+}
+
+#[test]
+fn an_owner_finds_its_unit_by_the_group_it_asked_for_and_never_another_owners() {
+    let (genome, _) = genome();
+    let mut brain = TestBrain::new(genome);
+    let first = brain.make_unit(request(1));
+    let second = brain.make_unit(request(2));
+    brain.own(1, 0, 1, &first);
+    brain.own(1, 1, 2, &second);
+    let group_of = |brain: &TestBrain, number: u8, asked: u16| brain.designer.own_unit(&owner(number), motor(), asked).map(|unit| (unit.group, unit.areas.to_vec()));
+    assert_eq!(group_of(&brain, 1, 0), Some((1, first.clone())));
+    assert_eq!(group_of(&brain, 1, 1), Some((2, second.clone())));
+    assert_eq!(group_of(&brain, 1, 2), None);
+    assert_eq!(group_of(&brain, 2, 0), None);
+    assert_eq!(brain.designer.own_unit(&owner(1), Unit::Sensor(SensorUnit::Infrared), 0), None);
+    let third = brain.make_unit(request(3));
+    brain.own(2, 0, 3, &third);
+    assert_eq!(group_of(&brain, 2, 0), Some((3, third.clone())));
+    assert_eq!(group_of(&brain, 1, 0), Some((1, first.clone())));
+    assert_eq!(brain.designer.owner_of(&first[0]), Some(owner(1)));
+    assert_eq!(brain.designer.owner_of(&third[0]), Some(owner(2)));
+    brain.stop();
+}
+
+#[test]
+fn a_unit_fits_only_with_the_same_coding_sizes_and_channels() {
+    let (genome, _) = genome();
+    let mut brain = TestBrain::new(genome);
+    let two = NonZeroU16::new(2).unwrap();
+    assert_eq!(brain.compare(request(1)), UnitMatch::Nothing);
+    let areas = brain.make_unit(request(1).with_channels(two));
+    assert_eq!(brain.compare(request(1).with_channels(two)), UnitMatch::Fits(areas.clone()));
+    assert_eq!(brain.compare(request(1).with_channels(NonZeroU16::new(3).unwrap())), UnitMatch::Differs(areas.clone()));
+    let larger = request(1).with_channels(two).with_channel_size(0, [1, 1, 20]).unwrap();
+    assert_eq!(brain.compare(larger), UnitMatch::Differs(areas.clone()));
+    assert_eq!(brain.compare(request(1).with_channels(two).with_frames(Frames::Incremental)), UnitMatch::OtherCoding(areas.clone()));
+    assert_eq!(brain.compare(request(2).with_channels(two)), UnitMatch::Nothing);
+    assert_eq!(brain.designer.compare_unit(&request(1).check().unwrap(), |_| false), UnitMatch::Nothing);
+    brain.stop();
+}
+
+#[test]
+fn a_unit_with_only_some_of_its_areas_does_not_fit() {
+    let (genome, _) = genome();
+    let mut brain = TestBrain::new(genome);
+    let request = CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::SegmentedVision));
+    let areas = brain.make_unit(request);
+    assert!(areas.len() > 1);
+    let UnitMatch::Fits(mut found) = brain.compare(request) else { panic!("the whole unit does not fit") };
+    found.sort_by_key(|id| id.to_bytes());
+    let mut made = areas.clone();
+    made.sort_by_key(|id| id.to_bytes());
+    assert_eq!(found, made);
+    brain.delete(&[areas[0]]).unwrap();
+    assert!(matches!(brain.compare(request), UnitMatch::Differs(rest) if rest.len() == areas.len() - 1));
+    brain.stop();
+}
+
+#[test]
+fn owned_areas_are_not_deleted_resized_or_moved_by_hand_until_forgotten() {
+    let (genome, _) = genome();
+    let mut brain = TestBrain::new(genome);
+    let areas = brain.make_unit(request(1));
+    let area = areas[0];
+    brain.own(1, 1, 1, &areas);
+    let before = dump(&brain.designer);
+
+    assert!(matches!(brain.delete(&[area]), Err(DeleteCorticalAreasError::AreaOwned(id)) if id == area));
+    assert!(matches!(brain.resize(&area, [1, 1, 20]), Err(ResizeCorticalAreaError::AreaOwned(id)) if id == area));
+    let size = super::units::area_size(&brain.designer.cortical_areas[&area].0).unwrap();
+    assert_ne!(size, [1, 1, 20]);
+    let channels = block_on_thread(brain.designer.resize_cortical_area(&area, size, NonZeroU16::new(1), None, None, ResizeMemories::Refuse));
+    // The size and the channels it has: nothing is changed, so nothing is refused
+    assert!(channels.is_ok(), "{channels:?}");
+    let unit = request(1).with_channel_size(0, [1, 1, 20]).unwrap();
+    let place = NewUnitPlace {
+        parent_region: *brain.designer.get_root_brain_region_id(),
+        anchor: GenomeObjectCoordinate3D::new_from_array([0, 0, 0]),
+        position_2d: GenomeObjectCoordinate2D::new_from_array([0, 0]),
+    };
+    assert!(matches!(
+        block_on_thread(brain.designer.create_cortical_unit(unit, place, None, ResizeMemories::Forget, None)),
+        Err(CreateCorticalUnitError::Resize { error: ResizeCorticalAreaError::AreaOwned(_), .. })
+    ));
+    assert_eq!(brain.designer.move_unit_areas_to_groups(&[(area, 5)]), Err(MoveGroupsError::AreaOwned(area)));
+    // Staying in its group is no move
+    assert_eq!(brain.designer.move_unit_areas_to_groups(&[(area, 1)]), Ok(vec![]));
+    assert_eq!(dump(&brain.designer), before);
+
+    assert!(brain.designer.forget_unit_owner(&owner(1)));
+    assert!(!brain.designer.forget_unit_owner(&owner(1)));
+    assert_eq!(brain.designer.move_unit_areas_to_groups(&[(area, 5)]), Ok(vec![area]));
+    brain.resize(&area, [1, 1, 20]).unwrap();
+    brain.delete(&[area]).unwrap();
+    brain.stop();
+}
+
+#[test]
+fn forgetting_an_owner_keeps_areas_and_connections_which_another_owner_can_then_fit() {
+    let (genome, ids) = genome();
+    let mut brain = TestBrain::new(genome);
+    let areas = brain.make_unit(request(1));
+    brain.replace(ids.a, areas[0], &[rule(1.0)]).unwrap();
+    brain.own(1, 1, 1, &areas);
+    let before = dump(&brain.designer);
+    let connections = brain.connections();
+    let unowned_match = |brain: &TestBrain| brain.designer.compare_unit(&request(1).check().unwrap(), |id| brain.designer.owner_of(id).is_none());
+    assert_eq!(unowned_match(&brain), UnitMatch::Nothing);
+
+    brain.designer.forget_unit_owner(&owner(1));
+    assert_eq!(dump(&brain.designer), before);
+    assert_eq!(brain.connections(), connections);
+    assert!(brain.has_mapping(ids.a, areas[0]));
+    assert_eq!(brain.designer.own_unit(&owner(1), motor(), 1), None);
+    assert_eq!(unowned_match(&brain), UnitMatch::Fits(areas.clone()));
+    brain.stop();
+}
+
+//endregion

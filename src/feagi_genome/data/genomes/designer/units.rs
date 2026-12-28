@@ -285,7 +285,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 }
 
 /// None if its neurons aren't in voxels
-fn area_size<FIQ: FeagiIndexQuantization>(area: &CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>) -> Option<[u32; 3]> {
+pub(super) fn area_size<FIQ: FeagiIndexQuantization>(area: &CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>) -> Option<[u32; 3]> {
     match area.neurogenesis.get_layout_cortical_context::<FIQ>() {
         CorticalLayoutContextEnum::Voxel(size) => {
             let size = size.as_slice();

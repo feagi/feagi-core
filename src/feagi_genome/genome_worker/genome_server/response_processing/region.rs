@@ -424,6 +424,7 @@ pub(super) fn region_and_members_error<FIQ: FeagiIndexQuantization>(error: Delet
             // Only asked of areas that are deleted by themselves
             DeleteCorticalAreasError::AreaBelongsToModulator { area, .. } => EditRegionError::ModulatorUsedOutside { area: area.to_base_64(), users: 0 },
             DeleteCorticalAreasError::AreaUsedByAgent(_) => EditRegionError::AreaUsedByAgent,
+            DeleteCorticalAreasError::AreaOwned(_) => EditRegionError::AreaOwned,
             DeleteCorticalAreasError::EngineDamaged => EditRegionError::EngineDamaged,
             DeleteCorticalAreasError::Connectome(_) => EditRegionError::ConnectomeEditFailed,
         },

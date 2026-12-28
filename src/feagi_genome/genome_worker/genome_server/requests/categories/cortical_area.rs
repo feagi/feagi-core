@@ -1112,6 +1112,8 @@ pub enum EditCorticalAreaFeagiRequestMessageError {
     ListedTwice,
     #[error("One of the groups is already used by another cortical area of the same kind")]
     GroupTaken,
+    #[error("This cortical area is reserved by a connection. Forget the connection first")]
+    AreaOwned,
 }
 
 impl crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for EditCorticalAreaFeagiRequestMessageError {
@@ -1199,6 +1201,8 @@ pub enum DeleteCorticalAreaFeagiRequestMessageError {
     ConnectomeEditFailed,
     #[error("This isn't available yet")]
     NotImplemented,
+    #[error("This cortical area is reserved by a connection. Forget the connection first")]
+    AreaOwned,
 }
 
 impl crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for DeleteCorticalAreaFeagiRequestMessageError {
@@ -1228,6 +1232,8 @@ pub enum DeleteMultiCorticalAreaFeagiRequestMessageError {
     ConnectomeEditFailed,
     #[error("This isn't available yet")]
     NotImplemented,
+    #[error("One of the cortical areas is reserved by a connection. Forget the connection first")]
+    AreaOwned,
 }
 
 impl crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for DeleteMultiCorticalAreaFeagiRequestMessageError {
@@ -1251,6 +1257,8 @@ pub enum CreateMoveGroupsFeagiRequestMessageError {
     AreaUsedByAgent,
     #[error("This isn't available yet")]
     NotImplemented,
+    #[error("One of the cortical areas is reserved by a connection. Forget the connection first")]
+    AreaOwned,
 }
 
 impl crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for CreateMoveGroupsFeagiRequestMessageError {

@@ -166,6 +166,7 @@ without_data! {
     EditLearningFrozenFeagiRequestMessageError {}
     DeleteCorticalAreaFeagiRequestMessageError {
         DeleteCorticalAreaFeagiRequestMessageError::AreaUsedByAgent => 409,
+        DeleteCorticalAreaFeagiRequestMessageError::AreaOwned => 409,
         DeleteCorticalAreaFeagiRequestMessageError::CoreAreaNotDeletable => 500,
         DeleteCorticalAreaFeagiRequestMessageError::TwinBelongsToMemory => 500,
         DeleteCorticalAreaFeagiRequestMessageError::AreaBelongsToModulator => 500,
@@ -175,6 +176,7 @@ without_data! {
     }
     DeleteMultiCorticalAreaFeagiRequestMessageError {
         DeleteMultiCorticalAreaFeagiRequestMessageError::AreaUsedByAgent => 409,
+        DeleteMultiCorticalAreaFeagiRequestMessageError::AreaOwned => 409,
         DeleteMultiCorticalAreaFeagiRequestMessageError::CoreAreaNotDeletable => 500,
         DeleteMultiCorticalAreaFeagiRequestMessageError::TwinBelongsToMemory => 500,
         DeleteMultiCorticalAreaFeagiRequestMessageError::AreaBelongsToModulator => 500,
@@ -187,6 +189,7 @@ without_data! {
         CreateMoveGroupsFeagiRequestMessageError::NotOfAUnit => 409,
         CreateMoveGroupsFeagiRequestMessageError::ListedTwice => 409,
         CreateMoveGroupsFeagiRequestMessageError::AreaUsedByAgent => 409,
+        CreateMoveGroupsFeagiRequestMessageError::AreaOwned => 409,
     }
     EditResetWeightsFeagiRequestMessageError {
         EditResetWeightsFeagiRequestMessageError::ConnectomeEditFailed => 500,
@@ -405,7 +408,7 @@ fn edit_area_data(error: &EditCorticalAreaFeagiRequestMessageError) -> EditAreaD
 fn edit_area_status(error: &EditCorticalAreaFeagiRequestMessageError) -> u16 {
     use EditCorticalAreaFeagiRequestMessageError as E;
     match error {
-        E::AreaUsedByAgent | E::GroupTaken | E::NotOfAUnit | E::ListedTwice => 409,
+        E::AreaUsedByAgent | E::AreaOwned | E::GroupTaken | E::NotOfAUnit | E::ListedTwice => 409,
         E::ConnectomeEditFailed | E::ResizeTakenBack | E::EngineDamaged => 500,
         _ => 400,
     }
@@ -609,7 +612,7 @@ impl WriteRefusal<EditRegionError> for OldFormats {
         use EditRegionError as E;
         let status = match error {
             E::NoRegionToDelete => 404,
-            E::AreaUsedByAgent | E::BoardRule(_) | E::PortRefused(_) => 409,
+            E::AreaUsedByAgent | E::AreaOwned | E::BoardRule(_) | E::PortRefused(_) => 409,
             E::EngineDamaged | E::ConnectomeEditFailed => 500,
             _ => 400,
         };

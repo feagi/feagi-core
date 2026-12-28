@@ -19,6 +19,8 @@ pub(in crate::feagi_genome) enum MoveGroupsError {
     GroupTaken(CorticalIdentifier),
     #[error("Cortical area {0} is used by something connected to the brain")]
     AreaUsedByAgent(CorticalIdentifier),
+    #[error("Cortical area {0} has an owner, which has to be forgotten first")]
+    AreaOwned(CorticalIdentifier),
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
@@ -41,6 +43,9 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             // Whoever was given the area asked for it by its group
             if self.is_used_by_agent(&id) {
                 return Err(Error::AreaUsedByAgent(id));
+            }
+            if self.owner_of(&id).is_some() {
+                return Err(Error::AreaOwned(id));
             }
             changed.push(id);
         }
