@@ -376,11 +376,13 @@ fn the_last_reward_of_a_run_is_given() {
 
 //region A bad connection
 
-/// A WebSocket connection to the brain that can lose or hold back what the Trainer sends.
+/// A WebSocket connection to the brain that can lose, hold back or delay what the Trainer sends.
 #[derive(Default)]
 struct BadConnection {
     loses: AtomicBool,
     holds: AtomicBool,
+    /// Every message arrives this many milliseconds after it was sent
+    delay_ms: AtomicU32,
     lost: AtomicU32,
 }
 
@@ -409,6 +411,17 @@ impl BadConnection {
             request.push(read_bytes(trainer, 1)?[0]);
         }
         brain.write_all(&request)?;
+        // Written by a thread of its own, so that a delayed message doesn't make the ones behind it later still
+        let (messages, waiting) = channel::<(Instant, Vec<u8>)>();
+        let mut brain = brain.try_clone()?;
+        thread::spawn(move || {
+            for (due, message) in waiting {
+                thread::sleep(due.saturating_duration_since(Instant::now()));
+                if brain.write_all(&message).is_err() {
+                    break;
+                }
+            }
+        });
         loop {
             // One WebSocket message: kind, length in 7, 16 or 64 bits, mask, content
             let mut message = read_bytes(trainer, 2)?;
@@ -430,7 +443,10 @@ impl BadConnection {
             if self.loses.load(Ordering::Relaxed) {
                 self.lost.fetch_add(1, Ordering::Relaxed);
             } else {
-                brain.write_all(&message)?;
+                let delay = Duration::from_millis(u64::from(self.delay_ms.load(Ordering::Relaxed)));
+                if messages.send((Instant::now() + delay, message)).is_err() {
+                    return Ok(());
+                }
             }
             if was_held {
                 // So that its copies come some bursts later. In the same burst nobody could tell them apart
@@ -524,6 +540,44 @@ fn a_reward_whose_frame_is_late_is_given_once() {
         }
         assert_eq!(onlooker.rewarded_classes(), [0, 2, 1]);
         assert_eq!(runtime.rewards_unconfirmed(), 0);
+    });
+}
+
+/// Longer than the runtime waits before it sends a new frame, and short enough for the brain to use every frame
+#[test]
+fn a_step_ends_on_a_slow_link() {
+    with_bad_connection(|connection, _onlooker, runtime| {
+        present(runtime, 0);
+        connection.delay_ms.store(150, Ordering::Relaxed);
+        runtime.submit_sensory(sample(values(1).0)).unwrap();
+        runtime.step(3).expect("the brain uses the frames");
+        connection.delay_ms.store(0, Ordering::Relaxed);
+    });
+}
+
+/// Without an end, the runtime would send new frames for good
+#[test]
+fn a_step_ends_when_every_frame_comes_too_late() {
+    with_bad_connection(|connection, _onlooker, runtime| {
+        present(runtime, 0);
+        // Past the age at which the brain still uses a frame
+        connection.delay_ms.store(500, Ordering::Relaxed);
+        let (ended, step_ended) = channel::<()>();
+        let outcome = thread::scope(|scope| {
+            // Lets a step that has no end get through, so that the test fails and does not hang
+            scope.spawn(move || {
+                if step_ended.recv_timeout(Duration::from_secs(20)).is_err() {
+                    connection.delay_ms.store(0, Ordering::Relaxed);
+                }
+            });
+            runtime.submit_sensory(sample(values(1).0)).unwrap();
+            let outcome = runtime.step(3);
+            let _ = ended.send(());
+            outcome
+        });
+        connection.delay_ms.store(0, Ordering::Relaxed);
+        let error = outcome.expect_err("the wait ends").to_string();
+        assert!(error.contains("has not used any data frame from the Trainer for 10 seconds"), "{error}");
     });
 }
 

@@ -32,6 +32,13 @@ const LOOKS_PER_BURST: u32 = 8;
 /// A sensor frame that this many bursts didn't use is taken for lost, and is sent again.
 const BURSTS_UNTIL_SENT_AGAIN: u64 = 5;
 
+/// A running brain that used no sensor frame through this many of its bursts won't: the run can't go on. Counted in
+/// bursts, so that a slow brain gets as many chances as a fast one
+const BURSTS_WITHOUT_USE: u64 = 60;
+
+/// The wait doesn't end sooner than this, so that a fast brain on a busy computer has time to catch up
+const SHORTEST_WAIT_FOR_USE: Duration = Duration::from_secs(10);
+
 /// How often a sample is presented again because a burst had no input.
 const MOST_INTERRUPTIONS: u32 = 10;
 
@@ -185,6 +192,29 @@ impl LiveRewards {
 
     fn unconfirmed(&self) -> u32 {
         self.given_up + u32::from(self.is_in_flight())
+    }
+}
+
+/// An error when a frame has waited too long to be used: through [`BURSTS_WITHOUT_USE`] bursts and at least
+/// [`SHORTEST_WAIT_FOR_USE`]
+fn check_waited(bursts: u64, waited: Duration) -> Result<(), TrainerError> {
+    if bursts < BURSTS_WITHOUT_USE || waited < SHORTEST_WAIT_FOR_USE {
+        return Ok(());
+    }
+    Err(TrainerError::Transient(format!(
+        "FEAGI is running, but its neural engine has not used any data frame from the Trainer for {}. \
+         Close other busy programs on the FEAGI computer and check the connection to it, then start the run again.",
+        in_words(waited)
+    )))
+}
+
+/// Whole seconds, minutes or hours, whichever reads best
+fn in_words(time: Duration) -> String {
+    let seconds = time.as_secs();
+    match seconds {
+        0..120 => format!("{seconds} seconds"),
+        120..7_200 => format!("{} minutes", seconds / 60),
+        _ => format!("{} hours", seconds / 3_600),
     }
 }
 
@@ -523,21 +553,25 @@ impl RemoteFeagiRuntime {
         Ok(())
     }
 
-    /// Waits for a burst to use frame `sequence`, resending if lost; a frame FEAGI threw away goes anew without the reward.
-    /// While paused, one burst period passes.
+    /// Waits for a burst to use frame `sequence` or one sent after it here, which holds the same. Resends if lost; a frame FEAGI threw away goes anew without the reward.
+    /// While paused, one burst period passes. An error if a running brain doesn't use it, see [`check_waited`].
     fn wait_until_used(&mut self, frame: &VoxelFrame, sequence: u32) -> Result<(), TrainerError> {
+        // On a slow link a newer frame is on its way before this one is said to be used
+        let first = sequence;
         let mut sequence = sequence;
         let mut sent_at = self.watch.bursts_seen();
+        let waits_from = sent_at;
         let started = Instant::now();
         loop {
             self.read_arrived()?;
-            if self.watch.has_used(sequence) {
+            if self.watch.has_used(first) {
                 return Ok(());
             }
             if self.watch.is_paused() && started.elapsed() >= self.burst_period {
                 return Ok(());
             }
             self.check_not_silent()?;
+            check_waited(self.watch.bursts_seen() - waits_from, started.elapsed())?;
             let arrived_at = self.watch.arrived_at(sequence);
             // A frame that has just arrived is used by one of the next bursts
             let waits_since = arrived_at.map_or(sent_at, |at| at.max(sent_at));
@@ -686,6 +720,22 @@ mod tests {
             presentation.note_burst(interrupted.next().unwrap_or(false));
         }
         (sends, presentation)
+    }
+
+    #[test]
+    fn a_wait_ends_only_after_enough_bursts_and_enough_time() {
+        let long = Duration::from_secs(10);
+        assert!(check_waited(59, long * 1_000).is_ok());
+        assert!(check_waited(1_000_000, long - Duration::from_millis(1)).is_ok());
+        assert!(matches!(check_waited(60, long), Err(TrainerError::Transient(_))));
+    }
+
+    #[test]
+    fn the_wait_is_said_in_the_unit_that_reads_best() {
+        let said = |seconds| in_words(Duration::from_secs(seconds));
+        assert_eq!(said(10), "10 seconds");
+        assert_eq!(said(720), "12 minutes");
+        assert_eq!(said(36_000), "10 hours");
     }
 
     #[test]

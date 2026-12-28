@@ -705,6 +705,25 @@ fn old_data_is_refused_until_a_newer_value_comes() {
     assert_eq!(ahead, Err(ReceiveError::Refused(FrameError::TooOld)));
 }
 
+/// An agent that waits for a frame sends it again to hear whether it arrived. The brain frame must say so, also while it
+/// repeats that the same frame was too old when the burst came, or the agent waits for good
+#[test]
+fn a_copy_of_a_frame_dropped_as_too_old_is_said_to_be_old() {
+    let mut registry = registry();
+    let session = NonZeroU32::new(SESSION).unwrap();
+    let take = |registry: &mut AgentRegistry<()>| registry.agents_mut().next().unwrap().take_refused(NOW);
+    let frame = sensor_frame(SESSION, 7, &[]);
+    assert_eq!(receive(&mut registry, &frame), Ok(7));
+    registry.refuse_old(session, 7);
+    assert_eq!(take(&mut registry), Some((7, FrameError::TooOld)));
+    for _ in 0..3 {
+        assert_eq!(receive(&mut registry, &frame), Err(FrameError::OldSequence));
+        assert_eq!(take(&mut registry), Some((7, FrameError::OldSequence)));
+        // Said once, and the age again after it
+        assert_eq!(take(&mut registry), Some((7, FrameError::TooOld)));
+    }
+}
+
 #[test]
 fn a_brain_frame_says_used_or_received_and_never_both() {
     let mut buffer = [0; BRAIN_HEADER_BYTES];

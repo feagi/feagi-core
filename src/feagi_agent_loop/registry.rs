@@ -92,10 +92,10 @@ impl<Link> RegisteredAgent<Link> {
         self.says_received = self.says_received.saturating_sub(1);
     }
 
-    /// What a brain frame sent at `now_ms` says was refused. A frame that was too old comes first and is given every
-    /// time, the others once
+    /// What a brain frame sent at `now_ms` says was refused. A frame that was too old is given every time, the others
+    /// once and first, as they would never be heard behind it
     pub fn take_refused(&mut self, now_ms: u32) -> Option<(u32, FrameError)> {
-        self.report_too_old(now_ms).or_else(|| self.refused.take())
+        self.refused.take().or_else(|| self.report_too_old(now_ms))
     }
 
     /// Only the frame refused for its age, for a brain frame without motor values
