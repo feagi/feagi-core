@@ -29,8 +29,8 @@
 //! and not looked at
 //!
 //! A brain frame has an area once for the voxels of its burst, and once more for each earlier burst it repeats: what a
-//! motor channel fired last, if that was shortly before. The age says how many bursts ago, 0 for the frame's own. It is
-//! 0 in sensor frames
+//! motor channel fired last, if that was shortly before. The Death area is repeated the same way, without voxels. The age
+//! says how many bursts ago, 0 for the frame's own. It is 0 in sensor frames
 //!
 //! The place of a voxel is `x + X * (y + Y * z)` in an area of `X * Y * Z` voxels
 //!

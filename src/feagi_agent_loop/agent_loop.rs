@@ -31,7 +31,8 @@ pub struct BurstReport {
     pub newest_sensor_frame: Option<u32>,
     /// A sensor frame the brain refused since the last report
     pub refused: Option<(u32, FrameError)>,
-    /// The Death area fired in this burst. Only for an agent with a motor
+    /// The Death area fired in this burst, or in an earlier one whose motor values didn't come. Each firing is said once.
+    /// Only for an agent with a motor
     pub is_dead: bool,
     /// The time between bursts, as the brain reports it
     pub burst_period_us: u32,
@@ -83,6 +84,8 @@ struct Link {
     session: u32,
     /// The number of the Death area in the frames of this registration
     death_number: Option<u16>,
+    /// The burst of the newest Death taken from a frame
+    death_burst: Option<u32>,
     /// The areas of motors that can move something
     movable: AreaSet,
     /// When the newest frame was read
@@ -289,6 +292,7 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
         self.link = Some(Link {
             session,
             death_number,
+            death_burst: None,
             movable,
             last_read: now,
             last_advance_ms: brain_time_ms,
@@ -398,8 +402,13 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
                 if !is_held_back {
                     link.told = Told::Running;
                 }
-                let death_number = link.death_number;
-                let is_dead = areas.clone().any(|area| Some(area.number) == death_number);
+                // How many bursts ago values came last. Before the first ones all were missed: FEAGI repeats only what fired
+                // since the registration. Not `oldest` below: a pause must not drop a Death
+                let missed = link.motor_burst.map_or(u8::MAX, |got| match is_newer(header.burst, got) {
+                    true => u8::try_from(header.burst.wrapping_sub(got) - 1).unwrap_or(u8::MAX),
+                    false => 0,
+                });
+                let is_dead = link.take_death(&areas, header.burst, missed);
                 // A late or double frame: its values were given before, or newer ones were. Or one of a gap: they are old
                 if is_held_back || link.motor_burst.is_some_and(|got| !is_newer(header.burst, got)) {
                     if link.motor_burst != Some(header.burst) {
@@ -507,6 +516,20 @@ impl Link {
     /// For the next report. FEAGI repeats a refusal for age by itself
     fn keep_refusal(&mut self, refused: Option<(u32, FrameError)>) {
         self.late_refused = refused.filter(|(_, error)| *error != FrameError::TooOld).or(self.late_refused);
+    }
+
+    /// If the frame of `burst` has a Death of at most `oldest` bursts ago that is newer than the last one taken
+    fn take_death(&mut self, areas: &FrameAreas<'_>, burst: u32, oldest: u8) -> bool {
+        let deaths = areas.clone().up_to_age(oldest).filter(|area| Some(area.number) == self.death_number);
+        let Some(age) = deaths.map(|area| area.age).min() else {
+            return false;
+        };
+        let fired_in = burst.wrapping_sub(u32::from(age));
+        if self.death_burst.is_some_and(|taken| !is_newer(fired_in, taken)) {
+            return false;
+        }
+        self.death_burst = Some(fired_in);
+        true
     }
 
     /// When `after` has passed since the newest burst that was shown. Its age is what the brain's clock said at the newest
@@ -880,6 +903,95 @@ mod tests {
         assert_eq!(report(5, refused, true), None);
         assert_eq!(report(7, None, false), Some((true, refused)));
         assert_eq!(report(8, None, false), Some((false, None)));
+    }
+
+    /// Registered with the Death area as number 0, after the values of burst 6
+    fn mortal() -> AgentLoop<[Slot; 2]> {
+        let mut agent = registered();
+        agent.link.as_mut().expect("registered").death_number = Some(0);
+        assert_eq!(hears(&mut agent, BrainState::Running, 6, None), Some(false));
+        agent
+    }
+
+    fn death_frame(buffer: &mut [u8], state: BrainState, burst: u32, death_age: Option<u8>) -> &[u8] {
+        let header = BrainHeader {
+            state,
+            session: 7,
+            burst,
+            sensor_note: SensorNote::Nothing,
+            refused: None,
+            microseconds_between_bursts: 33_000,
+            has_motor_values: true,
+            time_ms: burst,
+        };
+        let mut writer = FrameWriter::new_brain(buffer, header).expect("the header fits");
+        if let Some(age) = death_age {
+            writer.start_repeated_area(0, age).expect("room");
+        }
+        writer.finish()
+    }
+
+    /// If the report of this frame says that the body died
+    fn hears(agent: &mut AgentLoop<[Slot; 2]>, state: BrainState, burst: u32, death_age: Option<u8>) -> Option<bool> {
+        let mut buffer = [0; 64];
+        match agent.on_frame(death_frame(&mut buffer, state, burst, death_age), START, START, &mut Motion::new()) {
+            Some(LoopEvent::Burst(report, _)) => Some(report.is_dead),
+            _ => None,
+        }
+    }
+
+    const RUNNING: BrainState = BrainState::Running;
+
+    #[test]
+    fn a_death_whose_frame_is_lost_is_heard_from_a_repeat_once() {
+        // The frame of burst 7 never comes
+        let mut agent = mortal();
+        assert_eq!(hears(&mut agent, RUNNING, 8, Some(1)), Some(true));
+        assert_eq!(hears(&mut agent, RUNNING, 9, Some(2)), Some(false));
+        // Nor do the next ones, and the repeat of what was said counts for nothing
+        assert_eq!(hears(&mut agent, RUNNING, 14, Some(7)), Some(false));
+
+        // The very first frame after the registration is lost too
+        let mut agent = registered();
+        agent.link.as_mut().expect("registered").death_number = Some(0);
+        assert_eq!(hears(&mut agent, RUNNING, 8, Some(1)), Some(true));
+    }
+
+    #[test]
+    fn a_death_that_arrived_counts_once_and_the_next_one_again() {
+        let mut agent = mortal();
+        assert_eq!(hears(&mut agent, RUNNING, 7, Some(0)), Some(true));
+        assert_eq!(hears(&mut agent, RUNNING, 8, Some(1)), Some(false));
+        assert_eq!(hears(&mut agent, RUNNING, 10, Some(3)), Some(false), "9 was lost, the death was not");
+        // A second one in the same window, whose frame is lost
+        assert_eq!(hears(&mut agent, RUNNING, 12, Some(1)), Some(true));
+        assert_eq!(hears(&mut agent, RUNNING, 13, Some(2)), Some(false));
+        // Two that were both lost are one report
+        assert_eq!(hears(&mut agent, RUNNING, 17, Some(2)), Some(true));
+        assert_eq!(hears(&mut agent, RUNNING, 18, Some(3)), Some(false));
+    }
+
+    #[test]
+    fn a_late_frame_of_a_death_already_heard_from_a_repeat_adds_nothing() {
+        let mut agent = mortal();
+        assert_eq!(hears(&mut agent, RUNNING, 8, Some(1)), Some(true));
+        assert_eq!(hears(&mut agent, RUNNING, 7, Some(0)), None);
+        assert_eq!(hears(&mut agent, RUNNING, 9, None), Some(false));
+    }
+
+    #[test]
+    fn a_pause_does_not_drop_a_repeated_death() {
+        let mut agent = mortal();
+        assert_eq!(hears(&mut agent, BrainState::Paused, 7, None), None);
+        assert_eq!(hears(&mut agent, RUNNING, 9, Some(2)), Some(true));
+    }
+
+    #[test]
+    fn a_repeat_counts_only_within_the_bursts_that_were_missed() {
+        let mut agent = mortal();
+        // Of burst 6 or before, whose values came
+        assert_eq!(hears(&mut agent, RUNNING, 8, Some(2)), Some(false));
+        assert_eq!(hears(&mut agent, RUNNING, 10, Some(1)), Some(true));
     }
 
     #[test]

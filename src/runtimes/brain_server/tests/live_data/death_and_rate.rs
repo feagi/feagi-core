@@ -152,6 +152,129 @@ fn a_motor_rate_above_the_burst_rate_or_of_zero_is_refused() {
     stop_brain(brain);
 }
 
+/// One data frame can get lost, so the frames that follow repeat a Death for as long as they repeat motor values
+#[test]
+fn a_death_is_repeated_for_a_while_with_its_age() {
+    const DEATH_IN_ENGINE: u32 = 1;
+    let stand = Stand::start(4);
+    let units = [count_motor()];
+    let address = stand.address;
+    let agent = std::thread::spawn(move || connection(address, "mortal", &[count_motor()]).expect("registered"));
+    stand.answer_with_death(&units, 30.0, Some(DEATH_IN_ENGINE));
+    let link = agent.join().expect("the agent");
+    let death = link.registration().number_of_death_signal().expect("a Death signal");
+    std::thread::sleep(Duration::from_millis(100));
+
+    // Runs a burst. The data frames that came, each with the age of the Death in it
+    let run = |burst: u32, dies: bool| {
+        send_burst(&stand, burst, dies.then_some(DEATH_IN_ENGINE));
+        let (start, mut frames) = (Instant::now(), Vec::new());
+        while frames.is_empty() || start.elapsed() < Duration::from_millis(30) {
+            assert!(start.elapsed() < LIMIT, "no data frame of burst {burst}");
+            let found = link
+                .read_next(|header, areas| {
+                    let age = areas.clone().up_to_age(u8::MAX).find(|area| area.number == death).map(|area| area.age);
+                    // What version 0.1.2 reads are the areas as they come, without repeats
+                    assert_eq!(areas.clone().any(|area| area.number == death), age == Some(0));
+                    header.has_motor_values.then_some((header.burst, age))
+                })
+                .expect("open");
+            match found {
+                Some(frame) => frames.extend(frame),
+                None => std::thread::sleep(Duration::from_millis(1)),
+            }
+        }
+        frames
+    };
+    assert_eq!(run(1, false), [(1, None)]);
+    assert_eq!(run(2, true), [(2, Some(0))]);
+    assert_eq!(run(3, false), [(3, Some(1))]);
+    assert_eq!(run(4, false), [(4, Some(2))]);
+    // A second one takes its place
+    assert_eq!(run(5, true), [(5, Some(0))]);
+    let said = Instant::now();
+    assert_eq!(run(6, false), [(6, Some(1))]);
+    // Bursts go on, so that no standstill is in the way, until the window is over
+    let mut burst = 6;
+    while said.elapsed() < Duration::from_millis(600) {
+        burst += 1;
+        run(burst, false);
+    }
+    assert!(burst < 5 + u32::from(u8::MAX), "the age still fits");
+    assert_eq!(run(burst + 1, false), [(burst + 1, None)], "past the window");
+    link.close();
+    stand.stop();
+}
+
+/// The agent reads nothing while its queue of brain frames fills, so that the data frame with the death is dropped
+#[test]
+fn an_agent_that_loses_the_data_frame_with_a_death_hears_of_it_once() {
+    const DEATH_IN_ENGINE: u32 = 1;
+    /// More than the brain frames that can wait for an agent
+    const MORE_THAN_CAN_WAIT: u32 = 80;
+    let stand = Stand::start(4);
+    let address = stand.address;
+    let agent = std::thread::spawn(move || {
+        let mut agent = FeagiAgent::new(network(address), id("mortal"), &[count_motor()], SafeStop::LeftToController).unwrap();
+        next_burst(&mut agent);
+        agent
+    });
+    stand.answer_with_death(&[count_motor()], 30.0, Some(DEATH_IN_ENGINE));
+    let mut burst = 0;
+    let mut send = |dies: bool| {
+        burst += 1;
+        send_burst(&stand, burst, dies.then_some(DEATH_IN_ENGINE));
+        std::thread::sleep(Duration::from_millis(3));
+    };
+    let start = Instant::now();
+    while !agent.is_finished() {
+        send(false);
+        assert!(start.elapsed() < LIMIT, "not registered");
+    }
+    let mut agent = agent.join().expect("the agent");
+    // How many reports of what waits say that the body died
+    let mut deaths = || {
+        std::thread::sleep(Duration::from_millis(20));
+        core::iter::from_fn(|| Some(agent.next_event(Duration::ZERO)).filter(|event| !matches!(event, AgentEvent::Nothing)))
+            .filter(|event| matches!(event, AgentEvent::Burst(report) if report.is_dead))
+            .count()
+    };
+    assert_eq!(deaths(), 0);
+    (0..MORE_THAN_CAN_WAIT).for_each(|_| send(false));
+    send(true);
+    std::thread::sleep(Duration::from_millis(20));
+    assert_eq!(deaths(), 0, "its own data frame was dropped");
+    send(false);
+    assert_eq!(deaths(), 1, "heard from the repeat");
+    (0..5).for_each(|_| send(false));
+    assert_eq!(deaths(), 0, "and only once");
+    agent.disconnect();
+    stand.stop();
+}
+
+/// The output of one burst, in which the Death area at this place in the engine may fire
+fn send_burst(stand: &Stand, burst: u32, death: Option<u32>) {
+    let mut output = stand.burst_loop.output.try_send_ref().expect("room");
+    output.state = BurstLoopState::Running;
+    output.burst = burst;
+    output.time_between_bursts = Duration::from_secs(1) / 30;
+    output.areas.clear();
+    output.fired.clear();
+    output.charges.clear();
+    if let Some(area) = death {
+        let layout = NeuronLayoutVoxel::<Fiq>::new_with_writer::<SpatialIndexerWriterIncrementing>(
+            DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([1, 1, 1, 1]),
+        );
+        let at = CorticalAreaVoxelCoordinates::new_from_usizes_unchecked([0, 0, 0]);
+        output.fired.push(layout.voxel_neuron_to_index(&at, QuantizedElementBase::QUANT_ZERO));
+        output.areas.push(BurstOutputArea {
+            area: EngineCorticalIndex::new(area),
+            number_fired: 1,
+            has_charges: false,
+        });
+    }
+}
+
 /// A Death fires once, in a burst whose areas the agent doesn't get: left out by its motor rate, or held back after a
 /// standstill. The next frame with areas says it, once
 #[test]
@@ -175,27 +298,7 @@ fn a_death_in_a_burst_without_areas_is_said_with_the_next_ones() {
         let mut said = 0;
         for step in 0..12 {
             burst += 1;
-            {
-                let mut output = stand.burst_loop.output.try_send_ref().expect("room");
-                output.state = BurstLoopState::Running;
-                output.burst = burst;
-                output.time_between_bursts = Duration::from_secs(1) / 30;
-                output.areas.clear();
-                output.fired.clear();
-                output.charges.clear();
-                if step == dies_in {
-                    let layout = NeuronLayoutVoxel::<Fiq>::new_with_writer::<SpatialIndexerWriterIncrementing>(
-                        DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([1, 1, 1, 1]),
-                    );
-                    let at = CorticalAreaVoxelCoordinates::new_from_usizes_unchecked([0, 0, 0]);
-                    output.fired.push(layout.voxel_neuron_to_index(&at, QuantizedElementBase::QUANT_ZERO));
-                    output.areas.push(BurstOutputArea {
-                        area: EngineCorticalIndex::new(DEATH_IN_ENGINE),
-                        number_fired: 1,
-                        has_charges: false,
-                    });
-                }
-            }
+            send_burst(&stand, burst, (step == dies_in).then_some(DEATH_IN_ENGINE));
             std::thread::sleep(Duration::from_millis(30));
             while let Some(dead) = link.read_next(|_, mut areas| areas.any(|area| area.number == death)).expect("open") {
                 said += u32::from(dead);

@@ -1,5 +1,5 @@
 //! What each motor channel fired last, for the brain frames of the bursts that follow: an agent that didn't get the
-//! frame of the firing hears of it from a later one
+//! frame of the firing hears of it from a later one. The age and window rule also serves the Death area
 
 use core::num::NonZeroU32;
 use std::collections::BTreeMap;
@@ -73,10 +73,17 @@ impl<Area: Copy + PartialEq> KeptMotors<Area> {
     pub(super) fn repeats(&self, area: Area, burst: u32, now_ms: u32, window_ms: u32) -> impl Iterator<Item = (u8, &[(u32, f32)])> {
         let channels = self.areas.iter().filter(move |(of, _)| *of == area).flat_map(|(_, channels)| channels.values());
         channels.filter_map(move |firing| {
-            let age = u8::try_from(burst.wrapping_sub(firing.burst)).ok().filter(|age| *age > 0)?;
-            (now_ms.wrapping_sub(firing.at_ms) <= window_ms).then_some((age, firing.voxels.as_slice()))
+            let age = repeat_age(firing.burst, firing.at_ms, burst, now_ms, window_ms)?;
+            Some((age, firing.voxels.as_slice()))
         })
     }
+}
+
+/// The age under which a frame of `burst` repeats what fired in the burst `fired_in`: more than none, at most what a byte
+/// holds, and only until `window_ms` after `at_ms`
+pub(super) fn repeat_age(fired_in: u32, at_ms: u32, burst: u32, now_ms: u32, window_ms: u32) -> Option<u8> {
+    let age = u8::try_from(burst.wrapping_sub(fired_in)).ok().filter(|age| *age > 0)?;
+    (now_ms.wrapping_sub(at_ms) <= window_ms).then_some(age)
 }
 
 #[cfg(test)]

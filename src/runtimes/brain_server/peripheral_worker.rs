@@ -3,7 +3,7 @@
 use super::agent_numbers::{AgentNumbers, AgentNumbersResponder};
 use super::agent_store::{AgentKey, AgentStore, StoredAgent};
 use super::agent_unit::described_units;
-use super::motor_repeats::{KeptMotors, Repeat};
+use super::motor_repeats::{KeptMotors, Repeat, repeat_age};
 use super::request_agents::{
     AgentFrameStats, AgentInputRequestCategory, AgentInputRequests, AgentInputResponses, AgentSummary, ReadAllCapabilitiesFeagiRequestMessage,
     ReadAllCapabilitiesFeagiRequestMessageResponse, ReadDeviceRegistrationsFeagiRequestMessageResponse, ReadListFeagiRequestMessageResponse,
@@ -142,8 +142,25 @@ struct Death<FIQ: FeagiIndexQuantization> {
     area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
     /// In the agent's frames
     number: u16,
-    /// It fired in a burst whose areas weren't sent
-    is_due: bool,
+    /// The burst it fired in last, or that of the frame that said it first
+    fired_in: Option<u32>,
+    /// When a frame with areas said that firing first. None while it was in no such frame
+    said_at_ms: Option<u32>,
+}
+
+impl<FIQ: FeagiIndexQuantization> Death<FIQ> {
+    /// The age and number that a frame with areas adds for the last firing. A firing of the frame's own burst is among the
+    /// areas already. One that no frame with areas said yet is said as of this burst, and its repeats count from here.
+    /// More than 255 bursts between data frames can't be repeated, as the age is a byte, as with motors
+    fn said_again(&mut self, burst: u32, now_ms: u32, window_ms: u32) -> Option<(u8, u16)> {
+        let fired_in = self.fired_in?;
+        let Some(said_at_ms) = self.said_at_ms else {
+            (self.fired_in, self.said_at_ms) = (Some(burst), Some(now_ms));
+            return (fired_in != burst).then_some((0, self.number));
+        };
+        let age = repeat_age(fired_in, said_at_ms, burst, now_ms, window_ms)?;
+        Some((age, self.number))
+    }
 }
 
 /// Spreads the brain frames of an agent that wants fewer than one per burst
@@ -917,7 +934,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             });
         }
         if let Some((number, area)) = death {
-            self.deaths.push(Death { session, area, number, is_due: false });
+            self.deaths.push(Death { session, area, number, fired_in: None, said_at_ms: None });
         }
         let mut created = heapless::Vec::new();
         for (place, id) in made_places {
@@ -1181,16 +1198,15 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 }
                 let mut death = self.deaths.iter_mut().find(|death| death.session == agent.session());
                 let has_death = death.is_some();
-                let died = death.as_ref().is_some_and(|death| {
-                    output.areas.iter().any(|fired| fired.area == death.area && fired.number_fired.quant_to_usize() > 0)
-                });
+                if let Some(death) = &mut death {
+                    if output.areas.iter().any(|fired| fired.area == death.area && fired.number_fired.quant_to_usize() > 0) {
+                        (death.fired_in, death.said_at_ms) = (Some(output.burst), None);
+                    }
+                }
                 // Only bursts are skipped. That the brain paused is always said
                 if state == BrainState::Running {
                     let gate = self.motor_gates.iter_mut().find(|gate| gate.session == agent.session());
                     if gate.is_some_and(|gate| !gate.is_due(output.time_between_bursts)) {
-                        if let Some(death) = &mut death {
-                            death.is_due |= died;
-                        }
                         // The agent still hears that a burst ran
                         send_short_frame(&self.sender, self.node_id, agent, state, output.burst, output.time_between_bursts, now_ms);
                         agent.burst_ran();
@@ -1208,12 +1224,6 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                     time_ms: now_ms,
                 };
                 let has_areas = has_motor_values && state == BrainState::Running;
-                // A Death of this burst is among the areas
-                let due = death.and_then(|death| {
-                    let was_due = death.is_due;
-                    death.is_due = !has_areas && (was_due || died);
-                    (has_areas && was_due && !died).then_some(death.number)
-                });
                 let areas = if has_motor_values { agent.areas() } else { &[] };
                 // Long enough for every loss that doesn't stop the body by itself
                 let gate = self.motor_gates.iter().find(|gate| gate.session == agent.session());
@@ -1221,7 +1231,8 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 let interval = Duration::try_from_secs_f64(interval).unwrap_or(Duration::MAX).max(output.time_between_bursts);
                 let window = silence_of(header.microseconds_between_bursts).saturating_add(interval);
                 let window_ms = u32::try_from(window.as_millis()).unwrap_or(u32::MAX);
-                let frame = write_brain_frame(&mut self.frame_buffer, header, areas, &output, &self.kept_motors, window_ms, due);
+                let death = death.filter(|_| has_areas).and_then(|death| death.said_again(output.burst, now_ms, window_ms));
+                let frame = write_brain_frame(&mut self.frame_buffer, header, areas, &output, &self.kept_motors, window_ms, death);
                 // Only fails once the network worker stopped
                 // A Death is no motor command, and a program without motors hears of its bursts over every link
                 let motor_areas = agent.areas().iter().filter(|area| area.direction == AreaDirection::Motor).count();
@@ -1482,8 +1493,8 @@ fn watch_motors<FIQ: FeagiIndexQuantization>(agents: &[RegisteredAgent<AreaLink<
 /// The age, the area's number and the voxels of one channel
 type Repeated<'a> = (u8, u16, &'a [(u32, f32)]);
 
-/// Writes the motor areas of an agent that fired, after what channels fired in earlier bursts. Those without either are
-/// left out
+/// Writes the motor areas of an agent that fired, after what channels fired in earlier bursts and the Death area of an
+/// earlier burst. Those without any are left out
 fn write_brain_frame<'a, FIQ: FeagiIndexQuantization>(
     buffer: &'a mut Vec<u8>,
     header: BrainHeader,
@@ -1491,8 +1502,8 @@ fn write_brain_frame<'a, FIQ: FeagiIndexQuantization>(
     output: &BurstOutput<FIQ>,
     kept: &KeptMotors<EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>>,
     window_ms: u32,
-    // The Death area, if it fired in an earlier burst whose areas weren't sent
-    died_before: Option<u16>,
+    // The age and number of the Death area, if it has to be said again
+    death: Option<(u8, u16)>,
 ) -> &'a [u8] {
     let number_voxels = |area: &AgentArea<AreaLink<FIQ>>| {
         output
@@ -1509,6 +1520,8 @@ fn write_brain_frame<'a, FIQ: FeagiIndexQuantization>(
             channels.map(move |(age, voxels)| (age, number as u16, voxels))
         })
         .collect();
+    // It has no voxels: that it is there says that it fired
+    repeats.extend(death.map(|(age, number)| (age, number, [].as_slice())));
     // Oldest first, and the channels of an area that have the same age together
     repeats.sort_by_key(|(age, number, _)| (core::cmp::Reverse(*age), *number));
     let same = |one: &Repeated, other: &Repeated| (one.0, one.1) == (other.0, other.1);
@@ -1520,7 +1533,6 @@ fn write_brain_frame<'a, FIQ: FeagiIndexQuantization>(
         })
         .sum();
     let max_bytes = BRAIN_HEADER_BYTES
-        + died_before.map_or(0, |_| AREA_HEADER_BYTES)
         + repeated_bytes
         + areas
             .iter()
@@ -1555,10 +1567,6 @@ fn write_brain_frame<'a, FIQ: FeagiIndexQuantization>(
                 }
             }
         }
-    }
-    if let Some(number) = died_before {
-        // That it is there says that it fired
-        writer.start_area(number).expect(FITS);
     }
     writer.finish()
 }
@@ -1654,5 +1662,25 @@ mod tests {
         let in_time = echo.wrapping_add(max_data_age_ms(0) + 10);
         assert!(!is_late_from_burst(in_time, echo, 10));
         assert!(is_late_from_burst(in_time.wrapping_add(1), echo, 10));
+    }
+
+    #[test]
+    fn a_death_said_late_is_repeated_from_when_it_was_first_said() {
+        let fired_in_2 = || Death::<crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy> {
+            session: NonZeroU32::MIN,
+            area: EngineCorticalIndex::new(1),
+            number: 3,
+            fired_in: Some(2),
+            said_at_ms: None,
+        };
+        // No frame with areas came for long after the firing
+        let mut death = fired_in_2();
+        assert_eq!(death.said_again(8, 5_000, 500), Some((0, 3)));
+        assert_eq!(death.said_again(9, 5_500, 500), Some((1, 3)));
+        assert_eq!(death.said_again(10, 5_501, 500), None);
+        // 1000 Hz with a data frame every 200 bursts: counted from the firing, the next frame's age wouldn't fit a byte
+        let mut death = fired_in_2();
+        assert_eq!(death.said_again(202, 5_000, 650), Some((0, 3)));
+        assert_eq!(death.said_again(402, 5_200, 650), Some((200, 3)));
     }
 }
