@@ -4355,21 +4355,21 @@ impl TestBrain {
     }
 
     /// The plan of owner 1, whose older session asked question 1. Planning, refused or not, changes nothing
-    fn plan_with(&self, units: &[CorticalUnitSpawnRequest], stimulated: &[CorticalIdentifier], is_supported: fn(&UnitArea) -> bool) -> Planned {
+    fn plan_with(&mut self, units: &[CorticalUnitSpawnRequest], stimulated: &[CorticalIdentifier], is_supported: fn(&UnitArea) -> bool) -> Planned {
         let before = self.saved();
-        let plan = self.designer.plan_registration(&Registration {
+        let plan = block_on_thread(self.designer.plan_registration(&Registration {
             owner: owner(1),
             label: owner_label("camera"),
             units,
             stimulated,
             ending: &[1],
             is_supported,
-        });
+        }));
         assert_eq!(self.saved(), before);
         plan
     }
 
-    fn plan(&self, units: &[CorticalUnitSpawnRequest]) -> Planned {
+    fn plan(&mut self, units: &[CorticalUnitSpawnRequest]) -> Planned {
         self.plan_with(units, &[], |_| true)
     }
 
@@ -4579,24 +4579,24 @@ fn a_resize_that_is_locked_or_cannot_be_built_is_refused() {
     let (mut brain, ids) = brain_and_ids();
     let areas = brain.register(1, &[vision(64)]).concat();
     brain.designer.note_areas_used_by_agent(9, areas.clone());
-    let refused = |brain: &TestBrain| match brain.plan(&[vision(128)]) {
+    let refused = |brain: &mut TestBrain| match brain.plan(&[vision(128)]) {
         Err(RegistrationRefused::Resize { id, error }) if id == areas[0] => error,
         other => panic!("{other:?}"),
     };
-    assert!(matches!(refused(&brain), ResizeCorticalAreaError::AreaUsedByAgent(_)));
+    assert!(matches!(refused(&mut brain), ResizeCorticalAreaError::AreaUsedByAgent(_)));
     brain.designer.release_areas_used_by_agent(9);
     brain.replace(ids.a, areas[0], &[rule(1.0)]).unwrap();
     // Without its rule the mapping can't be built for the new size. The brain can't be saved so either, so it is put back
     let saved = brain.saved();
     let rules = std::mem::take(&mut brain.designer.connectivity_rules);
-    let plan = brain.designer.plan_registration(&Registration {
+    let plan = block_on_thread(brain.designer.plan_registration(&Registration {
         owner: owner(1),
         label: owner_label("camera"),
         units: &[vision(128)],
         stimulated: &[],
         ending: &[],
         is_supported: |_| true,
-    });
+    }));
     assert!(matches!(plan, Err(RegistrationRefused::Resize { error: ResizeCorticalAreaError::RuleCannotSpawnMapper, .. })), "{plan:?}");
     brain.designer.connectivity_rules = rules;
     assert_eq!(brain.saved(), saved);
@@ -4628,4 +4628,106 @@ fn an_area_that_is_asked_to_be_stimulated_and_would_be_deleted_is_refused() {
     brain.stop();
 }
 
+//region Room for the whole change of a registration
+
+/// A brain with what `before` registers for owner 1, with a connection into each of its areas, ready to be loaded again
+fn brain_to_load(before: &[CorticalUnitSpawnRequest]) -> Vec<u8> {
+    let (mut brain, ids) = brain_and_ids();
+    let areas = brain.register(1, before);
+    for area in areas.iter().flatten() {
+        brain.replace(ids.a, *area, &[rule(1.0)]).unwrap();
+    }
+    let bytes = brain.saved();
+    brain.stop();
+    bytes
+}
+
+/// The smallest memory limit at which the registration is planned, and what stands in the way one byte below it
+fn room_of(before: &[CorticalUnitSpawnRequest], asked: &[CorticalUnitSpawnRequest]) {
+    let bytes = brain_to_load(before);
+    let load = |most_bytes: u64| {
+        let GenomeStorageLiteOrFull::Lite(genome) = GenomeStorageLiteOrFull::<F>::from_file_bytes(&bytes).unwrap() else {
+            unreachable!()
+        };
+        TestBrain::load_limited(genome, None, most_bytes)
+    };
+    let is_planned = |most_bytes: u64| match load(most_bytes) {
+        Ok(mut brain) => {
+            let planned = brain.plan(asked).is_ok();
+            brain.stop();
+            planned
+        }
+        Err(_) => false,
+    };
+    let (mut too_small, mut enough) = (0u64, 1 << 30);
+    assert!(is_planned(enough));
+    while enough - too_small > 1 {
+        let middle = too_small + (enough - too_small) / 2;
+        if is_planned(middle) {
+            enough = middle;
+        } else {
+            too_small = middle;
+        }
+    }
+
+    let mut brain = load(too_small).expect("the brain itself fits one byte below what the change needs");
+    let before_bytes = brain.saved();
+    assert!(matches!(brain.plan(asked), Err(RegistrationRefused::Room(_))));
+    assert_eq!(brain.saved(), before_bytes);
+    brain.stop();
+
+    // With exactly that room every step passes, done by hand in the order of the apply: make, resize, delete
+    let mut brain = load(enough).unwrap();
+    let plan = brain.plan(asked).unwrap();
+    brain.designer.forget_unit_owner(&owner(1));
+    let place = |brain: &TestBrain| NewUnitPlace {
+        parent_region: *brain.designer.get_root_brain_region_id(),
+        anchor: GenomeObjectCoordinate3D::new_from_array([0, 0, 0]),
+        position_2d: GenomeObjectCoordinate2D::new_from_array([0, 0]),
+    };
+    for (unit, request) in plan.units.iter().zip(asked) {
+        if !unit.make.is_empty() {
+            let here = place(&brain);
+            block_on_thread(brain.designer.create_cortical_unit(request.with_group(unit.group), here, None, ResizeMemories::Forget, None)).unwrap();
+        }
+    }
+    for resize in plan.units.iter().flat_map(|unit| &unit.resize) {
+        block_on_thread(brain.designer.resize_cortical_area(&resize.id, resize.dimensions, resize.channels, None, None, ResizeMemories::Forget)).unwrap();
+    }
+    if !plan.delete.is_empty() {
+        brain.delete(&plan.delete).unwrap();
+    }
+    brain.check_counts();
+    brain.stop();
+}
+
+#[test]
+fn a_change_that_only_makes_areas_needs_exactly_the_room_that_is_said() {
+    room_of(&[], &[vision(64), request(0)]);
+}
+
+#[test]
+fn a_change_that_only_resizes_needs_the_room_that_is_said() {
+    room_of(&[vision(64)], &[vision(128)]);
+}
+
+#[test]
+fn a_change_that_makes_and_resizes_needs_the_room_that_is_said() {
+    room_of(&[vision(64)], &[vision(128), request(0)]);
+}
+
+#[test]
+fn a_change_with_two_resizes_needs_the_room_that_is_said() {
+    let touch = |side: u32| CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::MiscInput)).with_channel_size(0, [side, side, 1]).unwrap();
+    room_of(&[vision(64), touch(16)], &[vision(128), touch(32)]);
+}
+
+#[test]
+fn a_large_unit_swapped_for_another_needs_room_for_both_on_the_way() {
+    // The end state would fit in what the brain holds now, as the new unit is smaller than the one it replaces
+    let other = CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::MiscInput)).with_channel_size(0, [32, 32, 1]).unwrap();
+    room_of(&[vision(128)], &[other]);
+}
+
 //endregion
+

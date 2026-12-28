@@ -2,8 +2,11 @@
 //! yet: the apply will, which works the plan out again in the same call that carries it out
 
 use super::unit_owners::{area_fits, Locks, OwnedUnit, OwnerLabel, UnitFound};
-use super::{
-    CreateCorticalUnitError, DeleteCorticalAreasError, ForgettingMemoryArea, GenomeDesigner, ResizeCorticalAreaError, ResizeNeeded,
+use super::{CreateCorticalUnitError, DeleteCorticalAreasError, ForgettingMemoryArea, GenomeConnectomeEditError, GenomeDesigner, ResizeCorticalAreaError};
+use crate::basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
+use crate::feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditResultantEnum;
+use crate::feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
+    ConnectomeReshapeStepCheckRoom, ConnectomeReshapeStepResultantEnum, RoomStep,
 };
 use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
@@ -108,6 +111,9 @@ pub(in crate::feagi_genome) enum RegistrationRefused<FIQ: FeagiIndexQuantization
     Delete(DeleteCorticalAreasError<FIQ>),
     #[error("Cortical area {0} is asked to be stimulated and would be deleted")]
     StimulatedAreaDeleted(CorticalIdentifier),
+    /// The most that the change holds on the way does not fit, or the neural engine could not be asked
+    #[error("The neural engine has no room for the change: {0}")]
+    Room(GenomeConnectomeEditError<FIQ>),
 }
 
 /// The lowest group that isn't taken
@@ -125,8 +131,23 @@ fn checked_in(request: CorticalUnitSpawnRequest, group: u16) -> CheckedUnit {
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
-    /// Works out what the registration would do, and checks all of it. The genome is only read
-    pub(in crate::feagi_genome) fn plan_registration(&self, asked: &Registration) -> Result<RegistrationPlan, RegistrationRefused<FIQ>> {
+    /// Works out what the registration would do, checks all of it and asks the neural engine for room. Nothing changes
+    pub(in crate::feagi_genome) async fn plan_registration(&mut self, asked: &Registration<'_>) -> Result<RegistrationPlan, RegistrationRefused<FIQ>> {
+        let (plan, steps) = self.work_out_registration(asked)?;
+        if !steps.is_empty() {
+            let answer = self.request_edit(ConnectomeReshapeStepCheckRoom { steps }.into()).await;
+            match answer {
+                Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::CheckRoom(_))) => {}
+                Ok(_) => return Err(RegistrationRefused::Room(FeagiRequestResponseError::UnexpectedResponse.into())),
+                Err(error) => return Err(RegistrationRefused::Room(error)),
+            }
+        }
+        Ok(plan)
+    }
+
+    /// The plan and what it adds, in the order it is applied in: areas are made, then resized. Deleting gives nothing back.
+    /// The genome is only read
+    fn work_out_registration(&self, asked: &Registration) -> Result<(RegistrationPlan, Vec<RoomStep<FIQ>>), RegistrationRefused<FIQ>> {
         use RegistrationRefused as Refused;
         if self.is_engine_damaged {
             return Err(Refused::EngineDamaged);
@@ -142,6 +163,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let locks = Locks { ending: asked.ending, owner: Some(asked.owner) };
         let record = self.unit_owners.get(&asked.owner);
         let mut taken = self.taken_positions();
+        let mut steps = Vec::new();
         let mut units: Vec<Option<PlannedUnit>> = asked.units.iter().map(|_| None).collect();
         let mut chosen: HashSet<(Unit, u16)> = HashSet::new();
         let mut displaced = Vec::new();
@@ -149,7 +171,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         for (unit, request) in asked.units.iter().enumerate() {
             let (kind, asked_group) = (request.unit(), request.group());
             if let Some(own) = self.own_unit(&asked.owner, kind, asked_group) {
-                units[unit] = Some(self.plan_own_unit(asked, unit, own, &mut taken)?);
+                units[unit] = Some(self.plan_own_unit(asked, unit, own, &mut taken, &mut steps)?);
                 continue;
             }
             if self.is_group_held(kind, asked_group) {
@@ -160,7 +182,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             match self.compare_unit(&checked, |id| self.owner_of(id).is_none()).found {
                 UnitFound::Nothing => {
                     chosen.insert((kind, asked_group));
-                    units[unit] = Some(self.plan_new_unit(asked, unit, asked_group, &mut taken)?);
+                    units[unit] = Some(self.plan_new_unit(asked, unit, asked_group, &mut taken, &mut steps)?);
                 }
                 UnitFound::Fits(ids) | UnitFound::ChannelsNotTold(ids) => {
                     units[unit] = Some(self.plan_taken_unit(asked, &checked, ids)?);
@@ -175,19 +197,19 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             })
             .ok_or(Refused::NoFreeGroup { unit })?;
             chosen.insert((kind, group));
-            units[unit] = Some(self.plan_new_unit(asked, unit, group, &mut taken)?);
+            units[unit] = Some(self.plan_new_unit(asked, unit, group, &mut taken, &mut steps)?);
         }
         let units: Vec<PlannedUnit> = units.into_iter().flatten().collect();
 
         let mut forgetting: Vec<ForgettingMemoryArea> = Vec::new();
+        let mut layouts = Vec::new();
         for resize in units.iter().flat_map(|unit| &unit.resize) {
-            let needed = self
-                .check_whole_resize(&resize.id, resize.dimensions, resize.channels, locks)
+            let room = self
+                .check_planned_resize(&resize.id, resize.dimensions, resize.channels, locks, &mut layouts)
                 .map_err(|error| Refused::Resize { id: resize.id, error })?;
             // Another number of channels alone leaves the neurons, and so the memories
-            if !matches!(needed, ResizeNeeded::Neurons(_)) {
-                continue;
-            }
+            let Some(room) = room else { continue };
+            steps.push(RoomStep::AddAgain(room));
             for area in self.memories_forgotten_with(&resize.id) {
                 match forgetting.iter_mut().find(|known| known.memory == area.memory) {
                     Some(known) if area.learned_directly && !known.learned_directly => *known = area,
@@ -217,9 +239,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             return Err(Refused::StimulatedAreaDeleted(*id));
         }
 
-        // MEMORY ROOM (stage 3 of design 107): the neural engine is asked here whether the most that making, resizing and
-        // forgetting hold at once fits its memory. Nothing is asked yet
-        Ok(RegistrationPlan { label: asked.label.clone(), units, delete, without_driver, forgetting })
+        Ok((RegistrationPlan { label: asked.label.clone(), units, delete, without_driver, forgetting }, steps))
     }
 
     /// Whether any owner has a unit of this kind in the group, connected or not
@@ -239,14 +259,17 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         unit: usize,
         new: &NewArea,
         taken: &mut HashSet<GenomeObjectCoordinate3D>,
+        steps: &mut Vec<RoomStep<FIQ>>,
     ) -> Result<u8, RegistrationRefused<FIQ>> {
         let area = new.unit_area().area();
         if !(asked.is_supported)(&new.unit_area()) {
             return Err(RegistrationRefused::NotSupportedYet { unit, area });
         }
-        // Built as it will be, and dropped, so that whatever stands in the way of that is found now
-        self.new_unit_area(new, self.root_place(), None, taken, None)
+        // Built as it will be, so that whatever stands in the way of that is found now, and the engine is asked about it
+        let (_, container) = self
+            .new_unit_area(new, self.root_place(), None, taken, None)
             .map_err(|error| RegistrationRefused::Create { unit, error })?;
+        steps.push(RoomStep::NewArea(container.neurogenesis.into_storage_or_generator().into()));
         Ok(area)
     }
 
@@ -256,11 +279,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         unit: usize,
         group: u16,
         taken: &mut HashSet<GenomeObjectCoordinate3D>,
+        steps: &mut Vec<RoomStep<FIQ>>,
     ) -> Result<PlannedUnit, RegistrationRefused<FIQ>> {
         let request = asked.units[unit];
         let mut plan = planned(request.unit(), request.group(), group, UnitAction::Made);
         for new in checked_in(request, group).areas(0) {
-            plan.make.push(self.check_new_area(asked, unit, &new, taken)?);
+            plan.make.push(self.check_new_area(asked, unit, &new, taken, steps)?);
         }
         Ok(plan)
     }
@@ -294,6 +318,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         unit: usize,
         own: &OwnedUnit,
         taken: &mut HashSet<GenomeObjectCoordinate3D>,
+        steps: &mut Vec<RoomStep<FIQ>>,
     ) -> Result<PlannedUnit, RegistrationRefused<FIQ>> {
         let request = asked.units[unit];
         let mut plan = planned(request.unit(), own.asked_group, own.group, UnitAction::Kept);
@@ -319,7 +344,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 },
             };
             let Some((id, area)) = found else {
-                plan.make.push(self.check_new_area(asked, unit, &new, taken)?);
+                plan.make.push(self.check_new_area(asked, unit, &new, taken, steps)?);
                 continue;
             };
             plan.areas.push(id);

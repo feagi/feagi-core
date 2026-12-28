@@ -318,21 +318,26 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// Checks all of a resize that can be refused before the connectome is changed, for an owner's own unit: also that the rules
-    /// of its mappings can be built for the new size. Memories are taken to be forgotten
-    pub(super) fn check_whole_resize(
+    /// of its mappings can be built. Gives the room it needs, if the neurons change. Memories are taken to be forgotten.
+    /// `layouts` are the new ones of the resizes that are done before it, and this one's are added
+    pub(super) fn check_planned_resize(
         &self,
         id: &CorticalIdentifier,
         dimensions: [u32; 3],
         channels: Option<NonZeroU16>,
         locks: Locks,
-    ) -> Result<ResizeNeeded, ResizeCorticalAreaError<FIQ>> {
+        layouts: &mut Vec<(CorticalIdentifier, NeuronLayoutVoxel<FIQ>)>,
+    ) -> Result<Option<RoomToAddAgain<FIQ>>, ResizeCorticalAreaError<FIQ>> {
         let needed = self.check_resize_by(id, dimensions, channels, None, ResizeMemories::Forget, locks)?;
-        if matches!(needed, ResizeNeeded::Neurons(_)) {
-            let layout = new_layout_of::<FIQ>(dimensions)?;
-            let resized = self.areas_resized_with(id);
-            self.rebuilt_entries(&resized, &with_layout(&resized, &layout))?;
+        if !matches!(needed, ResizeNeeded::Neurons(_)) {
+            return Ok(None);
         }
-        Ok(needed)
+        let resized = self.areas_resized_with(id);
+        layouts.extend(with_layout(&resized, &new_layout_of::<FIQ>(dimensions)?));
+        let every: Vec<CorticalIdentifier> = layouts.iter().map(|(area, _)| *area).collect();
+        let so_far = self.rebuilt_entries(&every, layouts)?;
+        let entries = self.rebuilt_entries(&resized, layouts)?;
+        self.room_needed(&resized, layouts, &entries, &so_far).map(Some)
     }
 
     /// The area, and every area that has its size: its twins, and theirs if a memory area watches them too
@@ -448,7 +453,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let new_layout = new_layout_of::<FIQ>(dimensions)?;
         let resize = self.new_neurons(id, &new_layout, properties)?;
         let mut attached = self.attached_to(&resize.areas, &new_layout).await?;
-        let again = self.room_needed(&resize.areas, &with_layout(&resize.areas, &new_layout), &attached.entries)?;
+        let again = self.room_needed(&resize.areas, &with_layout(&resize.areas, &new_layout), &attached.entries, &attached.entries)?;
         let room = ConnectomeReshapeStepCheckRoom { steps: vec![RoomStep::AddAgain(again)] };
 
         let edit_paused = self.edit_will_pause();
@@ -784,6 +789,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         resized: &[CorticalIdentifier],
         layouts: &[(CorticalIdentifier, NeuronLayoutVoxel<FIQ>)],
         entries: &[RebuiltEntry<FIQ>],
+        // All that are built for the new sizes by then, for what enters an area
+        so_far: &[RebuiltEntry<FIQ>],
     ) -> Result<RoomToAddAgain<FIQ>, ResizeCorticalAreaError<FIQ>> {
         let synapses = |count: usize| SynapseCount::<FIQ::SynapseIndexCountQuant>::quant_try_from_usize(count).map_err(|_| ResizeCorticalAreaError::TooManySynapses);
         let mut affected = resized.to_vec();
@@ -797,7 +804,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             let mut slots = 0usize;
             for (pair, (container, _)) in self.mappings_voxel_to_voxel.iter().filter(|(pair, _)| pair.destination == *area) {
                 for (entry_id, entry) in container.get_mappings() {
-                    let made_again = entries.iter().find(|known| known.mapping == *pair && known.entry == *entry_id);
+                    let made_again = so_far.iter().find(|known| known.mapping == *pair && known.entry == *entry_id);
                     let mapper = mapper_of(made_again.map_or(entry.synapse_model_parameters(), |known| &known.new));
                     slots = slots.saturating_add(mapper.number_of_neuron_pairs().quant_to_usize());
                     neurons = mapper.destination_layout().get_number_neurons_to_allocate_for().quant_to_usize();
