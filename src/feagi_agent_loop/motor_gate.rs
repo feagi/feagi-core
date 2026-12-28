@@ -84,6 +84,8 @@ pub struct Slot {
     /// If a command came since [`MotorGate::end_moves`], a clear or a start position. Nothing moves by itself: without
     /// one a read gives nothing, and the position is what was reported last
     commanded: bool,
+    /// The servo has feedback: once a position was reported, [`MotorGate::end_moves`] doesn't keep one
+    reports: bool,
 }
 
 impl Slot {
@@ -101,14 +103,16 @@ impl Slot {
             held_since: None,
             rest: None,
             commanded: false,
+            reports: false,
         }
     }
 
-    /// No command or position stays. The speed limit and the time of the last value do
+    /// No command or position stays. The speed limit, the time of the last value and that the servo reports do
     fn clear(&mut self) {
         *self = Slot {
             speed_limit: self.speed_limit,
             given_at: self.given_at,
+            reports: self.reports,
             ..Slot::new()
         };
     }
@@ -332,7 +336,8 @@ where
         slot.ok_or(MotorGateError::NoSuchMotor)
     }
 
-    /// Where the joint is, at any time. A held servo goes on from it, a quarter second after it was held at the
+    /// Where the joint is. A program with feedback goes on reporting it at any time, also while the brain is silent or
+    /// paused: after [`Self::end_moves`] the servo takes no command before its next report. A held servo goes on from it, a quarter second after it was held at the
     /// earliest. A joint that got no further towards the last value given for 0.3 s, and is more than 0.10 from it, is
     /// stuck: the servo is held, a read gives where the joint is, and it does not jump once it is free. Any reading
     /// further than all before it counts, so a slow joint is only held if it gets no further than before for 0.3 s: one
@@ -350,6 +355,7 @@ where
             return Err(MotorGateError::NotAPosition);
         }
         let slot = self.servo(slot)?;
+        slot.reports = true;
         if slot.speed_limit == SpeedLimit::ByController {
             slot.known = Some(position);
             slot.follow(position);
@@ -367,7 +373,9 @@ where
     }
 
     /// A start position the controller knows to be right. With the next command the servo goes on from it, also out of a
-    /// hold. It is not checked, and a speed limit counts from it: a wrong one makes the servo jump
+    /// hold. It is not checked, and a speed limit counts from it: a wrong one makes the servo jump. A servo without
+    /// feedback keeps its position over [`Self::end_moves`] and goes on from the last value given, so nothing may move it
+    /// by hand. One that has ever reported doesn't: see [`Self::report_position`]
     pub fn set_start_position(&mut self, slot: usize, position: f32) -> Result<(), MotorGateError> {
         if !is_position(position) {
             return Err(MotorGateError::NotAPosition);
@@ -386,16 +394,18 @@ where
         self.slots.as_ref().get(slot).is_none_or(|slot| slot.position.is_none())
     }
 
-    /// Ends every move towards a target, where it is: for when the brain stops driving, as in a pause. With
-    /// [`SpeedLimit::ByController`] the position of a commanded servo is forgotten too, as the joint may be far from
-    /// the last value: it needs a report or a start position before it takes a command. A servo that got no command
-    /// keeps its position, also over repeated calls
+    /// Ends every move towards a target: for when the brain stops driving, as in a pause. The joint may then sag or
+    /// be moved by hand, so the position of a servo that reports is forgotten, on every call: it needs a report or a
+    /// start position before it takes a command. A servo that never reported keeps where it was, or it would stay held
+    /// after every pause. With [`SpeedLimit::ByController`] the position is forgotten if the servo was commanded, and
+    /// kept if not
     pub fn end_moves(&mut self) {
         for slot in self.slots.as_mut() {
             // Steps that no read took are dropped
             slot.position = match slot.speed_limit {
                 SpeedLimit::ByController if slot.commanded => None,
                 SpeedLimit::ByController => slot.position,
+                SpeedLimit::Cautious | SpeedLimit::TopSpeed(_) if slot.reports => None,
                 SpeedLimit::Cautious | SpeedLimit::TopSpeed(_) => slot.position.and(slot.given),
             };
             (slot.target, slot.commanded, slot.reach) = (None, false, None);
@@ -482,6 +492,9 @@ mod tests {
         // A pause, or a clear after a lost link: nothing until the next command
         gate.end_moves();
         assert_eq!(value(&mut gate, 0, 1000), None);
+        // The servo reports, so the position from before the pause isn't kept: it may have been moved since
+        assert!(gate.is_held(0));
+        gate.report_position(0, 0.7 - READ, ms(1050)).unwrap();
         gate.add(0, Command::Step(0.002));
         assert!(close(value(&mut gate, 0, 1100), 0.702 - READ));
         gate.clear();
@@ -649,6 +662,43 @@ mod tests {
         assert_eq!(value(&mut gate, 0, 100), None);
         gate.add(0, Command::Step(0.002));
         assert!(close(value(&mut gate, 0, 150), reached + 0.002));
+    }
+
+    #[test]
+    fn a_servo_that_reports_goes_on_from_the_report_after_ended_moves() {
+        for (limit, most) in [(SpeedLimit::Cautious, READ), (SpeedLimit::TopSpeed(0.5), 0.025)] {
+            let mut gate = gate_with(limit);
+            gate.report_position(0, 0.5, ms(1)).unwrap();
+            gate.add(0, Command::Absolute(1.0));
+            value(&mut gate, 0, 50);
+            // The brain stays silent, so the moves end over and over, with reports in between
+            for (at, joint) in [(100, 0.7), (200, 0.2)] {
+                gate.end_moves();
+                gate.end_moves();
+                assert!(gate.is_held(0));
+                gate.add(0, Command::Absolute(1.0));
+                gate.report_position(0, joint, ms(at)).unwrap();
+                assert_eq!(value(&mut gate, 0, at), None, "the command before the report was dropped");
+            }
+            gate.add(0, Command::Absolute(1.0));
+            assert!(close(value(&mut gate, 0, 300), 0.2 + most));
+            // A clear doesn't take away that it reports
+            gate.clear();
+            gate.set_start_position(0, 0.5).unwrap();
+            gate.end_moves();
+            assert!(gate.is_held(0));
+        }
+    }
+
+    #[test]
+    fn a_servo_without_reports_keeps_its_position_over_ended_moves() {
+        let mut gate = gate();
+        for _ in 0..3 {
+            gate.end_moves();
+        }
+        assert!(!gate.is_held(0));
+        gate.add(0, Command::Absolute(1.0));
+        assert!(close(value(&mut gate, 0, 50), 0.5 + READ));
     }
 
     /// Runs a servo from 0.5 to the top. The joint follows the values given at `real` ranges a second from `start`

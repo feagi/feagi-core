@@ -1156,6 +1156,10 @@ mod tests {
         assert!(!agent.allow());
         agent.tick(&[]);
         assert!(agent.allow(), "it had ended");
+        // These axes report, so they wait for a new report: they may have been moved since the last one
+        agent.tick(&command);
+        assert_eq!(agent.axes(0), [None; 3], "no report since");
+        agent.report(0, 0.5);
         agent.tick(&[]);
         assert_eq!(agent.axes(0), [None; 3], "allowed again, but no new command");
         agent.tick(&command);
@@ -1348,6 +1352,11 @@ mod tests {
             let now = self.state.time(self.now);
             self.state.link.gate.read(0, now)
         }
+
+        fn joint_at(&mut self, position: f32) {
+            let now = self.state.time(self.now);
+            self.state.link.gate.report_position(0, position, now).expect("a position");
+        }
     }
 
     /// A stop timer in milliseconds, none by default, and a gap that is shorter
@@ -1355,6 +1364,8 @@ mod tests {
 
     const BOTH: [(u16, u8, u32, bool); 2] = [(ROTARY, 0, 0, true), (SERVO, 0, 0, true)];
 
+    /// The servo here never reports, so "from where it was left" holds only for a servo without feedback: nothing else
+    /// says where it is. One that reports waits for its next report, as in the test of a reported servo below
     #[test]
     fn a_gap_without_a_stop_timer_stops_the_wheel_and_the_body_goes_on_by_itself() {
         let mut agent = Moving::by_default(100);
@@ -1376,6 +1387,51 @@ mod tests {
         // From where it was left, not from the start position or the end of the old move
         let (held, value) = (held.expect("moving"), agent.servo().expect("commanded"));
         assert!(value >= held && value <= held + 0.1 / 6.0 + 1e-5, "{held} {value}");
+    }
+
+    /// The joint is moved by hand in a pause or a gap, and the command comes before the next report. A servo that
+    /// reports waits for that report: from the position kept before, the first value lay far from the joint
+    #[test]
+    fn a_reported_servo_gets_no_value_far_from_its_joint_after_a_pause_or_a_gap() {
+        use crate::feagi_agent_loop::motor_gate::SpeedLimit;
+        for (limit, most) in [(SpeedLimit::Cautious, 0.1 / 6.0), (SpeedLimit::TopSpeed(0.5), 0.025)] {
+            for pause in [false, true] {
+                for commanded in [true, false] {
+                    let what = format!("{limit:?}, pause {pause}, commanded {commanded}");
+                    let mut agent = Moving::by_default(100);
+                    agent.state.link.gate.set_speed_limit(0, limit).expect("a limit");
+                    agent.joint_at(0.5);
+                    let mut joint = 0.5;
+                    for burst in 100..110 {
+                        let fired: &[_] = if commanded { &BOTH } else { &[] };
+                        agent.after(10, burst, true, fired);
+                        joint = agent.servo().unwrap_or(joint);
+                        agent.joint_at(joint);
+                    }
+                    assert_eq!(agent.servo().is_some(), commanded, "{what}");
+                    if pause {
+                        agent.send(BrainState::Paused, 110, false, &[]);
+                    }
+                    agent.silent_for(3000);
+                    // Moved by hand, and no report before the command
+                    let joint = 0.1;
+                    let near = |given: Option<f32>| {
+                        let is_near = given.is_none_or(|given| (given - joint).abs() <= most + 1e-5);
+                        assert!(is_near, "{what}: {given:?} with the joint at {joint}");
+                    };
+                    agent.after(10, 400, true, &BOTH);
+                    near(agent.servo());
+                    agent.after(10, 401, true, &BOTH);
+                    near(agent.servo());
+                    agent.joint_at(joint);
+                    near(agent.servo());
+                    agent.after(10, 402, true, &BOTH);
+                    let given = agent.servo();
+                    assert!(given.is_some(), "{what}: commanded after the report");
+                    near(given);
+                }
+            }
+        }
     }
 
     #[test]

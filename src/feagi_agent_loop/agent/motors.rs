@@ -567,10 +567,12 @@ impl FeagiAgent {
 
     /// The servo's position to move to, at most as fast as its [`SpeedLimit`] allows. None until its position is given and the brain
     /// then commands it, and again after a pause, a silent brain or a lost permission. A new connection, or with a stop timer a
-    /// silent brain, clears the position too. While it is held
+    /// silent brain, clears the position too. A servo whose position was ever reported needs a new report after each of
+    /// these, so go on reporting it, also in a pause. One that never reported goes on from its last value, so nothing
+    /// may move it by hand. While it is held
     /// as stuck, the position its joint was found at. A limited servo moves slower when it is read fewer than 20 times a
     /// second. A full push moves the described step size (0.002 of the range without one), and a speed limit cuts larger steps.
-    /// With [`SpeedLimit::ByController`] a pause or a changed limit forgets the position: report it again, also if unchanged.
+    /// A changed limit forgets the position: report it again, also if unchanged.
     /// While steps are followed, a report can change the value without a new command: don't take that for one
     pub fn read_servo(&mut self, unit: usize, channel: u16) -> Option<f32> {
         self.open_unit(unit)?;
@@ -585,7 +587,7 @@ impl FeagiAgent {
         self.state.servo_speed(unit, channel)
     }
 
-    /// Where the servo is, at any time: see [`crate::feagi_agent_loop::motor_gate::MotorGate::report_position`]. With
+    /// Where the servo is, at any time, also in a pause: see [`crate::feagi_agent_loop::motor_gate::MotorGate::report_position`]. With
     /// [`SpeedLimit::ByController`] a wrong report makes the joint jump: leave out failed reads and implausible values,
     /// and never let a position wrap from 1 to 0
     pub fn report_position(&mut self, unit: usize, channel: u16, position: f32) -> Result<(), MotorGateError> {
@@ -612,7 +614,8 @@ impl FeagiAgent {
         self.state.read_pointer(unit, channel, axis, Instant::now())
     }
 
-    /// Where the axis of a pointer is, at any time, in the range of [`Self::read_pointer`]
+    /// Where the axis of a pointer is, at any time, in the range of [`Self::read_pointer`]. As [`Self::report_position`]: an
+    /// axis that was ever reported needs a new report after a pause or a lost brain
     pub fn report_pointer_position(&mut self, unit: usize, channel: u16, axis: u8, position: f32) -> Result<(), MotorGateError> {
         self.state.report_pointer_position(unit, channel, axis, position, Instant::now())
     }
