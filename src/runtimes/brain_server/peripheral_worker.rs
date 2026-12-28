@@ -67,7 +67,7 @@ use crate::feagi_interop::transport::zenoh::zenoh_worker_requests::{
 };
 use crate::feagi_io_units::GivenName;
 use crate::feagi_agent_loop::description::{Description, DescriptionRecord, ReadDescriptionError, UnitDescription, UnreadablePart};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use std::time::{Instant, SystemTime};
 
 /// Of every voxel that fired in an area that only cares if one did
@@ -199,6 +199,14 @@ struct PassedOn {
     frames: Vec<Frame>,
 }
 
+struct QueuedRegistration {
+    query: ZenohIncomingQuery,
+    request: AgentRegistrationRequest,
+    description: Vec<u8>,
+    unit_names: Vec<Option<GivenName>>,
+    skipped_kinds: u32,
+}
+
 /// A registration that waits for the genome manager
 struct WaitingRegistration {
     /// Of the registration, if it comes to one. The genome manager notes its areas under this number too
@@ -302,6 +310,8 @@ pub struct PeripheralWorkerHandler<FIQ: FeagiIndexQuantization> {
     /// Whether an agent that registers gets the areas the genome lacks
     creates_missing_areas: bool,
     waiting_registrations: Vec<WaitingRegistration>,
+    /// Read and not started yet. All are read at once, so that those of a node that left are dropped
+    queued_registrations: VecDeque<QueuedRegistration>,
     /// Of the agents with a motor rate
     motor_gates: Vec<MotorGate>,
     deaths: Vec<Death<FIQ>>,
@@ -383,6 +393,7 @@ pub async fn start_peripheral_worker<FIQ: FeagiIndexQuantization>(
         lease: Duration::from_millis(ZenohLinkTx::default().lease),
         stored_agents: AgentStore::default(),
         waiting_registrations: Vec::new(),
+        queued_registrations: VecDeque::new(),
         motor_gates: Vec::new(),
         deaths: Vec::new(),
         ended_sessions: Vec::new(),
@@ -473,7 +484,8 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 continue;
             }
             // It may have asked to register right before it left. Registered after this, it would stay for good
-            self.receive_registrations();
+            self.read_registrations();
+            self.queued_registrations.retain(|queued| queued.request.agent_node_id != node_id);
             let left_early = self
                 .waiting_registrations
                 .extract_if(.., |waiting| waiting.request.agent_node_id == node_id);
@@ -638,10 +650,14 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
     //region Registration
 
     fn receive_registrations(&mut self) -> bool {
+        let mut busy = self.read_registrations();
+        busy |= self.start_registrations();
+        busy
+    }
+
+    fn read_registrations(&mut self) -> bool {
         let mut busy = false;
-        // If areas are made, one at a time, so that none are made for an agent that one asked about at once then turns away
-        while !self.creates_missing_areas || self.waiting_registrations.is_empty() {
-            let Ok(item) = self.registrations.try_recv() else { break };
+        while let Ok(item) = self.registrations.try_recv() {
             busy = true;
             let Some(query) = item.into_inner() else { continue };
             let payload = query.payload();
@@ -662,10 +678,26 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 }
             };
             // A node that asks again gave up what it asked before. An agent keeps its node, so nothing else ends that
-            let given_up = self
-                .waiting_registrations
-                .extract_if(.., |waiting| waiting.request.agent_node_id == request.agent_node_id);
+            let node_id = request.agent_node_id;
+            self.queued_registrations.retain(|queued| queued.request.agent_node_id != node_id);
+            let given_up = self.waiting_registrations.extract_if(.., |waiting| waiting.request.agent_node_id == node_id);
             self.ended_sessions.extend(given_up.map(|waiting| waiting.session));
+            if self.queued_registrations.len() >= REGISTRATION_CAPACITY {
+                reply(&query, &AgentRegistrationReply::Refused(RegistrationRefusal::BrainNotReady));
+                continue;
+            }
+            self.queued_registrations.push_back(QueuedRegistration { query, request, description, unit_names, skipped_kinds });
+        }
+        busy
+    }
+
+    fn start_registrations(&mut self) -> bool {
+        let mut busy = false;
+        // If areas are made, one at a time, so that none are made for an agent that one asked about at once then turns away
+        while !self.creates_missing_areas || self.waiting_registrations.is_empty() {
+            let Some(queued) = self.queued_registrations.pop_front() else { break };
+            busy = true;
+            let QueuedRegistration { query, request, description, unit_names, skipped_kinds } = queued;
             // Refused before anything is made for it
             let is_away = |node| self.away.iter().any(|(away, _)| *away == node);
             if self.agents.is_elsewhere(request.agent_uuid, request.agent_node_id, is_away) {
@@ -916,7 +948,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
         let death = links.iter().enumerate().next_back().filter(|_| has_death_signal);
         let death = death.map(|(number, area)| (number as u16, area.link.engine_index));
         let kept = StoredAgent {
-            key: AgentKey::new(request.agent_id.as_ref(), request.agent_node_id),
+            key: AgentKey::of_uuid(request.agent_uuid),
             name: request.agent_id.as_ref().map(|name| name.as_str().to_owned()),
             units: request.units.to_vec(),
             description,
@@ -1479,7 +1511,7 @@ fn agent_hash<'a, Link: 'a, There: Iterator<Item = &'a RegisteredAgent<Link>>>(t
 
 /// The key an agent is listed and stored under
 fn key_of<Link>(agent: &RegisteredAgent<Link>) -> AgentKey {
-    AgentKey::new(agent.id(), agent.node_id())
+    AgentKey::of_uuid(agent.uuid())
 }
 
 /// None if the question leaves this agent out

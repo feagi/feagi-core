@@ -278,11 +278,11 @@ fn old_registrations_over_rest_make_areas_and_are_kept() {
         let mut sent = named.clone();
         sent["a_key_nobody_knows"] = json!([2.5, null]);
         sent["input_units_and_encoder_properties"]["Infrared"][0][0]["device_grouping"][0]["device_properties"]["mount"] = json!("front");
-        let (status, reply) = call(rest, "POST", "/v1/agent/wired/device_registrations", Some(&json!({"device_registrations": sent})));
+        let (status, reply) = call(rest, "POST", &format!("/v1/agent/{}/device_registrations", uuid_text("wired")), Some(&json!({"device_registrations": sent})));
         assert_eq!(status, 200, "{reply}");
-        assert_read_back(rest, "wired", &named);
+        assert_read_back(rest, &uuid_text("wired"), &named);
         // What the window sends is what it read
-        let (_, read) = call(rest, "GET", "/v1/agent/wired/device_registrations", None);
+        let (_, read) = call(rest, "GET", &format!("/v1/agent/{}/device_registrations", uuid_text("wired")), None);
         named = read["device_registrations"].clone();
     }
     wired.close();
@@ -358,7 +358,7 @@ fn what_an_agent_says_about_its_units_names_new_areas_and_is_read_over_rest() {
     let (_, names) = call(rest, "GET", "/v1/cortical_area/cortical_id_name_mapping", None);
     let names: Vec<_> = names.as_object().unwrap().values().filter_map(Value::as_str).collect();
     assert!(["Left arm-0", "Left arm-1", "Left arm Speed"].iter().all(|name| names.contains(name)), "{names:?}");
-    let (_, read) = call(rest, "GET", "/v1/agent/arm/device_registrations", None);
+    let (_, read) = call(rest, "GET", &format!("/v1/agent/{}/device_registrations", uuid_text("arm")), None);
     let arm = &read["device_registrations"]["output_units_and_decoder_properties"]["PositionalServo"][0];
     assert_eq!((&arm[0]["friendly_name"], &arm[1]["PositionalServoTargetSpeed"][3]), (&json!("Left arm"), &json!(0.05)));
     let elbow = &arm[0]["device_grouping"][1];
@@ -400,7 +400,7 @@ fn a_saved_agent_keeps_the_sizes_the_old_form_cannot_say() {
     let motor = |motor, area, size| CorticalUnitSpawnRequest::new(Unit::Motor(motor)).with_channel_size(area, size).unwrap();
     let units = [motor(MotorUnit::Gaze, 0, [16, 16, 1]), motor(MotorUnit::RotaryMotor, 0, [1, 1, 20])];
     let wired = connection(zenoh, "wired", &units).unwrap();
-    let path = "/v1/agent/wired/device_registrations";
+    let path = &format!("/v1/agent/{}/device_registrations", uuid_text("wired"));
     let before = area_count(rest);
     let (_, read) = call(rest, "GET", path, None);
     let mut devices = read["device_registrations"].clone();

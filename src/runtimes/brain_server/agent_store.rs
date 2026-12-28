@@ -1,24 +1,19 @@
 //! The last registration of each agent, kept after it left, for programs that ask
 
-use crate::basis::feagi_id::base_64::FeagiIDBase64;
 use crate::feagi_genome::basis::cortical_unit::CorticalUnitSpawnRequest;
 use crate::feagi_genome::genome_worker::genome_server::change_hashes::PartHash;
-use crate::feagi_interop::node::feagi_node_id::{Base64EncodedFeagiNodeID, FeagiNodeID};
-use crate::feagi_agent_loop::registration::FeagiAgentIdentifier;
+use crate::feagi_interop::node::agent_uuid::{AgentUuidBytes, AGENT_UUID_TEXT_LENGTH};
 
 /// More than can be registered at once, so there is always one that left to give up
 const MAX_STORED_AGENTS: usize = 256;
 
-/// The text programs name an agent by: its name, or its node if it has none
+/// What programs find an agent by: its UUID, or the ID it gave over REST. A name is only a label
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct AgentKey(String);
 
 impl AgentKey {
-    pub(super) fn new(name: Option<&FeagiAgentIdentifier>, node_id: FeagiNodeID) -> Self {
-        match name {
-            None => Self(Base64EncodedFeagiNodeID::from(node_id).as_str().to_owned()),
-            Some(name) => Self(name.as_str().to_owned()),
-        }
+    pub(super) fn of_uuid(uuid: AgentUuidBytes) -> Self {
+        Self(uuid.write_uuid_text(&mut [0; AGENT_UUID_TEXT_LENGTH]).to_owned())
     }
 
     /// An agent that registered over REST, by the ID it gave

@@ -75,7 +75,7 @@ fn programs_see_which_agents_are_there_and_what_they_sent() {
     let sends = connection(brain.zenoh, "sends", &[proximity()]).unwrap();
     let listens = connection(brain.zenoh, "listens", &[count_motor()]).unwrap();
     // There as soon as they are registered, but only what sends is a source of input
-    assert_eq!(ask(&brain, LIST), json!(["sends", "listens"]));
+    assert_eq!(ask(&brain, LIST), json!([uuid_text("sends"), uuid_text("listens")]));
     assert_eq!(ask(&brain, INPUT), json!({ "frame_stats": [] }));
 
     for sequence in 1..=3 {
@@ -91,12 +91,12 @@ fn programs_see_which_agents_are_there_and_what_they_sent() {
     send_until_counted(&brain, &sends, 5, 4);
 
     listens.close();
-    wait_for(&brain, LIST, json!(["sends"]));
+    wait_for(&brain, LIST, json!([uuid_text("sends")]));
 
     // The same agent again, after it left, starts from 0
     sends.close();
     let again = connection_once_free(brain.zenoh, "sends", &[proximity()]).unwrap();
-    assert_eq!(ask(&brain, LIST), json!(["sends"]));
+    assert_eq!(ask(&brain, LIST), json!([uuid_text("sends")]));
     assert_eq!(ask(&brain, INPUT), json!({ "frame_stats": [] }));
 
     again.close();
@@ -113,7 +113,7 @@ fn an_agent_whose_link_broke_is_not_listed_until_it_is_back() {
     let far = connection(relay.address, "sends", &[proximity()]).unwrap();
     send_until_counted(&brain, &far, 1, 1);
     let there = agents_in_health(&brain);
-    assert_eq!((ask(&brain, LIST), there.0), (json!(["sends"]), 1));
+    assert_eq!((ask(&brain, LIST), there.0), (json!([uuid_text("sends")]), 1));
 
     relay.cut();
     let start = Instant::now();
@@ -124,7 +124,7 @@ fn an_agent_whose_link_broke_is_not_listed_until_it_is_back() {
     wait_for_agents_in_health(&brain, nobody);
 
     relay.mend();
-    wait_for(&brain, LIST, json!(["sends"]));
+    wait_for(&brain, LIST, json!([uuid_text("sends")]));
     wait_for_agents_in_health(&brain, there);
     far.close();
     brain.stop();
@@ -138,20 +138,20 @@ fn programs_read_what_an_agent_registered_also_after_it_left() {
     let all = ask(&brain, "/v1/agent/capabilities/all");
     assert_eq!(
         all,
-        json!({ "sends": { "agent_name": "sends", "capabilities": { "send_sensor_data": true, "sensory": true } } })
+        json!({ uuid_text("sends"): { "agent_name": "sends", "capabilities": { "send_sensor_data": true, "sensory": true } } })
     );
     assert_eq!(ask(&brain, "/v1/agent/capabilities/all?capability=motor"), json!({}));
     assert_eq!(ask(&brain, "/v1/agent/capabilities/all?capability=motor,sensory&agent_type=unknown"), all);
     assert_eq!(ask(&brain, "/v1/agent/capabilities/all?capability=camera"), json!({}));
     assert_eq!(ask(&brain, "/v1/agent/capabilities/all?agent_type=camera"), json!({}));
     let with_units = ask(&brain, "/v1/agent/capabilities/all?include_device_registrations=true");
-    let registered = &with_units["sends"]["device_registrations"];
+    let registered = &with_units[uuid_text("sends")]["device_registrations"];
     assert!(registered["input_units_and_encoder_properties"]["Proximity"].is_array(), "{with_units}");
 
     sends.close();
     wait_for(&brain, LIST, json!([]));
-    let stored = ask(&brain, "/v1/agent/sends/device_registrations");
-    assert_eq!(stored, json!({ "device_registrations": registered, "agent_id": "sends" }));
+    let stored = ask(&brain, &format!("/v1/agent/{}/device_registrations", uuid_text("sends")));
+    assert_eq!(stored, json!({ "device_registrations": registered, "agent_id": uuid_text("sends") }));
     let unknown = ask(&brain, "/v1/agent/nobody/device_registrations");
     assert_eq!(unknown["device_registrations"]["input_units_and_encoder_properties"], json!({}));
 }
@@ -160,7 +160,7 @@ fn programs_read_what_an_agent_registered_also_after_it_left() {
 fn programs_register_over_rest_in_the_old_form() {
     let brain = Brain::start_with_genome(sensor_to_motor_genome(BURSTS_PER_SECOND));
     let sends = connection(brain.zenoh, "sends", &[proximity()]).unwrap();
-    let registered = ask(&brain, "/v1/agent/sends/device_registrations")["device_registrations"].clone();
+    let registered = ask(&brain, &format!("/v1/agent/{}/device_registrations", uuid_text("sends")))["device_registrations"].clone();
     let body = json!({ "device_registrations": registered }).to_string();
     let (status, reply) = brain.call("POST", "/v1/agent/by_hand/device_registrations", &body);
     assert_eq!(status, 200, "{reply}");
@@ -170,7 +170,7 @@ fn programs_register_over_rest_in_the_old_form() {
         json!({ "device_registrations": registered, "agent_id": "by_hand" }),
     );
     // Claimed nothing and connected nobody
-    assert_eq!(ask(&brain, LIST), json!(["sends"]));
+    assert_eq!(ask(&brain, LIST), json!([uuid_text("sends")]));
 
     let capabilities = json!({ "device_registrations": registered, "motor": { "rate_hz": 100_000.0 } });
     let body = json!({ "agent_id": "too_fast", "capabilities": capabilities }).to_string();
@@ -244,7 +244,7 @@ fn the_health_check_counts_the_agents_and_says_when_they_change() {
     wait_for_agents_in_health(&brain, (0, nobody));
 
     // A registration over REST connects nobody
-    let registered = ask(&brain, "/v1/agent/sends/device_registrations")["device_registrations"].clone();
+    let registered = ask(&brain, &format!("/v1/agent/{}/device_registrations", uuid_text("sends")))["device_registrations"].clone();
     let body = json!({ "device_registrations": registered }).to_string();
     let (status, reply) = brain.call("POST", "/v1/agent/by_hand/device_registrations", &body);
     assert_eq!(status, 200, "{reply}");

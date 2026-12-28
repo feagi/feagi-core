@@ -171,6 +171,11 @@ fn new_agent(address: SocketAddr, name: &str) -> FeagiAgent {
     FeagiAgent::new(network(address), test_uuid(name), id(name), &[proximity(), count_motor()], SafeStop::LeftToController).unwrap()
 }
 
+/// What REST finds a connected agent of this name by
+fn uuid_text(name: &str) -> String {
+    test_uuid(name).write_uuid_text(&mut [0; crate::feagi_interop::node::agent_uuid::AGENT_UUID_TEXT_LENGTH]).to_owned()
+}
+
 fn connection(address: SocketAddr, name: &str, units: &[CorticalUnitSpawnRequest]) -> Result<Connection, ConnectionError> {
     stimulating_connection(address, name, units, &[])
 }

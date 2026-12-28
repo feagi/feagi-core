@@ -3,6 +3,7 @@
 use super::*;
 use crate::feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
 use crate::feagi_interop::node::feagi_node_id::FeagiNodeID;
+use crate::feagi_agent_loop::frames::BrainState;
 use crate::feagi_agent_loop::keys::registration_key;
 use crate::feagi_agent_loop::registration::{AgentRegistrationRequest, StimulatedAreas};
 use crate::feagi_agent_loop::registry::MAX_AGENTS;
@@ -105,6 +106,30 @@ fn areas_are_free_once_their_agent_stopped() {
     brain.assert_stays_locked(&motor);
     agent.disconnect();
     brain.assert_gets_free(&sensor);
+    brain.assert_gets_free(&motor);
+    brain.stop();
+}
+
+/// A node that registers again takes its own place while it stays connected
+#[cfg(feature = "old-formats")]
+#[test]
+fn a_second_registration_of_a_node_replaces_the_first() {
+    let brain = Brain::start();
+    let (sensor, motor) = (brain.sensor(), brain.motor());
+    let mut first = connection(brain.zenoh, "again", &[proximity(), count_motor()]).unwrap();
+    brain.assert_stays_locked(&sensor);
+    // So that no waiting frame takes the room of the one that tells it
+    while first.read_next(|_, _| ()).unwrap().is_some() {}
+    first.register_again(test_uuid("again"), &[count_motor()]).unwrap();
+    let start = Instant::now();
+    while first.read_next(|header, _| header.state).unwrap() != Some(BrainState::Replaced) {
+        assert!(start.elapsed() < LIMIT, "not told");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    // The first registration's sensor, while the node is still there
+    brain.assert_gets_free(&sensor);
+    brain.assert_stays_locked(&motor);
+    first.close();
     brain.assert_gets_free(&motor);
     brain.stop();
 }

@@ -520,7 +520,7 @@ impl FeagiAgent {
             if remaining.is_zero() {
                 return Err(self.unanswered(sensor.take()));
             }
-            let event = self.next_event(remaining);
+            let event = self.wait_event(remaining);
             match confirmation.take(event) {
                 ControlFlow::Break(outcome) => return self.confirmed(outcome),
                 ControlFlow::Continue(true) => match self.send_again() {
@@ -556,7 +556,7 @@ impl FeagiAgent {
             if remaining.is_zero() {
                 return Err(self.unanswered(sensor.take()));
             }
-            let event = self.next_event_async(remaining, &mut sleep).await;
+            let event = self.wait_event_async(remaining, &mut sleep).await;
             match confirmation.take(event) {
                 ControlFlow::Break(outcome) => return self.confirmed(outcome),
                 ControlFlow::Continue(true) => match self.send_again() {

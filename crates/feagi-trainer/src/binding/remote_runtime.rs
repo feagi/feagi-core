@@ -55,6 +55,9 @@ const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(5);
 /// Pause between two tries to register.
 const REGISTRATION_RETRY_PAUSE: Duration = Duration::from_millis(100);
 
+/// How long an agent that the brain still counts as connected is tried again: longer than the brain keeps one that left
+const ELSEWHERE_TIMEOUT: Duration = Duration::from_secs(20);
+
 /// Connection and timing parameters for [`RemoteFeagiRuntime`].
 #[derive(Debug, Clone)]
 pub struct RemoteRuntimeConfig {
@@ -409,9 +412,14 @@ impl RemoteFeagiRuntime {
         let rewards = LiveRewards::new(config.reward_channels, config.reward_targets)?;
 
         let deadline = Instant::now() + config.registration_timeout;
+        // An earlier run that ended without saying so holds its UUID until the brain gives it up
+        let elsewhere_deadline = deadline.max(Instant::now() + ELSEWHERE_TIMEOUT);
         let connection = loop {
             match Connection::open(network(config.server)?, config.agent_uuid, &agent, &units, &rewards.areas) {
                 Ok(connection) => break connection,
+                Err(ConnectionError::Refused(RegistrationRefusal::AgentElsewhere)) if Instant::now() < elsewhere_deadline => {
+                    sleep(REGISTRATION_RETRY_PAUSE);
+                }
                 Err(error) if is_worth_another_try(&error) && Instant::now() < deadline => {
                     sleep(REGISTRATION_RETRY_PAUSE);
                 }

@@ -2,6 +2,10 @@
 //! come late or never
 
 use super::*;
+use crate::basis::feagi_message::request::feagi_request_message_category::FeagiCategoryRequester;
+use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
+use crate::feagi_interop::node::agent_uuid::AGENT_UUID_TEXT_LENGTH;
+use crate::runtimes::brain_server::request_agents::{ReadListFeagiRequestMessage, RegisteredAgentsRequestCategory};
 use crate::basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use crate::basis::neurons::DimensionalCorticalAreaDimensions;
 use crate::feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
@@ -27,10 +31,16 @@ pub(super) struct Stand {
     questions: Receiver<UnitAreasQuestion>,
     pub(super) answers: Transmitter<UnitAreasAnswer<Fiq>>,
     pub(super) burst_loop: BurstLoopNeuronIo<Fiq>,
+    agent_list: FeagiCategoryRequester<RegisteredAgentsRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
 }
 
 impl Stand {
     pub(super) fn start(question_slots: usize) -> Self {
+        Self::start_with(question_slots, false)
+    }
+
+    fn start_with(question_slots: usize, creates_missing_areas: bool) -> Self {
+        let ((agent_list, _), agent_questions) = create_agent_question_channels();
         let address = free_address();
         let mut configuration = ZenohConfigurationBuilder::new();
         configuration.set_ws_server_bind(address);
@@ -54,8 +64,8 @@ impl Stand {
             node_id,
             peripheral,
             unit_areas,
-            create_agent_question_channels().1,
-            false,
+            agent_questions,
+            creates_missing_areas,
         ))
         .unwrap();
         Self {
@@ -65,7 +75,13 @@ impl Stand {
             questions: questions_receiver,
             answers,
             burst_loop,
+            agent_list,
         }
+    }
+
+    fn connected(&mut self) -> Vec<String> {
+        let list = block_on_thread(self.agent_list.request(ReadListFeagiRequestMessage {}));
+        list.expect("answered").expect("a list").agent_ids
     }
 
     fn next_question(&self) -> UnitAreasQuestion {
@@ -174,6 +190,50 @@ fn an_agent_that_leaves_before_the_answer_is_released() {
     stand.stop();
 }
 
+/// A registration that waits its turn goes with its node. Else the agent would be taken for connected until the next brain
+#[test]
+fn what_a_node_that_left_asked_is_not_registered() {
+    let mut stand = Stand::start_with(4, true);
+    let relay = Relay::start(stand.address);
+    let at_relay = relay.address;
+    let leaver = std::thread::spawn(move || connection(at_relay, "leaver", &[count_motor()]).unwrap());
+    stand.answer_with_areas(&[count_motor()], BURSTS_PER_SECOND);
+    let mut leaver = leaver.join().unwrap();
+
+    let waiting = register(stand.address, "waiting");
+    while FeagiChannelReceiver::is_empty(&stand.questions) {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    // Waits its turn
+    leaver.begin_again(test_uuid("leaver"), &[servo()]);
+    // Only so that it is there before the link breaks. Were it not, the test would pass without saying anything
+    std::thread::sleep(Duration::from_millis(300));
+    relay.cut();
+    let mut uuid = [0; AGENT_UUID_TEXT_LENGTH];
+    let uuid = test_uuid("leaver").write_uuid_text(&mut uuid).to_owned();
+    let start = Instant::now();
+    while stand.connected().contains(&uuid) {
+        assert!(start.elapsed() < LIMIT, "not noticed that it left");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    stand.answer_with_areas(&[count_motor()], BURSTS_PER_SECOND);
+    waiting.join().unwrap().unwrap();
+
+    let later = std::thread::spawn({
+        let address = stand.address;
+        move || connection(address, "later", &[proximity()]).map(drop)
+    });
+    let next = loop {
+        let question = stand.next_question();
+        if question.kind == UnitAreasQuestionKind::Find {
+            break question;
+        }
+    };
+    assert_eq!(next.units, [proximity()], "asked for the node that left");
+    stand.stop();
+    assert!(later.join().unwrap().is_err());
+}
+
 /// The genome manager doesn't take questions for a while, so they don't fit into the channel
 #[test]
 fn no_release_is_lost_when_the_genome_manager_is_busy() {
@@ -253,15 +313,19 @@ fn an_agent_registers_again_when_the_areas_changed() {
 fn a_dropped_attempt_waits_for_the_same_reply() {
     let stand = Stand::start(8);
     let address = stand.address;
+    let (seen, was_seen) = std::sync::mpsc::channel();
     let (dropped, was_dropped) = std::sync::mpsc::channel();
     let program = std::thread::spawn(move || {
         let mut agent = FeagiAgent::new(network(address), test_uuid("impatient"), id("impatient"), &[count_motor()], SafeStop::LeftToController).unwrap();
         agent.open_network().expect("the network");
         let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().expect("a runtime");
         runtime.block_on(async {
-            for _ in 0..2 {
+            // Dropped again and again until the brain has the question, and once more with the reply still open
+            let mut is_seen = false;
+            while !is_seen {
+                is_seen = was_seen.try_recv().is_ok();
                 let attempt = agent.next_event_async(LIMIT, tokio::time::sleep);
-                assert!(tokio::time::timeout(Duration::from_millis(700), attempt).await.is_err());
+                assert!(tokio::time::timeout(Duration::from_millis(10), attempt).await.is_err());
             }
             dropped.send(()).unwrap();
             let event = agent.next_event_async(LIMIT, tokio::time::sleep).await;
@@ -271,7 +335,8 @@ fn a_dropped_attempt_waits_for_the_same_reply() {
         })
     });
     let asked = stand.next_of_kind(UnitAreasQuestionKind::Find);
-    was_dropped.recv().expect("two attempts");
+    seen.send(()).unwrap();
+    was_dropped.recv().expect("dropped attempts");
     let answer = UnitAreasAnswer {
         number: asked,
         kind: UnitAreasAnswerKind::Find,

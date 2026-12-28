@@ -38,6 +38,8 @@ use std::time::Instant;
 
 /// How long [`FeagiAgent::next_event`] sleeps between looking for a brain frame
 const POLL_INTERVAL: Duration = Duration::from_micros(500);
+/// How often the async wait looks for the reply to a registration
+const ATTEMPT_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
 //region Events
 
@@ -53,8 +55,9 @@ pub enum AgentEvent {
     Connected {
         /// The group each unit has in the brain, in the order of the units. It can differ from the one asked for
         groups: heapless::Vec<u16, MAX_UNITS_OF_AGENT>,
-        /// The motor units that the brain made, resized, took over or completed. Their wiring may now drive other joints
-        /// than before: if there is one, don't allow motion by itself, let a person look first
+        /// The motor units that the brain made, resized, took over or completed since motion was last allowed, as
+        /// [`FeagiAgent::changed_motors`] gives them. Their wiring may now drive other joints than before: if there is
+        /// one, don't allow motion by itself, let a person look first
         changed_motors: UnitSet,
     },
     /// Could not register. Is tried again by itself
@@ -589,6 +592,12 @@ pub struct FeagiAgent {
     node: Option<Node>,
     /// An event of frames that were read while the program set a value, to give at the next look
     pending: Option<AgentEvent>,
+    /// Of the newest registration
+    groups: heapless::Vec<u16, MAX_UNITS_OF_AGENT>,
+    /// Since motion was last allowed
+    changed_motors: UnitSet,
+    /// `Connected` was not given to the program yet, as it came while a value was waited for
+    tell_connected: bool,
     /// A body died, in a burst that was not given as it came with a pause: the next burst given says so
     death_unsaid: bool,
     /// The same for a refusal
@@ -633,6 +642,9 @@ impl FeagiAgent {
             state: AgentState::new(units, MotorGate::new(slots), motor_slots, max_bytes, Instant::now()),
             node: None,
             pending: None,
+            groups: heapless::Vec::new(),
+            changed_motors: UnitSet::default(),
+            tell_connected: false,
             death_unsaid: false,
             refused_unsaid: None,
             stale_time: false,
@@ -710,11 +722,23 @@ impl FeagiAgent {
 
     /// Call it once after every `Connected`, when it is safe to move: from then on the brain can move the body at any time, also
     /// by itself after a pause or a gap. False while not registered.
+    /// False too until [`Self::next_event`] gave the `Connected` of this registration, also one that came during
+    /// [`Self::send_confirmed`]: see its [`AgentEvent::Connected::changed_motors`] first
     /// With [`Self::stop_without_brain`] again after every loss or pause, and false until a fast enough brain gets what is sent
     pub fn allow_motion(&mut self) -> bool {
         self.read_waiting();
         let now = self.state.time(Instant::now());
-        self.state.shown.is_none() && self.state.motion.allow(now)
+        let is_allowed = !self.tell_connected && self.state.shown.is_none() && self.state.motion.allow(now);
+        if is_allowed {
+            self.changed_motors = UnitSet::default();
+        }
+        is_allowed
+    }
+
+    /// The motor units that the brain made, resized, took over or completed, over all registrations since motion was
+    /// last allowed. See [`AgentEvent::Connected`]
+    pub fn changed_motors(&self) -> UnitSet {
+        self.changed_motors
     }
 
     /// Stops the body once it is `after` without its brain (off by default, 0.5 s suggested, from 0.45 s to the lease).
@@ -743,18 +767,48 @@ impl FeagiAgent {
         self.state.may_move(Instant::now())
     }
 
-    /// Waits for the next thing to happen, for about as long as `wait`. An attempt to connect can take some
-    /// seconds longer, and up to a minute while FEAGI changes the brain for this agent. A slow program waits in it, not in a sleep: commands that wait unread for 0.45 s are dropped.
-    /// With a servo that reports, report again after a long wait, before you read.
+    /// Waits for the next thing to happen, for about as long as `wait`. Finding FEAGI and registering go on over as many
+    /// calls as they take, also while FEAGI changes the brain for this agent, so a program's loop goes on. Only connecting
+    /// to the network blocks longer, see [`Self::open_network`]. A slow program waits in it, not in a sleep: commands that
+    /// wait unread for 0.45 s are dropped. With a servo that reports, report again after a long wait, before you read.
     pub fn next_event(&mut self, wait: Duration) -> AgentEvent {
+        if let Some(event) = self.untold_connected() {
+            return event;
+        }
+        let event = self.wait_event(wait);
+        self.told(event)
+    }
+
+    /// The `Connected` of the registration that goes on, if the program didn't get it yet
+    fn untold_connected(&mut self) -> Option<AgentEvent> {
+        if !core::mem::take(&mut self.tell_connected) || !self.state.link.is_registered() {
+            return None;
+        }
+        Some(AgentEvent::Connected { groups: self.groups.clone(), changed_motors: self.changed_motors })
+    }
+
+    fn told(&mut self, event: AgentEvent) -> AgentEvent {
+        if matches!(event, AgentEvent::Connected { .. }) {
+            self.tell_connected = false;
+        }
+        event
+    }
+
+    /// [`Self::next_event`] for the library's own waits, which leaves `Connected` to be given to the program
+    fn wait_event(&mut self, wait: Duration) -> AgentEvent {
         let end = Instant::now() + wait;
         loop {
             if let Some(event) = self.pending.take() {
                 return event;
             }
-            let now = Instant::now();
-            if self.state.attempt_is_due(now) {
-                return self.connect();
+            if self.is_attempting() {
+                if let Some(event) = self.poll_attempt() {
+                    return event;
+                }
+            } else if self.state.attempt_is_due(Instant::now()) {
+                if let Some(event) = self.start_attempt() {
+                    return event;
+                }
             }
             if let Some(event) = self.try_next_event() {
                 return event;
@@ -774,7 +828,19 @@ impl FeagiAgent {
     /// The future may be dropped at any time: no brain frame is lost, and the next call goes on waiting for the reply to a
     /// registration that was sent.
     /// Connecting to the network still blocks, see [`Self::open_network`]
-    pub async fn next_event_async<Sleep, Wait>(&mut self, wait: Duration, mut sleep: Sleep) -> AgentEvent
+    pub async fn next_event_async<Sleep, Wait>(&mut self, wait: Duration, sleep: Sleep) -> AgentEvent
+    where
+        Sleep: FnMut(Duration) -> Wait,
+        Wait: Future<Output = ()>,
+    {
+        if let Some(event) = self.untold_connected() {
+            return event;
+        }
+        let event = self.wait_event_async(wait, sleep).await;
+        self.told(event)
+    }
+
+    async fn wait_event_async<Sleep, Wait>(&mut self, wait: Duration, mut sleep: Sleep) -> AgentEvent
     where
         Sleep: FnMut(Duration) -> Wait,
         Wait: Future<Output = ()>,
@@ -784,9 +850,17 @@ impl FeagiAgent {
             if let Some(event) = self.pending.take() {
                 return event;
             }
-            let now = Instant::now();
-            if self.state.attempt_is_due(now) {
-                return self.connect_without_blocking().await;
+            if self.is_attempting() {
+                if let Some(event) = self.poll_attempt() {
+                    return event;
+                }
+            } else if self.state.attempt_is_due(Instant::now()) {
+                if let Err(error) = self.open_node().await {
+                    return self.not_connected(error);
+                }
+                if let Some(event) = self.start_attempt() {
+                    return event;
+                }
             }
             if let Some(event) = self.try_next_event() {
                 return event;
@@ -799,6 +873,10 @@ impl FeagiAgent {
             // A program that waits here looks on, as in `next_event`: else its servos would count it as gone
             if self.state.link.is_registered() {
                 wake_at = wake_at.min(now + SILENCE / 2);
+            }
+            // Looked at again soon, as the reply has no timer of its own
+            if self.is_attempting() {
+                wake_at = end.min(now + ATTEMPT_POLL_INTERVAL);
             }
             let timer = sleep(wake_at.saturating_duration_since(now));
             // Without a registration, what arrives is of no use
@@ -918,46 +996,46 @@ impl FeagiAgent {
         self.pending.take()
     }
 
-    fn connect(&mut self) -> AgentEvent {
+    fn is_attempting(&self) -> bool {
+        self.node.as_ref().is_some_and(Node::is_asking)
+    }
+
+    /// Connects to the network if need be, and asks to register. An event only if that fails
+    fn start_attempt(&mut self) -> Option<AgentEvent> {
         if let Err(error) = self.open_network() {
-            return self.not_connected(error);
+            return Some(self.not_connected(error));
         }
-        let outcome = block_on_thread(self.register());
-        self.finish_attempt(outcome)
-    }
-
-    async fn connect_without_blocking(&mut self) -> AgentEvent {
-        if let Err(error) = self.open_node().await {
-            return self.not_connected(error);
-        }
-        let outcome = self.register().await;
-        self.finish_attempt(outcome)
-    }
-
-    async fn register(&mut self) -> Result<Registered, ConnectionError> {
         self.stale_time = false;
         let node = self.node.as_mut().expect("the network was opened");
         // Old frames would take the room of the first new ones
         while FeagiChannelReceiver::try_recv_ref(node.brain_frames()).is_ok() {}
-        node.register(
+        let begun = node.begin(
             self.agent_uuid,
             self.agent_id.as_ref(),
             &self.requests,
             &StimulatedAreas::new(),
             self.state.link.motor_rate(),
             &self.description,
-        )
-        .await
+        );
+        begun.err().map(|error| self.finish_attempt(Err(error)))
+    }
+
+    fn poll_attempt(&mut self) -> Option<AgentEvent> {
+        let outcome = self.node.as_mut()?.poll()?;
+        Some(self.finish_attempt(outcome))
     }
 
     fn finish_attempt(&mut self, outcome: Result<Registered, ConnectionError>) -> AgentEvent {
         match outcome {
             Ok(registered) => {
-                let groups = registered.registration.groups.clone();
-                let changed_motors = registered.registration.changed_motors;
+                self.groups = registered.registration.groups.clone();
+                for unit in registered.registration.changed_motors.iter() {
+                    self.changed_motors.insert(unit);
+                }
+                self.tell_connected = true;
                 self.state.registered(registered, Instant::now());
                 self.take_description();
-                AgentEvent::Connected { groups, changed_motors }
+                AgentEvent::Connected { groups: self.groups.clone(), changed_motors: self.changed_motors }
             }
             Err(error) => {
                 // The network itself failed. A new node at the next attempt
@@ -1172,6 +1250,41 @@ mod tests {
             "{event:?}"
         );
         assert!(!agent.may_move());
+    }
+
+    #[test]
+    fn changed_motors_and_connected_stay_until_the_program_saw_them() {
+        let mut network = ZenohConfigurationBuilder::new();
+        network.set_ws_server_bind("127.0.0.1:0".parse().unwrap());
+        let requests = [CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::PositionalServo))];
+        let mut agent = FeagiAgent::new(network.build().unwrap(), test_uuid("unsaid"), None, &requests, SafeStop::LeftToController).unwrap();
+        let node = FeagiNodeID::new_random();
+        let registered = |changed_motors| Registered {
+            sensor_key: sensor_key(node, node),
+            brain_keys: brain_frame_keys(node, node),
+            registration: AcceptedRegistration {
+                session: core::num::NonZeroU32::MIN,
+                time_ms: 0,
+                areas: Default::default(),
+                stimulated_areas: Default::default(),
+                has_death_signal: false,
+                created: Default::default(),
+                skipped_kinds: 0,
+                groups: heapless::Vec::from_slice(&[3]).unwrap(),
+                changed_motors,
+            },
+        };
+        let mut changed = UnitSet::default();
+        changed.insert(0);
+        // As when it comes while a value is waited for, and then again with nothing new
+        agent.finish_attempt(Ok(registered(changed)));
+        agent.finish_attempt(Ok(registered(UnitSet::default())));
+        assert!(!agent.allow_motion(), "the program didn't hear of it");
+        let event = agent.next_event(Duration::ZERO);
+        assert!(matches!(event, AgentEvent::Connected { changed_motors, .. } if changed_motors == changed), "{event:?}");
+        assert_eq!(agent.changed_motors(), changed, "kept until motion is allowed");
+        // Refused for the brain's missing time, or allowed: only an allowed one forgets them
+        assert_eq!(agent.allow_motion(), agent.changed_motors() == UnitSet::default());
     }
 
     #[test]
