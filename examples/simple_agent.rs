@@ -55,6 +55,8 @@ fn main() -> Result<(), ExampleError> {
     agent
         .set_speed_limit(SERVO, 0, SpeedLimit::TopSpeed(0.25))
         .expect("0.25 is a top speed of this servo");
+    // Without its brain for this long the body stops, and a pause or loss then needs a new permission
+    agent.stop_without_brain(Duration::from_millis(500))?;
 
     // A person allows motion with Enter, and again after every pause or loss of the brain
     let (allow, allowed) = std::sync::mpsc::channel();
@@ -115,12 +117,12 @@ fn main() -> Result<(), ExampleError> {
         }
         // Every press is taken at once, so that one made while no brain is there never allows motion later
         if allowed.try_iter().count() > 0 && !agent.allow_motion() {
-            println!("No brain is running yet. Press Enter again later");
+            println!("The brain isn't ready yet. Press Enter again in a moment.");
         }
         // Read on every pass: a limited servo read fewer than 20 times a second moves slower. None until the brain commands
         // the servo, and while motion isn't allowed or the brain is gone. A target is then approached step by step
-        let servo = agent.read_servo(SERVO, 0);
-        // On None the simulated servo stops where it is. A real one has to be stopped here
+        let servo = agent.read_servo(SERVO, 0).filter(|_| agent.is_connected());
+        // On None, also without a brain, the simulated servo stops where it is. A real one has to be put in its safe state here
         if let Some(target) = servo {
             position = target;
         }
