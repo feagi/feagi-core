@@ -212,6 +212,19 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         self.owner_scope.as_deref()
     }
 
+    pub(in crate::feagi_genome) fn is_connected_area(&self, id: &CorticalIdentifier) -> bool {
+        self.cortical_areas.get(id).is_some_and(|(_, area)| !area.incoming_mappings.is_empty() || !area.outgoing_mappings.is_empty())
+    }
+
+    /// Whether an owner other than this one has a unit of the kind with a connected area
+    pub(in crate::feagi_genome) fn has_connected_unit_of_another(&self, owner: &AgentUuidBytes, kind: Unit) -> bool {
+        self.unit_owners
+            .iter()
+            .filter(|(of, _)| *of != owner)
+            .flat_map(|(_, record)| &record.units)
+            .any(|unit| unit.kind == kind && unit.areas.iter().any(|id| self.is_connected_area(id)))
+    }
+
     /// Whether the owner itself is registered. Another agent that uses one of its areas says nothing about it
     pub(in crate::feagi_genome) fn is_owner_connected(&self, owner: &AgentUuidBytes) -> bool {
         self.has_session_besides(owner, &[])

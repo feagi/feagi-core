@@ -1,5 +1,6 @@
 //! Connects bodies to the brain: registration, sensor frames in, motor frames out, and agent stimulation. Never waits on another.
 
+use crate::feagi_agent_loop::registration::AskedUnit;
 use super::agent_numbers::{AgentNumbers, AgentNumbersResponder};
 use super::agent_store::{AgentKey, AgentStore, StoredAgent};
 use super::agent_unit::described_units;
@@ -843,7 +844,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             } = self.waiting_registrations.remove(index);
             let outcome = match answer.refused {
                 // Nothing was noted as used, so there is nothing to release
-                Some(error) => Err(refusal_of(error, &answer.size_conflicts)),
+                Some(error) => Err(refusal_of(error, &answer.size_conflicts, &request.units)),
                 None => self.register(session, request, description, skipped_kinds, answer),
             };
             reply(
@@ -1101,6 +1102,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             self.deaths.push(Death { session, area, number, fired_in: None, said_at_ms: None });
         }
         Ok(AcceptedRegistration {
+            units_apart: answer.units_apart,
             groups,
             changed_motors,
             deleted_units,
@@ -1738,10 +1740,13 @@ fn reply(query: &ZenohIncomingQuery, reply: &AgentRegistrationReply) {
     let _ = query.reply(payload.to_vec());
 }
 
-fn refusal_of(error: UnitAreasError, size_conflicts: &[GenomeSizeConflict]) -> RegistrationRefusal {
+/// `units` are those of the request
+pub(super) fn refusal_of(error: UnitAreasError, size_conflicts: &[GenomeSizeConflict], units: &[CorticalUnitSpawnRequest]) -> RegistrationRefusal {
+    let kind = |unit| AskedUnit::at(units, unit);
     match error {
         UnitAreasError::NoBrain => RegistrationRefusal::BrainNotReady,
-        UnitAreasError::UnitRefused { unit } => RegistrationRefusal::UnitRefused { unit },
+        UnitAreasError::UnitRefused { unit, reason } => RegistrationRefusal::UnitRefused { unit, kind: kind(unit), reason },
+        UnitAreasError::UnitAskedTwice { unit } => RegistrationRefusal::UnitAskedTwice { unit },
         UnitAreasError::AreaMissing { unit, area } => RegistrationRefusal::AreaMissing { unit, area },
         // A registration that was read has no more areas than the list holds
         UnitAreasError::SizeDiffers => RegistrationRefusal::SizeDiffers(SizeConflicts(
@@ -1756,20 +1761,20 @@ fn refusal_of(error: UnitAreasError, size_conflicts: &[GenomeSizeConflict]) -> R
                 })
                 .collect(),
         )),
-        UnitAreasError::NotSupportedYet { unit, area } => RegistrationRefusal::NotSupportedYet { unit, area },
+        UnitAreasError::NotSupportedYet { unit, area } => RegistrationRefusal::NotSupportedYet { unit, area, kind: kind(unit) },
         UnitAreasError::StimulatedAreaMissing { place } => RegistrationRefusal::StimulatedAreaMissing { place },
         UnitAreasError::StimulatedAreaNotSupported { place } => RegistrationRefusal::StimulatedAreaNotSupported { place },
         UnitAreasError::NotCreated { unit, area, reason } => RegistrationRefusal::CreationRefused { unit, area, reason },
         UnitAreasError::MotorRateRefused => RegistrationRefusal::MotorRateRefused,
         UnitAreasError::TooManyVoxels => RegistrationRefusal::TooManyVoxels,
-        UnitAreasError::PlaceTaken { unit } => RegistrationRefusal::PlaceTaken { unit },
+        UnitAreasError::PlaceTaken { unit } => RegistrationRefusal::PlaceTaken { unit, kind: kind(unit) },
         UnitAreasError::AreaInUse => RegistrationRefusal::AreaInUse,
         UnitAreasError::StimulatedAreaDeleted { place } => RegistrationRefusal::StimulatedAreaDeleted { place },
         UnitAreasError::ChangeRefused { reason } => RegistrationRefusal::ChangeRefused { reason },
         UnitAreasError::ChangedInPart => RegistrationRefusal::ChangedInPart,
         UnitAreasError::StaysPaused => RegistrationRefusal::BrainStaysPaused,
         UnitAreasError::AgentElsewhere => RegistrationRefusal::AgentElsewhere,
-        UnitAreasError::NoFreeGroup { unit } => RegistrationRefusal::NoFreeGroup { unit },
+        UnitAreasError::NoFreeGroup { unit } => RegistrationRefusal::NoFreeGroup { unit, kind: kind(unit) },
         UnitAreasError::NoRoom { reason } => RegistrationRefusal::NoRoom { reason },
     }
 }

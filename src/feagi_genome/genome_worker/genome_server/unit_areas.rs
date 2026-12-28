@@ -2,6 +2,8 @@
 //! category, as the answer is only of use next to the burst engine
 
 use core::cell::Cell;
+use crate::feagi_agent_loop::registration::UnitSet;
+use crate::feagi_io_units::RequestError;
 use crate::feagi_genome::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInner;
 use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::feagi_genome::basis::cortical_area::foundation::signal::CoreSignal;
@@ -11,7 +13,7 @@ use crate::feagi_genome::data::containers::cortical_area::CorticalAreaContainer;
 use crate::feagi_genome::data::genomes::designer::connectable::{asks_changes_of_on_off, is_supported, size_and_layout};
 pub(in crate::feagi_genome) use crate::feagi_genome::data::genomes::designer::connectable::NotStimulated;
 use crate::feagi_genome::data::genomes::designer::{
-    owner_label, AppliedRegistration, GenomeDesigner, Registration, RegistrationFailed, RegistrationRefused, UnitAction,
+    owner_label, AppliedRegistration, DeleteCorticalAreasError, ResizeCorticalAreaError, GenomeDesigner, Registration, RegistrationFailed, RegistrationRefused, UnitAction,
 };
 use crate::basis::feagi_info;
 use crate::basis::observability::component;
@@ -144,6 +146,8 @@ pub struct UnitAreasAnswer<FIQ: FeagiIndexQuantization> {
     pub changed_motors: Vec<(Unit, u16)>,
     /// Units of its record that were deleted
     pub deleted_units: u8,
+    /// Units of the question whose areas hold no connection while another agent has connected areas of the kind
+    pub units_apart: UnitSet,
     /// Only for `Stimulate`
     pub stimuli: Stimuli<FIQ>,
 }
@@ -207,7 +211,9 @@ impl<FIQ: FeagiIndexQuantization> FoundStimulatedArea<FIQ> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum UnitAreasError {
     #[error("Unit {unit} asks for something its kind does not allow")]
-    UnitRefused { unit: u8 },
+    UnitRefused { unit: u8, reason: RequestError },
+    #[error("Unit {unit} is asked for twice with the same group")]
+    UnitAskedTwice { unit: u8 },
     #[error("There is no brain at the moment")]
     NoBrain,
     #[error("The genome has no area {area} of unit {unit}")]
@@ -277,6 +283,7 @@ impl<FIQ: FeagiIndexQuantization> Recyclable for UnitAreasAnswer<FIQ> {
             owner: None,
             changed_motors: Vec::new(),
             deleted_units: 0,
+            units_apart: UnitSet::default(),
             stimuli: Stimuli::default(),
         }
     }
@@ -295,6 +302,7 @@ impl<FIQ: FeagiIndexQuantization> Recyclable for UnitAreasAnswer<FIQ> {
         self.owner = None;
         self.changed_motors.clear();
         self.deleted_units = 0;
+        self.units_apart = UnitSet::default();
         self.stimuli.areas.clear();
         self.stimuli.signals.clear();
     }
@@ -448,6 +456,9 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
                     genome.note_owner_session(question.number, agent.uuid);
                 }
                 answer.groups = units.iter().map(|unit| unit.group()).collect();
+                if let Some(agent) = &question.agent {
+                    answer.units_apart = units_apart(genome, agent.uuid, &units, &areas, &ids);
+                }
                 ids.extend(stimulated_ids);
                 // Whoever reads a motor is told when the brain dies
                 if areas.iter().any(|area| matches!(area.unit_area.role(), UnitAreaRole::Motor { .. })) {
@@ -543,7 +554,7 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
             }
             Err(RegistrationFailed::Refused(error)) => Err(refusal(genome, &error, &stimulated_ids)),
             // Nothing changed
-            Err(RegistrationFailed::Step(step)) => Err(UnitAreasError::ChangeRefused { reason: genome.failure_of_step(&step) }),
+            Err(RegistrationFailed::Step(step)) => Err(no_room_or(genome.failure_of_step(&step), |reason| UnitAreasError::ChangeRefused { reason })),
             Err(RegistrationFailed::ChangedInPart { done, .. }) => {
                 say_done(&agent.uuid, &asked.label, &done);
                 answer.changed_motors = changed_motors(&done);
@@ -620,6 +631,14 @@ fn say_done(uuid: &AgentUuidBytes, name: &str, done: &AppliedRegistration) {
     }
 }
 
+/// Missing room is told as such, whichever step found it
+fn no_room_or(reason: CreationFailure, other: impl FnOnce(CreationFailure) -> UnitAreasError) -> UnitAreasError {
+    match reason {
+        CreationFailure::NotEnoughMemory { .. } | CreationFailure::TooLarge => UnitAreasError::NoRoom { reason },
+        reason => other(reason),
+    }
+}
+
 /// Why a registration is refused, as whoever asks is told
 fn refusal<FIQ: FeagiIndexQuantization>(
     genome: &GenomeDesigner<FIQ>,
@@ -632,21 +651,42 @@ fn refusal<FIQ: FeagiIndexQuantization>(
     let failed = UnitAreasError::ChangeRefused { reason: CreationFailure::Failed };
     match error {
         Refused::EngineDamaged => UnitAreasError::StaysPaused,
-        Refused::UnitAskedTwice { unit } | Refused::Request { unit, .. } => UnitAreasError::UnitRefused { unit: place(*unit) },
+        Refused::UnitAskedTwice { unit } => UnitAreasError::UnitAskedTwice { unit: place(*unit) },
+        Refused::Request { unit, error } => UnitAreasError::UnitRefused { unit: place(*unit), reason: *error },
         Refused::NotSupportedYet { unit, area } => UnitAreasError::NotSupportedYet { unit: place(*unit), area: *area },
         Refused::PlaceTaken { unit, .. } => UnitAreasError::PlaceTaken { unit: place(*unit) },
         Refused::AreaUsedByAgent(_) => UnitAreasError::AreaInUse,
-        Refused::Create { unit, error } => UnitAreasError::NotCreated { unit: place(*unit), area: 0, reason: genome.failure_of_create(error) },
+        Refused::Create { unit, error } => {
+            let unit = place(*unit);
+            no_room_or(genome.failure_of_create(error), |reason| UnitAreasError::NotCreated { unit, area: 0, reason })
+        }
         Refused::StimulatedAreaDeleted(id) => UnitAreasError::StimulatedAreaDeleted {
             place: place(stimulated.iter().position(|asked| asked == id).unwrap_or_default()),
         },
-        Refused::Room(error) => match genome.failure_of(error) {
-            reason @ CreationFailure::NotEnoughMemory { .. } => UnitAreasError::NoRoom { reason },
-            reason => UnitAreasError::ChangeRefused { reason },
-        },
+        Refused::Room(error) => no_room_or(genome.failure_of(error), |reason| UnitAreasError::ChangeRefused { reason }),
         Refused::NoFreeGroup { unit } => UnitAreasError::NoFreeGroup { unit: place(*unit) },
+        Refused::Delete(DeleteCorticalAreasError::AreaUsedByAgent(_))
+        | Refused::Resize { error: ResizeCorticalAreaError::AreaUsedByAgent(_), .. } => UnitAreasError::AreaInUse,
         Refused::Resize { .. } | Refused::Delete(_) => failed,
     }
+}
+
+/// `ids` starts with the areas of `areas`, in their order
+fn units_apart<FIQ: FeagiIndexQuantization>(
+    genome: &GenomeDesigner<FIQ>,
+    agent: AgentUuidBytes,
+    units: &[CorticalUnitSpawnRequest],
+    areas: &[FoundUnitArea<FIQ>],
+    ids: &[CorticalIdentifier],
+) -> UnitSet {
+    let mut apart = UnitSet::default();
+    for (place, unit) in (0u8..).zip(units) {
+        let is_own_connected = areas.iter().zip(ids).any(|(area, id)| area.unit == place && genome.is_connected_area(id));
+        if !is_own_connected && genome.has_connected_unit_of_another(&agent, unit.unit()) {
+            apart.insert(place);
+        }
+    }
+    apart
 }
 
 fn find_unit_areas<FIQ: FeagiIndexQuantization>(
@@ -662,7 +702,7 @@ fn find_unit_areas<FIQ: FeagiIndexQuantization>(
     size_conflicts.clear();
     for (unit, request) in units.iter().enumerate() {
         let unit = unit as u8;
-        let checked = request.check().map_err(|_| UnitAreasError::UnitRefused { unit })?;
+        let checked = request.check().map_err(|reason| UnitAreasError::UnitRefused { unit, reason })?;
         if asks_changes_of_on_off(request) {
             return Err(UnitAreasError::NotSupportedYet { unit, area: 0 });
         }

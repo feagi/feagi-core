@@ -532,6 +532,7 @@ mod tests {
         /// Always with the same session number
         fn register(&mut self) {
             let registration = AcceptedRegistration {
+                units_apart: Default::default(),
                 skipped_kinds: 0,
                 session: core::num::NonZeroU32::MIN,
                 time_ms: 0,

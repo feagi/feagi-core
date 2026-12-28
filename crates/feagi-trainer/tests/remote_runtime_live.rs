@@ -710,19 +710,23 @@ fn what_this_feagi_cannot_do_is_refused_before_the_run() {
     stop_brain(brain);
 }
 
+/// The first program has the wired areas, so a second one would get new ones and score at chance
 #[test]
-fn a_second_program_gets_areas_of_its_own() {
+fn a_second_program_is_refused_as_the_wired_areas_are_the_first_ones() {
     let address = free_address();
     let brain = start_brain(address);
     let units = || vec![count_input(), count_output()];
 
     let mut other = connect_as("other-program", address, units(), &[]).unwrap();
-    let mut runtime = connect(address, units()).unwrap();
+    let Err(refused) = connect(address, units()) else { panic!("not refused") };
+    assert!(
+        refused.to_string().contains(
+            "Another agent already uses the areas that this run needs. Stop that agent's program or forget the agent, then start the run again"
+        ),
+        "{refused}"
+    );
     other.step(1).unwrap();
-    runtime.step(1).unwrap();
-
     other.shutdown().unwrap();
-    runtime.shutdown().unwrap();
     stop_brain(brain);
 }
 

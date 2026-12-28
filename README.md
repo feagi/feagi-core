@@ -127,7 +127,7 @@ use core::time::Duration;
 use feagi::interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
 use feagi::io_units::{CorticalUnitSpawnRequest, SensorUnit, Unit};
 use feagi::pns::agent::{AgentEvent, FeagiAgent};
-use feagi::pns::registration::FeagiAgentIdentifier;
+use feagi::pns::registration::{AgentUuidBytes, FeagiAgentIdentifier};
 use feagi::pns::safe_stop::SafeStop;
 
 fn main() {
@@ -139,6 +139,8 @@ fn main() {
         .expect("This size doesn't fit the sensor")];
     let mut agent = FeagiAgent::new(
         zenoh.build().expect("The network settings don't work"),
+        // The brain keeps this agent's areas by it. Make your own once and keep it
+        AgentUuidBytes::from_uuid_text("3d5e8c1a-7b24-4f69-a0d3-95c2e4b718f6").expect("This isn't a UUID"),
         FeagiAgentIdentifier::try_new("my_body").expect("This name can't be used"),
         &units,
         SafeStop::LeftToController,
@@ -147,7 +149,7 @@ fn main() {
 
     loop {
         match agent.next_event(Duration::from_secs(1)) {
-            AgentEvent::Connected => println!("Connected"),
+            AgentEvent::Connected { .. } => println!("Connected"),
             AgentEvent::NotConnected(error) => println!("Not connected: {error}"),
             // The brain took a step. Send it the newest value, from 0 to 1
             AgentEvent::Burst(_) => match agent.set_sensor(0, 0, 0, &[0.5]) {

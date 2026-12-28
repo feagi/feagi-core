@@ -736,6 +736,7 @@ mod picture_tests {
     fn register(agent: &mut FeagiAgent) {
         let node = FeagiNodeID::new_random();
         let registration = AcceptedRegistration {
+            units_apart: Default::default(),
             session: core::num::NonZeroU32::MIN,
             time_ms: 0,
             areas: Default::default(),

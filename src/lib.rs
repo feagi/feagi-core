@@ -303,7 +303,7 @@ pub mod pns {
 
     pub mod registration {
         pub use crate::feagi_agent_loop::registration::{
-            check_units, AcceptedRegistration, CorticalIdBytes, FeagiAgentIdentifier, RegisteredArea, RegistrationRefusal, StimulatedAreas,
+            check_units, AcceptedRegistration, AskedUnit, CorticalIdBytes, FeagiAgentIdentifier, RegisteredArea, RegistrationRefusal, StimulatedAreas,
             UnitSet, MAX_STIMULATED_AREAS_OF_AGENT, MAX_UNITS_OF_AGENT,
         };
         /// Every agent has one, required to register

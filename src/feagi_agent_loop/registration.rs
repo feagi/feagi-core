@@ -6,7 +6,7 @@ use core::num::NonZeroU32;
 use crate::feagi_interop::node::agent_uuid::AgentUuidBytes;
 use crate::feagi_interop::node::feagi_node_id::FeagiNodeID;
 pub use crate::feagi_interop::registration::{FeagiAgentIdentifier, FeagiAgentIdentifierError};
-use crate::feagi_io_units::{CorticalUnitSpawnRequest, CreationFailure, RequestError, MAX_AREAS};
+use crate::feagi_io_units::{CorticalUnitSpawnRequest, CreationFailure, RequestError, Unit, MAX_AREAS};
 use serde::{Deserialize, Serialize};
 
 /// Changes with the request and the reply, apart from the version of the frames. Lower ones were in use before
@@ -109,7 +109,7 @@ impl AgentRegistrationRequest {
             Ok(_) => Ok((request, description)),
             Err(UnitsError::NoUnits) if !request.stimulated_areas.is_empty() => Ok((request, description)),
             Err(UnitsError::NoUnits) => Err(RegistrationRefusal::NoUnits),
-            Err(UnitsError::Unit { unit, .. }) => Err(RegistrationRefusal::UnitRefused { unit }),
+            Err(UnitsError::Unit { unit, reason }) => Err(RegistrationRefusal::UnitRefused { unit, kind: AskedUnit::at(&request.units, unit), reason }),
             Err(UnitsError::TooManyAreas) => Err(RegistrationRefusal::TooManyAreas),
             Err(UnitsError::TooManyVoxels) => Err(RegistrationRefusal::TooManyVoxels),
         }
@@ -218,6 +218,8 @@ pub struct AcceptedRegistration {
     /// Units that the brain deleted since the agent last showed that it heard, as they were not asked for any more. Their
     /// names are in the log and over REST
     pub deleted_units: u8,
+    /// Units whose areas hold no connection while another agent has connected areas of the same kind
+    pub units_apart: UnitSet,
 }
 
 impl AcceptedRegistration {
@@ -285,6 +287,27 @@ impl core::fmt::Display for SizeConflicts {
     }
 }
 
+/// A unit as a refusal names it: its kind and the group asked for
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AskedUnit {
+    pub unit: Unit,
+    pub group: u16,
+}
+
+impl AskedUnit {
+    /// The unit at this place of a request. The place is one of them
+    pub(crate) fn at(units: &[CorticalUnitSpawnRequest], place: u8) -> Self {
+        let request = units.get(usize::from(place)).or_else(|| units.first()).expect("a request with units");
+        Self { unit: request.unit(), group: request.group() }
+    }
+}
+
+impl core::fmt::Display for AskedUnit {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{} (group {})", self.unit.definition().name, self.group)
+    }
+}
+
 /// `unit` is the place of the unit in the request
 #[non_exhaustive]
 #[allow(clippy::large_enum_variant)] // Without a heap there is nowhere else to put the conflicts
@@ -311,14 +334,16 @@ pub enum RegistrationRefusal {
     TooManyAreas,
     #[error("The areas have too many voxels")]
     TooManyVoxels,
-    #[error("Unit {unit} can't be set up as asked")]
-    UnitRefused { unit: u8 },
+    #[error("{kind} can't be set up as asked: {reason}")]
+    UnitRefused { unit: u8, kind: AskedUnit, reason: RequestError },
+    #[error("The agent asks for the same unit and group twice. Remove one of them")]
+    UnitAskedTwice { unit: u8 },
     #[error("The brain has no area {area} for unit {unit} of this agent (both counted from 0). Add it to the brain, or remove the unit from the agent")]
     AreaMissing { unit: u8, area: u8 },
     #[error("The brain has other sizes or numbers of channels than the agent asks for: {0}. Change one of them so that both match")]
     SizeDiffers(SizeConflicts),
-    #[error("Unit {unit} can't be connected yet. Remove it from the agent")]
-    NotSupportedYet { unit: u8, area: u8 },
+    #[error("{kind} can't be connected yet. Remove it from the agent")]
+    NotSupportedYet { unit: u8, area: u8, kind: AskedUnit },
     /// Only one agent at a time can give values to a sensor. Any number can read a motor
     #[error("Area {area} of unit {unit} is a sensor that already gets its values from {}. Disconnect that agent first", AgentInUse(used_by.as_ref()))]
     SensorInUse { unit: u8, area: u8, used_by: Option<FeagiAgentIdentifier> },
@@ -332,8 +357,8 @@ pub enum RegistrationRefusal {
     CreationRefused { unit: u8, area: u8, reason: CreationFailure },
     #[error(transparent)]
     Description(ReadDescriptionError),
-    #[error("A cortical area where part of unit {unit} belongs has another size or belongs to another agent. Delete it, or ask for another group")]
-    PlaceTaken { unit: u8 },
+    #[error("A cortical area where part of {kind} belongs has another size or belongs to another agent. Delete it, or ask for another group")]
+    PlaceTaken { unit: u8, kind: AskedUnit },
     #[error("A cortical area that would change is in use by another agent. Stop that agent's program first")]
     AreaInUse,
     #[error("This change would delete a cortical area that the agent asks to stimulate. Take it out of the areas to stimulate")]
@@ -345,14 +370,46 @@ pub enum RegistrationRefusal {
     ChangedInPart,
     #[error("The brain is paused after an earlier failure and can't be changed. Load the brain again, or restart FEAGI")]
     BrainStaysPaused,
-    #[error("No group is free for another unit {unit}. Delete areas of this kind that you don't need")]
-    NoFreeGroup { unit: u8 },
+    #[error("No group is free for another {kind}. Delete areas of this kind that you don't need")]
+    NoFreeGroup { unit: u8, kind: AskedUnit },
     /// Nothing changed
     #[error("There is no room for this change: {reason}. Ask for smaller sizes or fewer units. Nothing was changed")]
     NoRoom { reason: CreationFailure },
 }
 
 /// The same name gives the same agent
+#[cfg(test)]
+mod refusal_texts {
+    use super::*;
+    use crate::feagi_io_units::request::Axis;
+    use crate::feagi_io_units::SensorUnit;
+    use alloc::string::ToString;
+
+    #[test]
+    fn every_refusal_of_an_agents_areas_says_its_text() {
+        let kind = AskedUnit { unit: Unit::Sensor(SensorUnit::Proximity), group: 2 };
+        let name = "Proximity Sensor (group 2)";
+        let reason = RequestError::SizeAboveLimit { area: 0, axis: Axis::X, size: 9, largest: 1 };
+        let room = CreationFailure::TooLarge;
+        let texts = [
+            (RegistrationRefusal::NoAgentUuid, "This agent's UUID is all zeros. Make a UUID once and give it to this agent".to_string()),
+            (RegistrationRefusal::AgentElsewhere, "A program with this agent's UUID is already connected. If this is another embodiment, give it its own UUID. If not, stop the other program, or wait a moment if it just ended".to_string()),
+            (RegistrationRefusal::UnitAskedTwice { unit: 1 }, "The agent asks for the same unit and group twice. Remove one of them".to_string()),
+            (RegistrationRefusal::UnitRefused { unit: 0, kind, reason }, alloc::format!("{name} can't be set up as asked: {reason}")),
+            (RegistrationRefusal::NotSupportedYet { unit: 0, area: 0, kind }, alloc::format!("{name} can't be connected yet. Remove it from the agent")),
+            (RegistrationRefusal::NoFreeGroup { unit: 0, kind }, alloc::format!("No group is free for another {name}. Delete areas of this kind that you don't need")),
+            (RegistrationRefusal::PlaceTaken { unit: 0, kind }, alloc::format!("A cortical area where part of {name} belongs has another size or belongs to another agent. Delete it, or ask for another group")),
+            (RegistrationRefusal::AreaInUse, "A cortical area that would change is in use by another agent. Stop that agent's program first".to_string()),
+            (RegistrationRefusal::StimulatedAreaDeleted { place: 0 }, "This change would delete a cortical area that the agent asks to stimulate. Take it out of the areas to stimulate".to_string()),
+            (RegistrationRefusal::NoRoom { reason: room }, alloc::format!("There is no room for this change: {room}. Ask for smaller sizes or fewer units. Nothing was changed")),
+            (RegistrationRefusal::ChangedInPart, "The change was only partly made, and the brain is paused. Make the embodiment safe, then load your last saved brain".to_string()),
+        ];
+        for (refusal, text) in texts {
+            assert_eq!(refusal.to_string(), text);
+        }
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn test_uuid(name: &str) -> AgentUuidBytes {
     use crate::basis::feagi_id::feagi_id::FeagiID;

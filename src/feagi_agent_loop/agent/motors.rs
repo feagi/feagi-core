@@ -884,6 +884,7 @@ pub(super) mod tests {
     fn register(agent: &mut FeagiAgent, sizes: &[[u32; 3]]) {
         let node = FeagiNodeID::new_random();
         let registration = AcceptedRegistration {
+            units_apart: Default::default(),
             skipped_kinds: 0,
             session: core::num::NonZeroU32::MIN,
             time_ms: 0,
@@ -1046,6 +1047,7 @@ pub(super) mod tests {
             })
             .collect();
         let registration = AcceptedRegistration {
+            units_apart: Default::default(),
             skipped_kinds: 0,
             session: core::num::NonZeroU32::MIN,
             time_ms: 0,

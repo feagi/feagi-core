@@ -551,6 +551,7 @@ fn the_largest_registration_fits_and_is_read_back() {
         size: [u32::MAX; 3],
     };
     let accepted = AcceptedRegistration {
+        units_apart: Default::default(),
         session: NonZeroU32::MAX,
         areas: heapless::Vec::from_slice(&[area; MAX_AREAS_OF_AGENT]).unwrap(),
         stimulated_areas: heapless::Vec::from_slice(&[[u32::MAX; 3]; MAX_STIMULATED_AREAS_OF_AGENT]).unwrap(),
@@ -669,9 +670,9 @@ fn requests_no_brain_could_accept_are_refused() {
         })
     );
     let not_a_pose = proximity.with_pose_schema(PoseSchema::Avian);
-    assert_eq!(read(request(&[servo, not_a_pose])), Some(RegistrationRefusal::UnitRefused { unit: 1 }));
+    assert!(matches!(read(request(&[servo, not_a_pose])), Some(RegistrationRefusal::UnitRefused { unit: 1, .. })));
     let too_deep = proximity.with_channel_size(0, [1, 1, 1025]).unwrap();
-    assert_eq!(read(request(&[servo, too_deep])), Some(RegistrationRefusal::UnitRefused { unit: 1 }));
+    assert!(matches!(read(request(&[servo, too_deep])), Some(RegistrationRefusal::UnitRefused { unit: 1, .. })));
     let many_channels = proximity.with_channels(NonZeroU16::MAX).with_channel_size(0, [1, 1, 1024]).unwrap();
     assert_eq!(read(request(&[many_channels])), Some(RegistrationRefusal::TooManyVoxels));
     assert_eq!(AgentRegistrationRequest::read(&[]).err(), Some(RegistrationRefusal::Unreadable));

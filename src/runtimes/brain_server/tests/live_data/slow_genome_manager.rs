@@ -136,6 +136,7 @@ impl Stand {
             })
             .collect();
         let answer = UnitAreasAnswer {
+            units_apart: Default::default(),
             number,
             kind: UnitAreasAnswerKind::Find,
             areas,
@@ -172,6 +173,7 @@ impl Stand {
 /// An answer that has nothing but its number
 fn bare_answer(number: u32) -> UnitAreasAnswer<Fiq> {
     UnitAreasAnswer {
+        units_apart: Default::default(),
         number,
         kind: UnitAreasAnswerKind::Find,
         areas: Vec::new(),
@@ -412,6 +414,7 @@ fn no_release_is_lost_when_the_genome_manager_is_busy() {
 fn an_agent_registers_again_when_the_areas_changed() {
     let stand = Stand::start(4);
     let answer = |number, kind| UnitAreasAnswer {
+        units_apart: Default::default(),
         number,
         kind,
         areas: Vec::new(),
@@ -495,6 +498,7 @@ fn a_dropped_attempt_waits_for_the_same_reply() {
     seen.send(()).unwrap();
     was_dropped.recv().expect("dropped attempts");
     let answer = UnitAreasAnswer {
+        units_apart: Default::default(),
         number: asked,
         kind: UnitAreasAnswerKind::Find,
         areas: Vec::new(),
@@ -713,6 +717,7 @@ fn a_brain_load_ends_the_registration_of_an_agent_that_is_away() {
 
 fn answer_without_areas(number: u32, kind: UnitAreasAnswerKind) -> UnitAreasAnswer<Fiq> {
     UnitAreasAnswer {
+        units_apart: Default::default(),
         number,
         kind,
         areas: Vec::new(),

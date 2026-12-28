@@ -1,6 +1,7 @@
 //! Registering over REST: makes the areas the units lack and has the registration kept. No agent is
 //! connected by this. The brain server worker answers these calls, one at a time, beside its other work
 
+use super::peripheral_worker::refusal_of;
 use super::agent_store::{AgentKey, StoredAgent};
 use super::agent_unit::{description_of, AgentUnit};
 use super::peripheral_worker::{new_session, Changed, KeptRegistration, RegistrationKeeper};
@@ -20,7 +21,7 @@ use crate::feagi_genome::genome_worker::genome_server::unit_areas::{
 };
 use crate::feagi_agent_loop::description::WriteDescriptionError;
 use crate::feagi_agent_loop::registration::{
-    check_units, is_motor_rate, RegistrationRefusal, UnitsError, MAX_AREAS_OF_AGENT, MAX_VOXELS_OF_AGENT,
+    check_units, is_motor_rate, RegistrationRefusal, AskedUnit, UnitsError, MAX_AREAS_OF_AGENT, MAX_VOXELS_OF_AGENT,
 };
 use crate::feagi_io_units::GivenName;
 use crate::feagi_interop::node::agent_uuid::AgentUuidBytes;
@@ -138,7 +139,7 @@ impl<FIQ: FeagiIndexQuantization> Registrar<'_, FIQ> {
         match answer.refused {
             None => {}
             Some(UnitAreasError::SizeDiffers) => return Err(size_differs(answer)),
-            Some(error) => return Err(RegisterAgentError::Refused(error.to_string())),
+            Some(error) => return Err(RegisterAgentError::Refused(refusal_of(error, &answer.size_conflicts, &units).to_string())),
         }
         let created = self.names_of(answer).await;
         // Told to the agent when it connects, like a change made for its own registration
@@ -191,7 +192,10 @@ fn check_size(units: &[CorticalUnitSpawnRequest]) -> Result<(), RegisterAgentErr
     match check_units(units) {
         // Over REST an agent may register nothing
         Ok(_) | Err(UnitsError::NoUnits) => Ok(()),
-        Err(UnitsError::Unit { unit, .. }) => Err(RegisterAgentError::Refused(UnitAreasError::UnitRefused { unit }.to_string())),
+        Err(UnitsError::Unit { unit, reason }) => {
+            let refusal = RegistrationRefusal::UnitRefused { unit, kind: AskedUnit::at(units, unit), reason };
+            Err(RegisterAgentError::Refused(refusal.to_string()))
+        }
         Err(UnitsError::TooManyAreas | UnitsError::TooManyVoxels) => Err(RegisterAgentError::Refused(format!(
             "The agent asks for too much. One agent can have at most {MAX_AREAS_OF_AGENT} areas and {} voxels. Ask for fewer or smaller areas",
             grouped(MAX_VOXELS_OF_AGENT)

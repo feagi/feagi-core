@@ -195,6 +195,7 @@ impl Lockstep {
 
     fn answer(&self, kind: UnitAreasAnswerKind) {
         let answer = UnitAreasAnswer {
+            units_apart: Default::default(),
             number: 0,
             kind,
             areas: Vec::new(),

@@ -76,15 +76,15 @@ pub enum GenomePart {
 /// What is wrong with what a brain file says about its agents
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error, serde::Serialize, serde::Deserialize)]
 pub enum OwnerDamage {
-    #[error("it gives an agent a cortical area that it doesn't contain (cortical area {0})")]
+    #[error("it gives an agent a cortical area that it doesn't contain")]
     AreaMissing(CorticalIdentifierBase64),
-    #[error("it gives one cortical area to several agents (cortical area {0})")]
+    #[error("it gives one cortical area to several agents")]
     AreaShared(CorticalIdentifierBase64),
     #[error("it lists the same agent or unit twice")]
     ListedTwice,
     #[error("it gives an agent a unit without a cortical area")]
     UnitWithoutAreas,
-    #[error("what it says about an agent's cortical area doesn't match that area (cortical area {0})")]
+    #[error("what it says about an agent's cortical area doesn't match that area")]
     AreaDiffers(CorticalIdentifierBase64),
 }
 
@@ -265,5 +265,26 @@ mod tests {
             message(1),
             "This file was made with an older version of FEAGI. The brain is unchanged. If you converted it from an older file, convert that file again"
         );
+    }
+}
+
+#[cfg(test)]
+mod damaged_owner_texts {
+    use super::*;
+
+    #[test]
+    fn every_cause_is_told_as_a_damaged_brain_file() {
+        let id = CorticalIdentifierBase64::try_from("AgBpqQ_03ko=").expect("an area ID");
+        let causes = [
+            (OwnerDamage::AreaMissing(id), "it gives an agent a cortical area that it doesn't contain"),
+            (OwnerDamage::AreaShared(id), "it gives one cortical area to several agents"),
+            (OwnerDamage::ListedTwice, "it lists the same agent or unit twice"),
+            (OwnerDamage::UnitWithoutAreas, "it gives an agent a unit without a cortical area"),
+            (OwnerDamage::AreaDiffers(id), "what it says about an agent's cortical area doesn't match that area"),
+        ];
+        for (cause, text) in causes {
+            let told = GenomeLoadError::AgentsDamaged(cause).to_string();
+            assert_eq!(told, format!("This brain file is damaged: {text}. Choose another file"));
+        }
     }
 }

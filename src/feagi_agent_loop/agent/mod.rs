@@ -627,6 +627,8 @@ impl FeagiAgent {
     /// The brain keeps this agent's areas and their wiring by `agent_uuid`: make it once, keep it, and run one program per
     /// UUID. `agent_id` is only a name for people. Give the full list of `units` at once: whatever is left out is deleted
     /// from the brain, with its wiring. A device that is switched off stays in the list
+    ///
+    /// Make the UUID once and keep it. An agent with a new UUID gets new, empty areas
     pub fn new(
         zenoh_config: ZenohConfiguration,
         agent_uuid: AgentUuidBytes,
@@ -1312,6 +1314,7 @@ mod tests {
         changed.insert(0);
         let node = FeagiNodeID::new_random();
         let registration = AcceptedRegistration {
+            units_apart: Default::default(),
             session: core::num::NonZeroU32::MIN,
             time_ms: 0,
             areas: Default::default(),
@@ -1342,6 +1345,7 @@ mod tests {
             sensor_key: sensor_key(node, node),
             brain_keys: brain_frame_keys(node, node),
             registration: AcceptedRegistration {
+                units_apart: Default::default(),
                 session: core::num::NonZeroU32::MIN,
                 time_ms: 0,
                 areas: Default::default(),

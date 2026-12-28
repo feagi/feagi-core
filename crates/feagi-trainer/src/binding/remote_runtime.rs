@@ -394,6 +394,8 @@ fn is_worth_another_try(error: &ConnectionError) -> bool {
     )
 }
 
+const AREAS_OF_ANOTHER: &str = "Another agent already uses the areas that this run needs. Stop that agent's program or forget the agent, then start the run again";
+
 fn network(server: SocketAddr) -> Result<ZenohConfiguration, TrainerError> {
     let mut configuration = ZenohConfigurationBuilder::new();
     configuration.set_ws_client_target(server);
@@ -437,6 +439,13 @@ impl RemoteFeagiRuntime {
             }
         };
         let registration = connection.registration().clone();
+        // Areas without the wiring the run is for would score at chance
+        let is_apart = (0u8..)
+            .zip(config.units.iter().zip(&registration.groups))
+            .any(|(place, (unit, group))| *group != unit.group() || registration.units_apart.contains(place));
+        if is_apart {
+            return Err(TrainerError::Runtime(AREAS_OF_ANOTHER.to_owned()));
+        }
         Ok(Self {
             session: registration.session,
             areas: LiveAreas {
@@ -790,6 +799,7 @@ mod tests {
             buffer: vec![0; SENSOR_HEADER_BYTES + (check_units(&[unit]).unwrap() + areas_bytes([1, 1].into_iter())) as usize],
             units: vec![unit],
             registration: AcceptedRegistration {
+                units_apart: Default::default(),
                 session: NonZeroU32::MIN,
                 areas: registered,
                 stimulated_areas: heapless::Vec::from_slice(&[[1, 1, 1], [2, 1, 1]]).unwrap(),

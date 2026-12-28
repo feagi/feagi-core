@@ -123,7 +123,7 @@ fn custom_does_not_take_the_human_body_area_of_the_same_depth() {
 fn a_pose_unit_of_changes_is_refused_as_its_kind_does_not_allow_it() {
     let (brain, mut asker) = start();
     let refused = find(&mut asker, 1, "one", pose(PoseSchema::Custom, 1).with_frames(Frames::Incremental), true);
-    assert_eq!(refused.refused, Some(UnitAreasError::UnitRefused { unit: 0 }));
+    assert!(matches!(refused.refused, Some(UnitAreasError::UnitRefused { unit: 0, .. })), "{:?}", refused.refused);
     assert!(refused.created.is_empty());
     brain.stop();
 }

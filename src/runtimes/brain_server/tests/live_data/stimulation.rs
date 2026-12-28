@@ -248,6 +248,7 @@ fn stimulating_agent(stand: &Stand, name: String) -> Connection {
     let agent = std::thread::spawn(move || stimulating_connection(address, &name, &[], &[*b"___pain_"]).unwrap());
     let number = stand.next_of_kind(UnitAreasQuestionKind::Find);
     let answer = UnitAreasAnswer {
+        units_apart: Default::default(),
         number,
         kind: UnitAreasAnswerKind::Find,
         areas: Vec::new(),

@@ -1,7 +1,8 @@
 //! An agent that registers gets the areas the genome lacks, all of them or none
 
 use super::*;
-use super::genome::{connected_genome, Fiq};
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
+use super::genome::{connected_genome, Fiq, DEPTH};
 use crate::feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use crate::runtimes::brain_server::old_formats::registration::LegacyRegistration;
 use crate::runtimes::brain_server::agent_unit::AgentUnit;
@@ -20,8 +21,11 @@ struct Brain {
 
 impl Brain {
     fn start() -> Self {
+        Self::start_with(sensor_to_motor_genome(BURSTS_PER_SECOND))
+    }
+
+    fn start_with(genome: GenomeStorageLiteOrFull<Fiq>) -> Self {
         let (zenoh, rest) = (free_address(), free_address());
-        let genome = sensor_to_motor_genome(BURSTS_PER_SECOND);
         let worker = start_brain_that(zenoh, rest, genome, true);
         Self { zenoh, rest, worker }
     }
@@ -210,7 +214,7 @@ fn the_area_of_another_agent_is_refused_as_place_taken_when_nothing_is_made() {
     let worker = start_brain_that(zenoh, rest, file, false);
     let refused = connection(zenoh, "other", &[infrared()]).map(Connection::close);
     assert!(
-        matches!(refused, Err(ConnectionError::Refused(RegistrationRefusal::PlaceTaken { unit: 0 }))),
+        matches!(refused, Err(ConnectionError::Refused(RegistrationRefusal::PlaceTaken { unit: 0, .. }))),
         "{refused:?}"
     );
     connection(zenoh, "owner", &[infrared()]).unwrap().close();
@@ -257,6 +261,112 @@ fn a_motor_only_program_is_told_the_changed_motors_once() {
     };
     assert_ne!(changed(), crate::feagi_agent_loop::registration::UnitSet::default());
     assert_eq!(changed(), crate::feagi_agent_loop::registration::UnitSet::default());
+    stop_brain(brain.worker);
+}
+
+/// The area of the first unit of an agent, as a registration asks for it to be stimulated
+fn area_of(rest: SocketAddr, name: &str) -> CorticalIdBytes {
+    let (status, reply) = call(rest, "GET", "/v1/connectome/agent_areas", None);
+    assert_eq!(status, 200, "{reply}");
+    let agents = reply["agents"].as_array().unwrap();
+    let agent = agents.iter().find(|agent| agent["agent_uuid"] == uuid_text(name)).expect("the agent");
+    let area = agent["units"][0]["cortical_area_ids"][0].as_str().unwrap();
+    CorticalIdentifier::from(CorticalIdentifierBase64::try_from(area).unwrap()).to_bytes()
+}
+
+fn refusal_text(outcome: Result<Connection, ConnectionError>) -> String {
+    match outcome {
+        Err(ConnectionError::Refused(refusal)) => refusal.to_string(),
+        other => panic!("not refused: {:?}", other.map(Connection::close)),
+    }
+}
+
+#[test]
+fn a_unit_asked_twice_is_refused() {
+    let brain = Brain::start();
+    assert_eq!(
+        refusal_text(connection(brain.zenoh, "twice", &[infrared(), infrared()])),
+        "The agent asks for the same unit and group twice. Remove one of them"
+    );
+    stop_brain(brain.worker);
+}
+
+#[test]
+fn an_area_another_agent_uses_is_not_deleted_and_a_stimulated_one_is_kept() {
+    let brain = Brain::start();
+    connection(brain.zenoh, "owner", &[servo()]).unwrap().close();
+    let area = area_of(brain.rest, "owner");
+    // Asked for by the agent that would delete it
+    let start = Instant::now();
+    let text = loop {
+        match stimulating_connection(brain.zenoh, "owner", &[infrared()], &[area]) {
+            Err(ConnectionError::Refused(RegistrationRefusal::AgentElsewhere)) if start.elapsed() < LIMIT => {}
+            outcome => break refusal_text(outcome),
+        }
+    };
+    assert_eq!(text, "This change would delete a cortical area that the agent asks to stimulate. Take it out of the areas to stimulate");
+    // Used by another one
+    let other = stimulating_connection(brain.zenoh, "other", &[], &[area]).unwrap();
+    assert_eq!(
+        refusal_text(connection_once_free(brain.zenoh, "owner", &[infrared()])),
+        "A cortical area that would change is in use by another agent. Stop that agent's program first"
+    );
+    other.close();
+    stop_brain(brain.worker);
+}
+
+/// A brain replaced under an agent, with its motor still there or made again: nothing moves until permission is given again
+#[test]
+fn no_motor_value_reaches_the_body_after_a_registration_until_motion_is_allowed() {
+    // A muscle moves the body, so it needs the permission
+    let muscle = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::Muscle)).with_channel_size(0, [1, 1, DEPTH]).unwrap();
+    let units = [super::genome::proximity(), muscle];
+    let brain = Brain::start_with(connected_genome(BURSTS_PER_SECOND, &units, &[(0, 1)]));
+    let mut agent = FeagiAgent::new(network(brain.zenoh), test_uuid("moves"), id("moves"), &units, SafeStop::LeftToController).unwrap();
+    allowed_burst(&mut agent);
+    let wired = saved_bytes(brain.rest);
+    let unwired = {
+        let other = Brain::start_with(connected_genome(BURSTS_PER_SECOND, &[super::genome::proximity()], &[]));
+        let file = saved_bytes(other.rest);
+        stop_brain(other.worker);
+        file
+    };
+    let drive = |agent: &mut FeagiAgent| {
+        agent.set_sensor(0, 0, 0, &[0.7]).unwrap();
+        agent.send();
+        next_burst(agent);
+    };
+    let moves = |agent: &mut FeagiAgent| {
+        let start = Instant::now();
+        while agent.motor_values(1, 0).is_none_or(|values| values[0] == 0.0) {
+            drive(agent);
+            assert!(start.elapsed() < LIMIT, "no motor value");
+        }
+    };
+    moves(&mut agent);
+
+    for (file, is_motor_changed) in [(&wired, false), (&unwired, true)] {
+        let (status, reply) = send(brain.rest, "POST", "/v1/genome/upload", file);
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&reply));
+        let start = Instant::now();
+        let changed = loop {
+            if let AgentEvent::Connected { changed_motors, .. } = agent.next_event(LIMIT) {
+                break changed_motors;
+            }
+            assert!(start.elapsed() < LIMIT, "not connected again");
+        };
+        assert_eq!(!changed.is_empty(), is_motor_changed);
+        for _ in 0..10 {
+            drive(&mut agent);
+            assert!(!agent.may_move());
+            assert_eq!(agent.motor_values(1, 0), None);
+        }
+        allowed_burst(&mut agent);
+        if !is_motor_changed {
+            moves(&mut agent);
+        }
+    }
+    agent.disconnect();
     stop_brain(brain.worker);
 }
 

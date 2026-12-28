@@ -167,7 +167,7 @@ fn units_that_can_not_be_connected_yet_are_refused() {
         assert!(
             matches!(
                 refused,
-                ConnectionError::Refused(RegistrationRefusal::NotSupportedYet { unit: 0, area: 0 })
+                ConnectionError::Refused(RegistrationRefusal::NotSupportedYet { unit: 0, area: 0, .. })
             ),
             "{refused}"
         );
