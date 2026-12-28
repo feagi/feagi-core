@@ -292,7 +292,7 @@ pub(crate) async fn run_genome_manager<FIQ: FeagiIndexQuantization>(
         // After the step of a load, which may have closed the brain
         let is_open = manager.open_brain().is_some();
         if let Some(genome_copies) = &genome_copies {
-            let designer = manager.brain.as_ref().filter(|_| is_open).map(|brain| &brain.designer).ok_or(manager.state);
+            let designer = manager.brain.as_mut().filter(|_| is_open).map(|brain| &mut brain.designer).ok_or(manager.state);
             busy |= answer_genome_copy(genome_copies, designer).await;
         }
 

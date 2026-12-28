@@ -18,6 +18,7 @@ use core::task::Poll;
 use std::collections::{HashMap, HashSet};
 use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use feagi_connectome::connectome_basis::visualization::{CorticalAreaVisualizationContext, VisualizationStructureChangeCounter};
+use feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::ConnectomeReshapeStepEnum;
 use feagi_connectome::connectome_burst::burst_basis::connectome_editing::{
     ConnectomeEditQueryLearnedSynapseCounts,
     ConnectomeEditEnum, ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditQueryLearnedMapping, ConnectomeEditResultantEnum, LearnedMappingReport, LearnedSynapseCounts,
@@ -81,6 +82,7 @@ mod board;
 mod clone;
 mod delete;
 mod export;
+pub(crate) use export::ReadOutError;
 mod insert_parts;
 mod fire_record;
 mod learned_mapping_edit;
@@ -323,6 +325,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 self.state = DesignerGenomeState::Paused;
             }
         }
+        let only_reads = only_reads(&request);
         match self.connectome.make_request(request).await {
             Ok(answer) => {
                 if let NeuralProcessingUnitResultant::ConnectomeEdit(_, Err(error)) = &answer {
@@ -333,8 +336,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 Ok(answer)
             }
             Err(error) => {
-                // Without its reply nobody knows if the edit happened
-                self.is_engine_damaged = true;
+                // Without its reply nobody knows if the edit happened. What only reads changes nothing either way
+                self.is_engine_damaged |= !only_reads;
                 Err(error.into())
             }
         }
@@ -1061,6 +1064,17 @@ pub(crate) enum LoadGenomeError<FIQ: FeagiIndexQuantization> {
     LearnedMapping(GenomeConnectomeEditError<FIQ>),
     #[error("The modulators can't be added: {}", edit_error_reason(.0))]
     Modulators(GenomeConnectomeEditError<FIQ>),
+}
+
+/// If the request is one a copy of the brain is read with
+fn only_reads<FIQ: FeagiIndexQuantization>(request: &NeuralProcessingUnitRequest<FIQ, SingleEngineIndexing>) -> bool {
+    let NeuralProcessingUnitRequest::ConnectomeEdit(_, edit) = request else { return false };
+    matches!(
+        edit,
+        ConnectomeEditEnum::QueryLearnedMapping(_)
+            | ConnectomeEditEnum::QueryMemoryArea(_)
+            | ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::CorticalAreaReadOut(_) | ConnectomeReshapeStepEnum::AxonBundleReadOut(_))
+    )
 }
 
 /// Why an edit failed, as text. The connectome's own error for a refused reshape only says that it was a reshape

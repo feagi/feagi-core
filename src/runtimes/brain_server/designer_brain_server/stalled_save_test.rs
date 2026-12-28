@@ -124,7 +124,7 @@ fn file_requests_leave_connections_free_while_a_save_stalls() {
     let (mut saved, mut downloaded) = (None, None);
     while saved.is_none() || downloaded.is_none() {
         assert!(start.elapsed() < LIMIT, "saved {saved:?}, downloaded {}", downloaded.is_some());
-        let _ = block_on_thread(genome_copy_responder.try_process_next(async |_: GenomeCopyQuestion| GenomeCopy { genome: Ok(essentials()) }));
+        let _ = block_on_thread(genome_copy_responder.try_process_next(async |_: GenomeCopyQuestion| GenomeCopy { genome: Ok(GenomeStorageLiteOrFull::Lite(essentials())), left_out: Default::default() }));
         saved = saved.or_else(|| saving.try_recv().ok());
         downloaded = downloaded.or_else(|| waiting.try_recv().ok().map(|(status, _)| status));
         std::thread::sleep(IDLE_POLL_INTERVAL);

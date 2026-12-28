@@ -114,9 +114,9 @@ pub enum RestReply<Response> {
     /// This json
     #[cfg(feature = "alloc")]
     Body(alloc::string::String),
-    /// These bytes, of this content type, and what a saved file is to be called
+    /// These bytes, of this content type, what a saved file is to be called, and one more header
     #[cfg(feature = "alloc")]
-    File { content_type: &'static str, file_name: Option<&'static str>, bytes: alloc::vec::Vec<u8> },
+    File { content_type: &'static str, file_name: Option<&'static str>, header: Option<(&'static str, alloc::string::String)>, bytes: alloc::vec::Vec<u8> },
 }
 
 /// How the calls of a category are read and written
@@ -662,8 +662,10 @@ pub mod routing {
                 #[cfg(feature = "alloc")]
                 RestReply::Body(body) => picoserve::response::Response::ok(body.as_str()).with_content_type("application/json").write_to(connection, response_writer).await,
                 #[cfg(feature = "alloc")]
-                RestReply::File { content_type, file_name, bytes } => {
-                    let file = picoserve::response::Response::ok(bytes.as_slice()).with_content_type(content_type);
+                RestReply::File { content_type, file_name, header, bytes } => {
+                    let file = picoserve::response::Response::ok(bytes.as_slice())
+                        .with_content_type(content_type)
+                        .with_headers(header.as_ref().map(|(name, value)| (*name, value.as_str())));
                     match file_name {
                         Some(name) => {
                             file.with_header("Content-Disposition", format_args!("attachment; filename=\"{name}\"")).write_to(connection, response_writer).await

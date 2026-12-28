@@ -3,6 +3,7 @@
 use super::{GenomeConnectomeEditError, GenomeDesigner};
 use std::collections::HashMap;
 use std::ops::Range;
+use crate::genome_worker::genome_server::requests::categories::genome_file::LeftOut;
 use crate::data::genomes::storage::sealed::{GenesisDensity, GenesisDensityStorageOrGenerator};
 use crate::data::genomes::storage::GenomeStorageFull;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
@@ -130,14 +131,22 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
 /// Why the running brain could not be read out
 #[derive(Debug)]
-// Read by the download requests, which come next
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) enum ReadOutError<FIQ: FeagiIndexQuantization> {
     Connectome(GenomeConnectomeEditError<FIQ>),
     /// The connectome answered with something else than it was asked for
     OtherAnswer,
     /// The connectome and the genome don't agree on an area or connection, or on its size
     Mismatch,
+}
+
+impl<FIQ: FeagiIndexQuantization> core::fmt::Display for ReadOutError<FIQ> {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Connectome(error) => write!(formatter, "{error}"),
+            Self::OtherAnswer => formatter.write_str("The connectome answered with something else"),
+            Self::Mismatch => formatter.write_str("The connectome and the genome don't agree"),
+        }
+    }
 }
 
 /// If the synapses of the entry learn, as its model says
@@ -275,8 +284,6 @@ pub(super) fn plan_ranges(bundles: &[(usize, usize)]) -> Vec<Vec<PlannedRange>> 
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// The genome with what the engine holds: what was learned for a Genome+, and for a `connectome` every area and connection.
     /// Edits nothing and doesn't pause bursting
-    // Called by the download requests, which come next
-    #[cfg_attr(not(test), allow(dead_code))]
     // Mutable, as it asks the connectome
     #[allow(clippy::wrong_self_convention)]
     pub(crate) async fn to_storage_full(&mut self, connectome: bool) -> Result<GenomeStorageFull<FIQ>, ReadOutError<FIQ>> {
@@ -349,6 +356,28 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             learned_mappings: genome.learned_mappings,
             modulators: genome.modulators,
         })
+    }
+
+    /// What the brain holds that the copy of [`Self::to_storage_full`] does not
+    pub(crate) async fn left_out(&mut self, connectome: bool) -> Result<LeftOut, ReadOutError<FIQ>> {
+        let mut left_out = LeftOut { run_state: connectome, ..LeftOut::default() };
+        let learned: Vec<_> = self.learned_mappings.keys().map(|pair| (pair.source, pair.destination)).collect();
+        for (source, destination) in learned {
+            let report = self.query_learned_mapping(source, destination).await.map_err(ReadOutError::Connectome)?;
+            if report.is_some_and(|report| report.links > 0) {
+                left_out.learned_links = true;
+                break;
+            }
+        }
+        let replaying: Vec<_> = self.memory_inputs.iter().filter(|(_, input)| input.twin.is_some()).map(|(id, _)| id.memory).collect();
+        for memory in replaying {
+            let report = self.query_memory_area(&memory).await.map_err(ReadOutError::Connectome)?;
+            if report.is_some_and(|report| report.memories > 0) {
+                left_out.replay_patterns = true;
+                break;
+            }
+        }
+        Ok(left_out)
     }
 
     /// What each of these areas, given with the bytes it holds, holds, in their order

@@ -3,8 +3,9 @@
 //! Why there are two workers, and not only the genome manager. A save takes long: on the largest genome of the reference set
 //! (opt-level 1) converting it to file bytes takes 25 ms, growing with the brain, and then comes writing and syncing to disk,
 //! which a slow disk stalls for seconds. The genome manager answers every other request, one after the other, so a save in it
-//! would hold up all of them for that long. It only copies the genome (0.3 ms and 4.8 MB there), between two edits, and this
-//! worker does the rest on a thread of its own.
+//! would hold up all of them for that long. It only copies the brain, between two edits, and this worker does the rest on a
+//! thread of its own. A genome is copied at once (0.3 ms and 4.8 MB there). A Genome+ or connectome copy is read out of the
+//! connectome, which takes some bursts, and other requests to the manager wait that long.
 //!
 //! An upload may carry something other than a genome file. What a server takes is set at compile time by the type it gives
 //! the worker for `UploadCalls`, as `NeuronProcessorSingleEngineWorkerBuilder` is given its `Engine`
@@ -12,16 +13,17 @@
 use crate::genome_worker::genome_server::requests::categories::genome::AmalgamationPendingSummary;
 use crate::data::containers::brain_region::BrainRegionContainerUniversal;
 use crate::basis::brain_region::BrainRegionID;
+use crate::data::genomes::file::{GenomeFileKind, GenomeFileSaveError};
 use crate::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
 use crate::genome_worker::genome_server::brain_access::BrainAccess;
 use crate::genome_worker::genome_load::{build, check, clear, BuiltInGenomes, GenomeSource, LoadStep, LoadStepRequester};
 use crate::genome_worker::genome_server::genome_copy::{GenomeCopyQuestion, GenomeCopyRequester};
 use crate::genome_worker::genome_server::requests::categories::genome_file::{
-    CreateResetFeagiRequestMessageError, CreateResetFeagiRequestMessageResponse,
+    LeftOut, CreateResetFeagiRequestMessageError, CreateResetFeagiRequestMessageResponse,
     CreateSaveFeagiRequestMessage, CreateSaveFeagiRequestMessageResponse, CreateUploadBarebonesFeagiRequestMessageResponse,
     CreateUploadEssentialFeagiRequestMessageResponse,
     GenomeFileError, GenomeLoadError, GenomeFileRequestCategory, GenomeFileRequests,
-    GenomeFileResponses, ReadDownloadFeagiRequestMessageResponse, ReadDownloadRegionFeagiRequestMessageResponse, ReadFileNameFeagiRequestMessageResponse,
+    GenomeFileResponses, ReadDownloadFeagiRequestMessageResponse, ReadDownloadRegionFeagiRequestMessageResponse, ReadDownloadGenomePlusFeagiRequestMessageResponse, ReadDownloadConnectomeFeagiRequestMessageResponse, ReadFileNameFeagiRequestMessageResponse,
 };
 use core::cell::Cell;
 use core::convert::Infallible;
@@ -332,6 +334,16 @@ impl<FIQ: FeagiIndexQuantization> GenomeFiles<FIQ> {
             GenomeFileRequests::ReadDownloadRegion(request) => GenomeFileResponses::ReadDownloadRegion(
                 self.region_file(request.region_id).await.map(|bytes| ReadDownloadRegionFeagiRequestMessageResponse { bytes }),
             ),
+            GenomeFileRequests::ReadDownloadGenomePlus(_) => GenomeFileResponses::ReadDownloadGenomePlus(
+                self.learned_file(GenomeFileKind::GenomePlus)
+                    .await
+                    .map(|(bytes, left_out)| ReadDownloadGenomePlusFeagiRequestMessageResponse { bytes, left_out }),
+            ),
+            GenomeFileRequests::ReadDownloadConnectome(_) => GenomeFileResponses::ReadDownloadConnectome(
+                self.learned_file(GenomeFileKind::Connectome)
+                    .await
+                    .map(|(bytes, left_out)| ReadDownloadConnectomeFeagiRequestMessageResponse { bytes, left_out }),
+            ),
             GenomeFileRequests::ReadFileName(_) => {
                 GenomeFileResponses::ReadFileName(Ok(ReadFileNameFeagiRequestMessageResponse { genome_file_name: self.brain_file_name() }))
             }
@@ -355,14 +367,32 @@ impl<FIQ: FeagiIndexQuantization> GenomeFiles<FIQ> {
 
     /// The genome as the genome manager has it now
     async fn running_genome(&mut self) -> Result<GenomeStorageLite<FIQ>, GenomeFileError> {
-        self.genome
-            .make_request_in_place(|_: &mut GenomeCopyQuestion| {}, |copy| core::mem::replace(&mut copy.genome, Err(BrainAccess::Replacing)))
+        match self.running_copy(GenomeFileKind::Genome).await? {
+            (GenomeStorageLiteOrFull::Lite(genome), _) => Ok(genome),
+            (GenomeStorageLiteOrFull::Full(_), _) => Err(GenomeFileError::CannotReadBrain),
+        }
+    }
+
+    /// The brain as the genome manager has it now, in the form of this kind of file
+    async fn running_copy(&mut self, kind: GenomeFileKind) -> Result<(GenomeStorageLiteOrFull<FIQ>, LeftOut), GenomeFileError> {
+        let (genome, left_out) = self
+            .genome
+            .make_request_in_place(
+                |question: &mut GenomeCopyQuestion| question.0 = kind,
+                |copy| (core::mem::replace(&mut copy.genome, Err(GenomeFileError::GenomeLoading)), copy.left_out),
+            )
             .await
-            .map_err(|_| GenomeFileError::EngineGone)?
-            .map_err(|state| match state {
-                BrainAccess::NoBrain => GenomeFileError::NoGenome,
-                BrainAccess::Running | BrainAccess::Checking | BrainAccess::Replacing => GenomeFileError::GenomeLoading,
-            })
+            .map_err(|_| GenomeFileError::EngineGone)?;
+        Ok((genome?, left_out))
+    }
+
+    /// The bytes of a Genome+ or connectome file of the running brain, and what they leave out
+    async fn learned_file(&mut self, kind: GenomeFileKind) -> Result<(Vec<u8>, LeftOut), GenomeFileError> {
+        let (GenomeStorageLiteOrFull::Full(brain), left_out) = self.running_copy(kind).await? else {
+            return Err(GenomeFileError::CannotReadBrain);
+        };
+        let bytes = brain.to_learned_file_bytes(kind).map_err(cannot_save)?;
+        Ok((bytes, left_out))
     }
 
     async fn upload<Uploads: UploadCalls>(
@@ -503,10 +533,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeFiles<FIQ> {
 
 /// The bytes of a genome file
 fn file_bytes<FIQ: FeagiIndexQuantization>(genome: GenomeStorageLite<FIQ>) -> Result<Vec<u8>, GenomeFileError> {
-    GenomeStorageLiteOrFull::Lite(genome).to_file_bytes().map_err(|error| {
-        feagi_error!(component::GENOME, "The genome can't be saved. {error}");
-        GenomeFileError::CannotSave
-    })
+    GenomeStorageLiteOrFull::Lite(genome).to_file_bytes().map_err(cannot_save)
+}
+
+fn cannot_save(error: GenomeFileSaveError) -> GenomeFileError {
+    feagi_error!(component::GENOME, "The genome can't be saved. {error}");
+    GenomeFileError::CannotSave
 }
 
 /// Where `save` writes, if the name is allowed

@@ -13,6 +13,8 @@ use feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_imp
 use feagi_basis::target_frequency::TargetFrequency;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
 use feagi_core::runtimes::brain_server::designer_brain_server::{DesignerBrainServerWorker, DesignerBrainServerWorkerBuilder};
+use feagi_genome::data::genomes::file::GenomeFileKind;
+use feagi_genome::data::genomes::storage::GenomeStorageFull;
 use feagi_genome::data::genomes::genome_builder::GenomeBuilder;
 use feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use feagi_genome::genome_worker::genome_load::BuiltInGenomes;
@@ -986,4 +988,30 @@ fn a_block_refused_for_its_position_is_added_when_sent_again() {
     assert_eq!(waiting(address), Value::Null);
     let (status, reply) = add(-40);
     assert_eq!(status, 200, "{reply}");
+}
+
+#[test]
+fn keeps_learned_forms_are_downloaded_under_their_paths() {
+    let brain = Brain::start(essentials(), None);
+    let paths = [
+        ("/v1/genome/download_genome_plus", ("application/vnd.feagi.genomeplus", GenomeFileKind::GenomePlus, None)),
+        ("/v1/genome/download_connectome", ("application/vnd.feagi.connectome", GenomeFileKind::Connectome, Some("run_state"))),
+    ];
+    for (path, (content_type, kind, left_out)) in paths {
+        let (status, head, file) = raw(brain.address, "GET", path, &[]);
+        assert_eq!(status, 200, "{path}: {}", String::from_utf8_lossy(&file));
+        let head = head.to_ascii_lowercase();
+        assert!(head.contains(&format!("content-type: {content_type}\r\n")), "{path}: {head}");
+        match left_out {
+            Some(left_out) => assert!(format!("{head}\r\n").contains(&format!("feagi-left-out: {left_out}\r\n")), "{path}: {head}"),
+            None => assert!(!head.contains("feagi-left-out"), "{path}: {head}"),
+        }
+        GenomeStorageFull::<FIQ>::from_learned_file_bytes(&file, kind).unwrap_or_else(|error| panic!("{path}: {error}"));
+    }
+    ok(brain.address, "POST", "/v1/genome/reset", None);
+    for (path, _) in paths {
+        let refused = json!({"error": "NoGenome", "message": "There is no brain. Load a brain"});
+        assert_eq!(call(brain.address, "GET", path, None), (409, refused), "{path}");
+    }
+    brain.stop();
 }

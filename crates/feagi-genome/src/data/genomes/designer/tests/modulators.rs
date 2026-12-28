@@ -1,6 +1,7 @@
 //! Modulators of a loaded genome, in an engine whose bursts the test runs itself, one by one, with edits in between
 
 use super::super::modulators::LeftOut;
+use crate::data::genomes::file::GenomeFileKind;
 use super::*;
 use crate::basis::brain_region_ports::RegionPorts;
 use crate::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
@@ -382,3 +383,44 @@ fn the_connectome_gets_every_modulator_and_every_list() {
 
 mod core_signals;
 mod edits;
+
+#[test]
+fn keeps_learned_forms_signals_in_flight_and_modulator_levels_are_not_in_a_file() {
+    const DELAY: usize = 6;
+    let name = |name: &str| GenomeObjectMetadata::new(name.to_string(), String::new());
+    let mut builder = GenomeBuilder::<F>::init_void(name("In flight"), TargetFrequency::new_from_frequency(1000.0).unwrap(), BrainRegionIDBuilder::default());
+    let root = *builder.get_root_region_id();
+    let power = CSTFoundationPower::new_default_spawning_request_for::<F, NMExclusivePowerQuantFloat32>(());
+    let power = builder.add_cortical_area_with_spawning_request(name("Power"), Default::default(), root, power).unwrap();
+    let region = builder.add_brain_region(name("Inner"), Default::default(), root, BrainRegionIDBuilder::default()).unwrap();
+    let mut add = |of: &str, number: u8| {
+        builder.add_cortical_area_with_neurogenesis_and_specific_id(name(of), Default::default(), region, area_number(number), one_neuron(1.0)).unwrap()
+    };
+    let (near, far) = (add("Near", 1), add("Far", 2));
+    let level = builder.add_modulator(None, "Level".to_string(), settings(ModulatorKind::FiringThreshold, 1.0, 1, 0), Some(near)).unwrap();
+    builder.set_area_modulators(far, vec![level]).unwrap();
+    connect(&mut builder, power, near, FEED);
+    let mapper = ConnectivityRuleMapperAllToAll::init_generator(layout([1, 1, 1]), layout([1, 1, 1]), ()).unwrap().into_enum();
+    let synaptogenesis = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper);
+    let data = SMV2VMultiplierQuantEnum::Float32(synaptogenesis.into_storage_or_generator_enum()).into();
+    let delay = SynapticDelay::new(u8::try_from(DELAY).unwrap()).unwrap();
+    builder.add_cortical_mapping_entry_voxel_to_voxel(power, far, ConnectivityRuleIdentifier::AllToAll, data, None, delay).unwrap();
+    builder.set_region_ports(region, RegionPorts::new(vec![near, far], vec![near, far], Vec::new())).unwrap();
+    let mut rig = Rig::new(builder.export_as_storage_genome_lite());
+    let files = |rig: &mut Rig| {
+        [(GenomeFileKind::GenomePlus, false), (GenomeFileKind::Connectome, true)].map(|(kind, connectome)| {
+            block_on_thread(rig.designer.to_storage_full(connectome)).unwrap().to_learned_file_bytes(kind).unwrap()
+        })
+    };
+
+    // Before the first burst there is nothing under way and no level
+    let before = files(&mut rig);
+    const BURSTS: usize = 4;
+    assert_eq!(rig.fires_of(far, BURSTS), Vec::<usize>::new(), "a delayed signal has arrived");
+    assert!(rig.signal(level) != 0.0, "the modulator has no level");
+    // Shown by the files being the same, byte for byte, as with nothing under way, in a brain whose stored data no burst changes
+    assert!(files(&mut rig) == before, "what is under way is in a file");
+    // Arrives sooner than a signal sent after the files were made can, so signals were in flight then
+    let arrived = rig.fires_of(far, DELAY);
+    assert!(arrived.first().is_some_and(|first| *first < DELAY - 1), "nothing was in flight: {arrived:?}");
+}
