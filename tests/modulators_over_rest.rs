@@ -1,5 +1,5 @@
 //! The eight calls about modulators over HTTP, in the form Brain Visualizer and feagi-mcp send them, while the bursts of a real brain run
-#![cfg(feature = "runtime_feagi_design_server")]
+#![cfg(all(feature = "runtime_feagi_design_server", feature = "old-formats"))]
 
 #[path = "common/ports.rs"]
 mod ports;

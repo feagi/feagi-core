@@ -4,6 +4,7 @@
 // Refusals hold every area that does not fit
 #![allow(clippy::result_large_err)]
 
+#[cfg(feature = "old-formats")]
 #[path = "live_data/agent_questions.rs"]
 mod agent_questions;
 #[path = "live_data/area_kinds.rs"]

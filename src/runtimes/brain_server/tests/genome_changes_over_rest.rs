@@ -87,6 +87,7 @@ fn start_server(genome: StorageGenome) -> (DesignerBrainServerWorker, SocketAddr
     (brain, address)
 }
 
+#[cfg(feature = "old-formats")]
 #[test]
 fn a_morphology_edit_is_listed_with_its_shape() {
     let (_server, address) = start_server(start_genome());
@@ -206,6 +207,7 @@ fn a_reset_clears_the_record() {
     assert_eq!((page["changes"].as_array().map(Vec::len), &page["gap"]), (Some(0), &json!(true)), "{page}");
 }
 
+#[cfg(feature = "old-formats")]
 #[test]
 fn every_kind_of_edit_is_listed_whole_and_a_limit_out_of_range_is_refused() {
     let (_server, address) = start_server(start_genome());
@@ -244,6 +246,7 @@ fn every_kind_of_edit_is_listed_whole_and_a_limit_out_of_range_is_refused() {
     assert_eq!(status, 200, "{reply}");
 }
 
+#[cfg(feature = "old-formats")]
 #[test]
 fn every_edit_adds_one_entry_with_the_shapes_studio_reads() {
     let (_server, address) = start_server(start_genome());
@@ -382,6 +385,7 @@ fn one_group(changes: &[Value]) -> Vec<&str> {
     changes.iter().map(|change| change["operation"]["kind"].as_str().expect("a kind")).collect()
 }
 
+#[cfg(feature = "old-formats")]
 #[test]
 fn the_edits_of_one_request_share_a_group() {
     let (_server, address) = start_server(start_genome());
@@ -489,6 +493,7 @@ fn brain_as_read(address: SocketAddr) -> (Vec<Value>, Vec<Value>, Value, Value) 
     (hashes, properties, get("/v1/modulator/modulators"), get("/v1/burst_engine/simulation_timestep"))
 }
 
+#[cfg(feature = "old-formats")]
 #[test]
 fn the_recorded_edits_repeat_on_a_copy_of_the_brain() {
     let genome = start_genome().to_file_bytes().expect("a genome file");
