@@ -112,6 +112,7 @@ pub(in crate::feagi_genome) enum ResizeCorticalAreaError<FIQ: FeagiIndexQuantiza
     TooManySynapses,
     #[error("The connectome can't be edited any more, as an earlier edit left it in an unknown state")]
     EngineDamaged,
+    /// If this came while connections were taken off, the brain is damaged, and the genome still lists all of them
     #[error(transparent)]
     Connectome(GenomeConnectomeEditError<FIQ>),
     /// The connectome refused the new size after the connections were taken off

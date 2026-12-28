@@ -108,6 +108,8 @@ enum Fate {
     /// Refuses the second area that is added, and then the removal of the first
     RefuseSecondAreaAndRemoval,
     RefuseSecondArea,
+    /// Refuses a step that forgets memories as if the memory limit was reached, once this many have gone through
+    RefuseForgetAfter(u8),
     /// Refuses a step that resizes an area as if the memory limit was reached, once this many have gone through
     RefuseResizeAfter(u8),
 }
@@ -259,6 +261,13 @@ impl BurstEngine<F, ()> for CountingEngine {
                     }));
                 }
                 self.pending_fate = Some(Fate::RefuseAreaAddAfter(left - 1));
+            }
+            (Some(Fate::RefuseForgetAfter(left)), ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::MemoryTemporalDepthSet(_))) => {
+                if left == 0 {
+                    self.pending_fate = None;
+                    return Err(EditError::ConnectomeReshapingError(ConnectomeReshapeError::WouldExceedMemory { needed_bytes: 2, most_bytes: 1 }));
+                }
+                self.pending_fate = Some(Fate::RefuseForgetAfter(left - 1));
             }
             (Some(Fate::RefuseResizeAfter(left)), ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::CorticalAreaResize(_))) => {
                 if left == 0 {
@@ -1568,7 +1577,12 @@ impl OwnedEngine {
     }
 
     /// The connectome answers this many resumes, the one after loading included, and then something else
-    fn answering_resumes(genome: GenomeStorageLite<F>, mut resumes: usize) -> Self {
+    fn answering_resumes(genome: GenomeStorageLite<F>, resumes: usize) -> Self {
+        Self::failing(genome, resumes, false)
+    }
+
+    /// As [`Self::answering_resumes`], and with `refuses_areas` no area can be added
+    fn failing(genome: GenomeStorageLite<F>, mut resumes: usize, refuses_areas: bool) -> Self {
         let (transmitter, frames) = FeagiChannelAllocBuilder::create_channels(2);
         let mut engine = block_on_thread(<FiringEngine as BurstEngine<F, BurstEngineVisualizationFull<F, AllocVisualizationTransmitter<F>>>>::init_burst_engine(
             CPURayonBurstEngineInitParameters::default(),
@@ -1596,7 +1610,13 @@ impl OwnedEngine {
                     NeuralProcessingUnitResultant::Resumed
                 }
                 NeuralProcessingUnitRequest::ConnectomeEdit(index, edit) => {
-                    let result = engine.run_connectome_edit(edit).await;
+                    // Not while the genome loads, which ends with the first resume
+                    let is_refused = refuses_areas && resumes == 0 && matches!(edit, ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::CorticalAreaAdd(_)));
+                    let result = if is_refused {
+                        Err(EditError::ConnectomeReshapingError(ConnectomeReshapeError::WouldExceedMemory { needed_bytes: 2, most_bytes: 1 }))
+                    } else {
+                        engine.run_connectome_edit(edit).await
+                    };
                     NeuralProcessingUnitResultant::ConnectomeEdit(index, result)
                 }
             }))
@@ -5193,6 +5213,79 @@ fn a_change_after_which_the_brain_cannot_be_resumed_says_that_it_was_made() {
         Err(RegistrationFailed::NotResumed { done, .. }) => assert_eq!(done.made.len(), 1),
         other => panic!("{other:?}"),
     }
+    assert!(brain.designer.is_engine_damaged());
+}
+
+#[test]
+fn a_number_of_channels_that_was_not_written_is_not_listed_as_resized() {
+    let grid = |channels: u16, width: u32| {
+        CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::MiscInput))
+            .with_channels(NonZeroU16::new(channels).unwrap())
+            .with_channel_size(0, [width, 8, 1])
+            .unwrap()
+    };
+    let (mut brain, _, areas) = brain_with(&[grid(2, 8), request(0)]);
+    // As many neurons as before, so only the number of channels changes, and the delete fails before it is written
+    brain.fates.send(Fate::CorruptRemovalAfter(0)).unwrap();
+    brain.let_the_loop_send_its_own_edit();
+    match brain.apply(&[grid(1, 16)]) {
+        Err(RegistrationFailed::ChangedInPart { done, step: FailedStep::Delete(_) }) => assert!(done.resized.is_empty(), "{done:?}"),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(brain.designer.cortical_areas[&areas[0][0]].0.unit_area.unwrap().channels(), NonZeroU16::new(2));
+    brain.stop();
+}
+
+#[test]
+fn a_delete_that_stops_half_way_names_the_modulators_that_did_lose_their_driver() {
+    let (mut brain, _, areas) = brain_with(&[request(0), request(1), vision(8)]);
+    let timing = ModulatorTiming { duration_bursts: 2, pause_bursts: 1 };
+    let settings = ModulatorSettings::new(ModulatorKind::TransmissionGain, 2.0, ModulatorStrength::Fixed, timing).unwrap();
+    for (name, area) in [("First", areas[0][0]), ("Second", areas[1][0])] {
+        block_on_thread(brain.designer.create_modulator(name.to_string(), settings, Some(area), None)).unwrap();
+    }
+    brain.fates.send(Fate::CorruptRemovalAfter(1)).unwrap();
+    brain.let_the_loop_send_its_own_edit();
+    match brain.apply(&[vision(8)]) {
+        Err(RegistrationFailed::ChangedInPart { done, step: FailedStep::Delete(_) }) => {
+            assert_eq!((done.deleted.len(), done.without_driver.len()), (1, 1), "{done:?}");
+            assert_eq!(brain.designer.modulators[&done.without_driver[0]].driver, None);
+        }
+        other => panic!("{other:?}"),
+    }
+    brain.stop();
+}
+
+#[test]
+fn memories_forgotten_before_a_step_failed_are_told() {
+    let (mut builder, ids) = builder_without_mappings(false, &[]);
+    let second = id::<CSTProcessingMemory>(20);
+    let neurogenesis = CSTProcessingMemory::new_default_spawning_request_for::<F, NMFeagiLegacyMemoryQuantStandard32Bit>(()).export_internal_neurogenesis();
+    builder
+        .add_cortical_area_with_neurogenesis_and_specific_id(GenomeObjectMetadata::new("Second".to_string(), String::new()), Default::default(), ids.region, second, neurogenesis)
+        .unwrap();
+    // It watches the other memory area, and forgets when that one does
+    builder.add_memory_input(ids.memory, second, None).unwrap();
+    let mut brain = TestBrain::new(builder.export_as_storage_genome_lite());
+    let areas = brain.register(1, &[vision(8)]).concat();
+    brain.create_memory_input(areas[0], ids.memory).unwrap();
+    brain.fates.send(Fate::RefuseForgetAfter(1)).unwrap();
+    brain.let_the_loop_send_its_own_edit();
+    match brain.apply(&[vision(16)]) {
+        Err(RegistrationFailed::ChangedInPart { done, step: FailedStep::Forget(_) }) => assert_eq!(done.forgotten.len(), 1, "{done:?}"),
+        other => panic!("{other:?}"),
+    }
+    brain.stop();
+}
+
+#[test]
+fn a_change_that_stops_and_cannot_be_resumed_says_that_the_brain_stays_paused() {
+    let (genome, _) = genome();
+    let mut brain = OwnedEngine::failing(genome, 1, true);
+    let units = [vision(8)];
+    let asked = Registration { owner: owner(1), label: owner_label("camera"), units: &units, stimulated: &[], unit_names: &[], ending: &[] };
+    let done = block_on_thread(brain.designer.apply_registration(&asked));
+    assert!(matches!(done, Err(RegistrationFailed::FailedAndNotResumed { step: FailedStep::Make { unit: 0, .. }, .. })), "{done:?}");
     assert!(brain.designer.is_engine_damaged());
 }
 
