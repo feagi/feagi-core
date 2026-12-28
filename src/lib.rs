@@ -331,3 +331,8 @@ a way to group channels a bit easier? (trait shenanigans?)
 #[allow(dead_code)]
 #[path = "../tests/common/ports.rs"]
 mod test_ports;
+
+// The README's Rust example, compiled as a documentation test where the agent is built
+#[cfg(all(doctest, feature = "zenoh"))]
+#[doc = include_str!("../README.md")]
+struct ReadmeExamples;
