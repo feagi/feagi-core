@@ -25,7 +25,7 @@ use crate::basis::parallelism::feagi_channel::base_channels::base_channels::Feag
 use crate::basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelReceiveError;
 use crate::feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfiguration;
 use crate::feagi_io_units::{AreaCoder, BooleanLayout, CoderError, CoderRule, Frames, Column, CorticalUnitSpawnRequest, GazeLayout, GazeState, Joint, JointScratch, MotorUnit, PictureLayout, PointerLayout, PointerState, PoseLayout, ServoLayout, ServoState, SlidersLayout, SlidersState, SpectrumColumn, SpectrumLayout, Unit, UnitCoder};
-use motors::{GridMotor, MotorArea, PercentageMotor};
+use motors::{GridMotor, MotorArea, PercentageMotor, RotaryStop};
 use sensors::{SensorArea, SensorLayout};
 use state::AgentState;
 use std::time::Instant;
@@ -67,6 +67,10 @@ pub enum FeagiAgentError {
     OtherKindOfSensor,
     #[error("The value can't be sent: {0}")]
     Value(CoderError),
+    #[error("There is no rotary motor with this unit number that takes a speed. Check the unit number, and that the motor is set to take a speed, not to move in steps.")]
+    NoSuchRotaryMotor,
+    #[error("The time a rotary motor keeps its speed after the brain's last command must be from 0.2 to 2 seconds.")]
+    RotaryStopTimeRefused,
 }
 
 /// Why a value that had to arrive did not
@@ -197,6 +201,8 @@ enum UnitState {
         motors: Vec<PercentageMotor>,
         changed: Vec<bool>,
         scratch: Vec<Column>,
+        /// Only for a rotary motor that takes speeds
+        stop: Option<RotaryStop>,
     },
     Grids {
         areas: Vec<MotorArea>,
@@ -409,9 +415,11 @@ impl UnitState {
                         _ => Err(not_supported),
                     })
                     .collect::<Result<_, _>>()?;
+                let in_steps = checked.areas(0).any(|area| is_in_steps(area.unit_area().coding()));
                 Ok(Self::Percentages {
                     is_movable: moves(motor),
-                    in_steps: checked.areas(0).any(|area| is_in_steps(area.unit_area().coding())),
+                    in_steps,
+                    stop: (motor == MotorUnit::RotaryMotor && !in_steps).then(|| RotaryStop::new(channels)),
                     areas: motor_areas(),
                     motors,
                     changed: vec![false; channels],
@@ -976,6 +984,28 @@ mod tests {
         }
         assert_eq!(sent_voxels(&agent).len(), 1);
         assert_eq!(agent.set_sensor(0, 0, 0, &[0.5]), Err(FeagiAgentError::OtherKindOfSensor));
+    }
+
+    #[test]
+    fn a_rotary_motor_takes_a_stop_time_from_0_2_to_2_seconds() {
+        let wheel = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::RotaryMotor));
+        let mut agent = sensor_agent(wheel);
+        for milliseconds in [200, 2000] {
+            assert_eq!(agent.set_rotary_stop_time(0, Duration::from_millis(milliseconds)), Ok(()));
+        }
+        for milliseconds in [0, 199, 2001] {
+            let refused = agent.set_rotary_stop_time(0, Duration::from_millis(milliseconds));
+            assert_eq!(refused, Err(FeagiAgentError::RotaryStopTimeRefused));
+        }
+        for other in [
+            wheel.with_frames(Frames::Incremental),
+            CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::PositionalServo)),
+        ] {
+            assert_eq!(
+                sensor_agent(other).set_rotary_stop_time(0, Duration::from_secs(1)),
+                Err(FeagiAgentError::NoSuchRotaryMotor)
+            );
+        }
     }
 
     /// An agent with one sensor that is never connected
