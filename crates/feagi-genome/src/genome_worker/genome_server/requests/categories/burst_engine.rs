@@ -130,7 +130,7 @@ define_request_message_category! {
                 areas: String, "Base64 IDs of the areas, separated by commas, at most 64",
                 bursts: Option<u32>, "How many of the newest bursts are wanted, 1 to 2000 (default 100)",
                 since: Option<u32>, "The first burst wanted. Without it the newest that fit are answered",
-                skip: Option<u64>, "Where the burst `since` goes on, as `next_skip` gave",
+                skip: Option<u64>, "Where the burst `since` goes on, as `next_skip` gave. Keep `areas` the same, in the same order, and add what fired to what you have. FEAGI keeps only recent bursts: if an area has no entry for this burst, what you have of it may be incomplete. No entry is not proof that nothing fired",
             },
             response: {
                 current_burst: u32, "Bursts since the genome was loaded",
