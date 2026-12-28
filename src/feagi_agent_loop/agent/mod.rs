@@ -2,15 +2,20 @@
 //! Nothing runs in the background: call [`FeagiAgent::next_event`] often.
 
 mod motors;
+mod ordered;
 mod sensors;
 mod state;
+pub use ordered::{MotorSnapshot, OrderedMotors};
 pub use sensors::{ValueShape, LONGEST_WAIT_FOR_TIME};
 
 pub use crate::feagi_agent_loop::agent_loop::{BurstReport, LostReason};
+use crate::feagi_agent_loop::agent_loop::SILENCE;
 use crate::feagi_io_units::coders::servo::DEFAULT_STEP;
 use crate::feagi_io_units::GivenName;
-use crate::feagi_agent_loop::description::{write_description, Description, DescriptionRecord, UnitDescription, WriteDescriptionError, MAX_DESCRIBED_REGISTRATION_BYTES};
 use crate::feagi_agent_loop::connection::{ConnectionError, Node, Registered, BRAIN_FRAME_CAPACITY};
+use crate::feagi_agent_loop::description::{
+    write_description, Description, DescriptionRecord, UnitDescription, WriteDescriptionError, MAX_DESCRIBED_REGISTRATION_BYTES,
+};
 use crate::feagi_agent_loop::frames::{FrameError, SENSOR_HEADER_BYTES};
 use crate::feagi_agent_loop::motor_gate::MotorGate;
 use crate::feagi_agent_loop::motor_units::{is_in_steps, moves};
@@ -24,7 +29,7 @@ use crate::basis::parallelism::block_on_thread;
 use crate::basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelReceiver;
 use crate::basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelReceiveError;
 use crate::feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfiguration;
-use crate::feagi_io_units::{AreaCoder, BooleanLayout, CoderError, CoderRule, Frames, Column, CorticalUnitSpawnRequest, GazeLayout, GazeState, Joint, JointScratch, MotorUnit, PictureLayout, PointerLayout, PointerState, PoseLayout, ServoLayout, ServoState, SlidersLayout, SlidersState, SpectrumColumn, SpectrumLayout, Unit, UnitCoder};
+use crate::feagi_io_units::{AreaCoder, BooleanLayout, CoderError, CoderRule, Frames, Column, CorticalUnitSpawnRequest, GazeLayout, GazeState, Joint, JointScratch, MidiLayout, MotorUnit, PictureLayout, PointerLayout, PointerState, PoseLayout, ServoLayout, ServoState, SlidersLayout, SlidersState, SpectrumColumn, SpectrumLayout, Unit, UnitCoder};
 use motors::{GridMotor, MotorArea, PercentageMotor, RotaryStop};
 use sensors::{SensorArea, SensorLayout};
 use state::AgentState;
@@ -48,8 +53,8 @@ pub enum AgentEvent {
     Burst(BurstReport),
     /// No bursts run, and the motor values won't change until they do. Given once
     Paused,
-    /// No motor values come any more. Given once, whatever happens next. Until `Connected` or the next `Burst`,
-    /// nobody controls the motors
+    /// No motor values come any more, until `Connected` or the next `Burst`. Given once for each reason. Without
+    /// [`FeagiAgent::stop_without_brain`] silence keeps the permission: rotary motors and servos stop, other values stay
     Lost(LostReason),
 }
 
@@ -61,6 +66,12 @@ pub enum FeagiAgentError {
     TooManyUnits,
     #[error("Unit {unit} is of a kind agents can't handle yet")]
     NotSupportedYet { unit: u8 },
+    #[error("Unit {unit} (counting from 0) can't give its values burst by burst. This works only for numbers, grids and MIDI that move nothing")]
+    NotOrdered { unit: u8 },
+    #[error("Unit {unit} (counting from 0) can't be used here, because this agent only shows what the brain gives. Use only poses and miscellaneous outputs here, and a normal agent for the others")]
+    NotForDisplay { unit: u8 },
+    #[error("An agent that only shows what the brain gives moves nothing, so it has no stop time to set")]
+    DisplayMovesNothing,
     #[error("The agent has no such sensor")]
     NoSuchSensor,
     #[error("This sensor can't take that kind of value. Send the kind it was made for: numbers, picture, sound, text or on/off.")]
@@ -69,6 +80,8 @@ pub enum FeagiAgentError {
     Value(CoderError),
     #[error("There is no rotary motor with this unit number that takes a speed. Check the unit number, and that the motor is set to take a speed, not to move in steps.")]
     NoSuchRotaryMotor,
+    #[error("The time the body may go on without its brain before it stops must be from 0.45 to {} seconds.", .longest_ms / 1000)]
+    StopTimeRefused { longest_ms: u32 },
     #[error("The time a rotary motor keeps its speed after the brain's last command must be from 0.2 to 2 seconds.")]
     RotaryStopTimeRefused,
 }
@@ -283,6 +296,18 @@ enum UnitState {
         state: SlidersState,
         scratch: Vec<Column>,
     },
+    /// The notes and controls of an instrument, decoded together
+    Midi {
+        areas: Vec<MotorArea>,
+        layout: MidiLayout,
+        /// The notes of all channels, one after the other
+        notes: Vec<f32>,
+        /// The controls of all channels, one after the other
+        controls: Vec<Option<f32>>,
+        /// The coder flags the channels it read
+        changed: Vec<bool>,
+        scratch: Vec<Column>,
+    },
 }
 
 impl UnitState {
@@ -307,6 +332,24 @@ impl UnitState {
                 .collect()
         };
         let scratch = vec![Column::default(); coder.scratch_columns()];
+        let sensor_area = |layout, size: &[u32; 3]| SensorArea {
+            layout,
+            size: *size,
+            channels: vec![Vec::new(); channels],
+            dates: vec![None; channels],
+            is_new: vec![false; channels],
+            spare: Vec::new(),
+            bytes: Vec::new(),
+            number: None,
+            is_changes: false,
+        };
+        let sensor = |areas| Self::Sensor {
+            kind: request.unit().definition().name,
+            name: None,
+            areas,
+            has_new: false,
+            was_set: false,
+        };
         match (request.unit(), coder) {
             (Unit::Sensor(_), UnitCoder::Areas(coders)) => {
                 let areas = coders
@@ -335,14 +378,22 @@ impl UnitState {
                         })
                     })
                     .collect::<Result<_, _>>()?;
-                Ok(Self::Sensor {
-                    kind: request.unit().definition().name,
-                    name: None,
-                    areas,
-                    has_new: false,
-                    was_set: false,
-                })
+                Ok(sensor(areas))
             }
+            (Unit::Sensor(_), UnitCoder::Midi(layout)) => {
+                let layouts = [SensorLayout::MidiNotes(layout), SensorLayout::MidiControls(layout)];
+                Ok(sensor(
+                    layouts.into_iter().zip(&sizes).map(|(layout, size)| sensor_area(layout, size)).collect(),
+                ))
+            }
+            (Unit::Motor(_), UnitCoder::Midi(layout)) => Ok(Self::Midi {
+                areas: motor_areas(),
+                layout,
+                notes: vec![0.0; layout.notes_total()],
+                controls: vec![None; layout.controls_total()],
+                changed: vec![false; channels],
+                scratch,
+            }),
             (Unit::Motor(motor), UnitCoder::Areas(coders)) if matches!(coders.get(0), Some(AreaCoder::Grid(_))) => {
                 let motors = coders
                     .iter()
@@ -468,7 +519,7 @@ impl UnitState {
     /// If it can move something, so that it needs the permission. On/off outputs, poses, servos, pointers and gazes always do
     fn is_movable(&self) -> bool {
         match self {
-            Self::Sensor { .. } | Self::Pictures { .. } | Self::Spectra { .. } | Self::Sliders { .. } => false,
+            Self::Sensor { .. } | Self::Pictures { .. } | Self::Spectra { .. } | Self::Sliders { .. } | Self::Midi { .. } => false,
             Self::Percentages { is_movable, .. } | Self::Grids { is_movable, .. } => *is_movable,
             Self::Switches { .. } | Self::Poses { .. } | Self::Servo { .. } | Self::Pointer { .. } | Self::Gaze { .. } => true,
         }
@@ -487,7 +538,8 @@ impl UnitState {
             | Self::Servo { areas, .. }
             | Self::Pointer { areas, .. }
             | Self::Gaze { areas, .. }
-            | Self::Sliders { areas, .. } => areas.get_mut(area).map(|area| &mut area.number),
+            | Self::Sliders { areas, .. }
+            | Self::Midi { areas, .. } => areas.get_mut(area).map(|area| &mut area.number),
         };
         if let Some(slot) = slot {
             *slot = Some(number);
@@ -497,8 +549,8 @@ impl UnitState {
 
 //endregion
 
-/// One event for two that the program didn't take in between: a loss or a pause goes before bursts, else the newest
-/// burst, with what only the older one said
+/// One event for two that the program didn't take in between: the newest loss, or a pause, goes before bursts, else the
+/// newest burst, with what only the older one said
 fn merge(older: Option<AgentEvent>, newer: AgentEvent) -> AgentEvent {
     match (older, newer) {
         (Some(AgentEvent::Burst(older)), AgentEvent::Burst(mut newer)) => {
@@ -506,8 +558,8 @@ fn merge(older: Option<AgentEvent>, newer: AgentEvent) -> AgentEvent {
             newer.refused = newer.refused.or(older.refused);
             AgentEvent::Burst(newer)
         }
-        (Some(older @ AgentEvent::Lost(_)), _) => older,
         (_, newer @ AgentEvent::Lost(_)) => newer,
+        (Some(older @ AgentEvent::Lost(_)), _) => older,
         (Some(older @ AgentEvent::Paused), _) => older,
         (_, newer) => newer,
     }
@@ -524,6 +576,8 @@ pub struct FeagiAgent {
     pending: Option<AgentEvent>,
     /// A body died, in a burst that was not given as it came with a pause: the next burst given says so
     death_unsaid: bool,
+    /// The same for a refusal
+    refused_unsaid: Option<(u32, FrameError)>,
     /// The frames that waited had filled their queue, so newer ones were dropped and the brain's time is behind
     stale_time: bool,
     /// When the newest sensor frame went
@@ -559,10 +613,30 @@ impl FeagiAgent {
             node: None,
             pending: None,
             death_unsaid: false,
+            refused_unsaid: None,
             stale_time: false,
             last_sent: None,
             description: Vec::new(),
         })
+    }
+
+    /// An agent that only shows poses and miscellaneous outputs, without permission to move. Never connect these values to
+    /// anything that moves or switches: for that use [`Self::new`] and [`Self::allow_motion`], which is always false here.
+    /// A pose stays until the brain gives another, see [`Self::changed_channels`]. An `agent_id` of a robot replaces the robot
+    pub fn display_only(
+        zenoh_config: ZenohConfiguration,
+        agent_id: impl Into<Option<FeagiAgentIdentifier>>,
+        units: &[CorticalUnitSpawnRequest],
+    ) -> Result<Self, FeagiAgentError> {
+        let is_shown = |request: &CorticalUnitSpawnRequest| {
+            matches!(request.unit(), Unit::Motor(MotorUnit::PoseEstimation | MotorUnit::MiscOutput))
+        };
+        if let Some(unit) = units.iter().position(|request| !is_shown(request)) {
+            return Err(FeagiAgentError::NotForDisplay { unit: u8::try_from(unit).map_err(|_| FeagiAgentError::TooManyUnits)? });
+        }
+        let mut agent = Self::new(zenoh_config, agent_id, units, SafeStop::LeftToController)?;
+        agent.state.show_only();
+        Ok(agent)
     }
 
     pub fn is_connected(&self) -> bool {
@@ -576,8 +650,8 @@ impl FeagiAgent {
 
     /// Asks for this many brain frames per second instead of one after every burst, from the next registration on. The brain
     /// refuses more than its burst rate.
-    /// A body that can move keeps [`Self::allow_motion`] with 5 a second or more on a brain of 10 bursts a second or
-    /// more. On a slower brain only a frame after every burst keeps it
+    /// With [`Self::stop_without_brain`], a body that can move keeps [`Self::allow_motion`] with 5 a second or more on a
+    /// brain of 10 bursts a second or more. On a slower brain only a frame after every burst keeps it
     pub fn set_motor_rate(&mut self, motor_rate_hz: Option<f32>) {
         self.state.link.set_motor_rate(motor_rate_hz);
     }
@@ -610,22 +684,42 @@ impl FeagiAgent {
         Ok(())
     }
 
-    /// Lets the brain move the body from now on. Until then, and again after every loss of the brain, a pause somebody
-    /// asked for, or a new connection, the motors that can move something give nothing. False, and nothing changes, while
-    /// no brain runs that gets what this agent sends: try again after the next burst
+    /// Call it once after every `Connected`, when it is safe to move: from then on the brain can move the body at any time, also
+    /// by itself after a pause or a gap. False while not registered.
+    /// With [`Self::stop_without_brain`] again after every loss or pause, and false until a fast enough brain gets what is sent
     pub fn allow_motion(&mut self) -> bool {
         self.read_waiting();
         let now = self.state.time(Instant::now());
-        self.state.motion.allow(now)
+        self.state.shown.is_none() && self.state.motion.allow(now)
     }
 
-    /// If the brain may move the body now
+    /// Stops the body once it is `after` without its brain (off by default, 0.5 s suggested, from 0.45 s to the lease).
+    /// Ends the permission to move. Needs 6 bursts a second or more up to 0.5 s, else 3 bursts or more within `after`
+    pub fn stop_without_brain(&mut self, after: Duration) -> Result<(), FeagiAgentError> {
+        if self.state.shown.is_some() {
+            return Err(FeagiAgentError::DisplayMovesNothing);
+        }
+        let longest = self.state.link.lease();
+        if !(SILENCE..=longest).contains(&after) {
+            let longest_ms = u32::try_from(longest.as_millis()).unwrap_or(u32::MAX);
+            return Err(FeagiAgentError::StopTimeRefused { longest_ms });
+        }
+        self.state.motion.stop_without_brain(after);
+        Ok(())
+    }
+
+    /// If the FEAGI refresh rate is too low for [`Self::stop_without_brain`], which is why [`Self::allow_motion`] is false
+    pub fn is_brain_too_slow(&self) -> bool {
+        self.state.motion.is_brain_too_slow()
+    }
+
+    /// If the brain may move the body now. It doesn't show a gap: see [`Self::is_connected`]
     pub fn may_move(&self) -> bool {
         self.state.may_move(Instant::now())
     }
 
     /// Waits for the next thing to happen, for about as long as `wait`. An attempt to connect can take some
-    /// seconds longer
+    /// seconds longer. A slow program waits in it, not in a sleep: commands that wait unread for 0.45 s are dropped
     pub fn next_event(&mut self, wait: Duration) -> AgentEvent {
         let end = Instant::now() + wait;
         loop {
@@ -747,20 +841,40 @@ impl FeagiAgent {
         }
     }
 
-    /// Adds an event to what waits to be given. A death is never lost on the way
+    /// Adds an event to what waits to be given. A pause loses no death and no refusal
     fn keep(&mut self, event: AgentEvent) {
         // What a lost brain commanded is stale, also when the same registration goes on after a silence
-        if matches!(event, AgentEvent::Lost(_)) {
+        let is_loss = matches!(event, AgentEvent::Lost(_));
+        if is_loss {
             self.state.units.iter_mut().for_each(UnitState::forget_commands);
         }
         let is_death = |event: &AgentEvent| matches!(event, AgentEvent::Burst(report) if report.is_dead);
         let has_death = self.pending.as_ref().is_some_and(is_death) || is_death(&event);
+        let refusal = |event: &AgentEvent| match event {
+            AgentEvent::Burst(report) => report.refused,
+            _ => None,
+        };
+        let (new_death, new_refusal) = (is_death(&event), refusal(&event));
+        let refused = new_refusal.or_else(|| self.pending.as_ref().and_then(refusal));
+        // FEAGI repeats a refusal for age by itself
+        let lasting = |refused: Option<(_, FrameError)>| refused.filter(|(_, error)| *error != FrameError::TooOld);
         let mut kept = merge(self.pending.take(), event);
         match &mut kept {
-            AgentEvent::Burst(report) => report.is_dead |= core::mem::take(&mut self.death_unsaid),
-            AgentEvent::Paused => self.death_unsaid |= has_death,
+            AgentEvent::Burst(report) => {
+                report.is_dead |= core::mem::take(&mut self.death_unsaid);
+                report.refused = report.refused.or(self.refused_unsaid.take());
+            }
+            AgentEvent::Paused => {
+                self.death_unsaid |= has_death;
+                self.refused_unsaid = lasting(refused).or(self.refused_unsaid);
+            }
+            // What comes after a loss that still waits is said with a later burst
+            AgentEvent::Lost(_) if !is_loss => {
+                self.death_unsaid |= new_death;
+                self.refused_unsaid = lasting(new_refusal).or(self.refused_unsaid);
+            }
             // What was before is of no use to the program any more
-            _ => self.death_unsaid = false,
+            _ => (self.death_unsaid, self.refused_unsaid) = (false, None),
         }
         self.pending = Some(kept);
     }
@@ -893,6 +1007,61 @@ mod tests {
         assert!(matches!(agent.pending.take(), Some(AgentEvent::Burst(report)) if report.is_dead));
         agent.keep(burst(false));
         assert!(matches!(agent.pending.take(), Some(AgentEvent::Burst(report)) if !report.is_dead));
+        // A death in a burst read after a loss that the program hasn't taken yet
+        agent.keep(AgentEvent::Lost(LostReason::Silence));
+        agent.keep(burst(true));
+        assert!(matches!(agent.pending.take(), Some(AgentEvent::Lost(_))));
+        agent.keep(burst(false));
+        assert!(matches!(agent.pending.take(), Some(AgentEvent::Burst(report)) if report.is_dead));
+    }
+
+    #[test]
+    fn a_pause_keeps_a_refusal_for_the_next_burst_and_a_loss_does_not() {
+        let mut network = ZenohConfigurationBuilder::new();
+        network.set_ws_client_target("127.0.0.1:1".parse().unwrap());
+        let network = network.build().unwrap();
+        let requests = [CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::MidiOutput))];
+        let mut agent = FeagiAgent::new(network, None::<FeagiAgentIdentifier>, &requests, SafeStop::LeftToController).unwrap();
+        let refused = Some((3, FrameError::WrongVersion));
+        let burst = |refused| {
+            AgentEvent::Burst(BurstReport {
+                burst: 1,
+                newest_sensor_frame: None,
+                refused,
+                is_dead: false,
+                burst_period_us: 10_000,
+            })
+        };
+        // The refusal before the pause, and after it in the same look
+        for (first, second) in [(burst(refused), AgentEvent::Paused), (AgentEvent::Paused, burst(refused))] {
+            agent.keep(first);
+            agent.keep(second);
+            assert!(matches!(agent.pending.take(), Some(AgentEvent::Paused)));
+            agent.keep(burst(None));
+            assert!(matches!(agent.pending.take(), Some(AgentEvent::Burst(report)) if report.refused == refused));
+        }
+        agent.keep(burst(Some((4, FrameError::TooOld))));
+        agent.keep(AgentEvent::Paused);
+        assert!(matches!(agent.pending.take(), Some(AgentEvent::Paused)));
+        agent.keep(burst(None));
+        assert!(matches!(agent.pending.take(), Some(AgentEvent::Burst(report)) if report.refused.is_none()));
+        agent.keep(burst(refused));
+        agent.keep(AgentEvent::Paused);
+        agent.keep(AgentEvent::Lost(LostReason::Silence));
+        assert!(matches!(agent.pending.take(), Some(AgentEvent::Lost(_))));
+        agent.keep(burst(None));
+        assert!(matches!(agent.pending.take(), Some(AgentEvent::Burst(report)) if report.refused.is_none()));
+        // A refusal of a burst read after a loss that the program hasn't taken yet
+        agent.keep(AgentEvent::Lost(LostReason::Silence));
+        agent.keep(burst(refused));
+        assert!(matches!(agent.pending.take(), Some(AgentEvent::Lost(_))));
+        agent.keep(burst(None));
+        assert!(matches!(agent.pending.take(), Some(AgentEvent::Burst(report)) if report.refused == refused));
+        agent.keep(AgentEvent::Lost(LostReason::Silence));
+        agent.keep(burst(Some((4, FrameError::TooOld))));
+        assert!(matches!(agent.pending.take(), Some(AgentEvent::Lost(_))));
+        agent.keep(burst(None));
+        assert!(matches!(agent.pending.take(), Some(AgentEvent::Burst(report)) if report.refused.is_none()));
     }
 
     /// [`FeagiAgent::next_event_async`] drops its wait for a frame when the sleep ends first
@@ -923,6 +1092,16 @@ mod tests {
             let sample = item.0.as_ref().expect("a sample");
             assert_eq!(sample.payload, [u8::from(sent_before_the_drop)]);
         }
+    }
+
+    /// A program that didn't look for a while still hears that it has to allow motion again
+    #[test]
+    fn the_end_of_a_registration_is_said_instead_of_the_silence_before_it() {
+        let lost = |reason| AgentEvent::Lost(reason);
+        let kept = merge(Some(lost(LostReason::Silence)), lost(LostReason::RegistrationEnded));
+        assert!(matches!(kept, AgentEvent::Lost(LostReason::RegistrationEnded)));
+        let kept = merge(Some(kept), AgentEvent::Paused);
+        assert!(matches!(kept, AgentEvent::Lost(LostReason::RegistrationEnded)));
     }
 
     #[test]
@@ -1062,10 +1241,10 @@ mod tests {
         assert!(matches!(UnitState::new(0, &narrow), Err(FeagiAgentError::NotSupportedYet { unit: 0 })));
     }
 
-    /// The areas of a unit share one list of the channels that fired. With a second area, the silent one would pass
-    /// for new, so a unit like that needs a list per area first
+    /// Areas read one by one share one list of the channels that fired. With a second area, the silent one would pass
+    /// for new, so a unit like that needs a list per area first. Servo and MIDI read their areas together
     #[test]
-    fn no_motor_the_agent_takes_has_a_second_area_besides_the_servo() {
+    fn no_motor_read_area_by_area_has_a_second_area() {
         for unit in MotorUnit::ALL {
             let request = CorticalUnitSpawnRequest::new(Unit::Motor(*unit));
             match UnitState::new(0, &request) {

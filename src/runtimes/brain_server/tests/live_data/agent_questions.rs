@@ -104,6 +104,32 @@ fn programs_see_which_agents_are_there_and_what_they_sent() {
     brain.stop();
 }
 
+/// FEAGI keeps its registration for a while, in case the link comes back
+#[test]
+fn an_agent_whose_link_broke_is_not_listed_until_it_is_back() {
+    let brain = Brain::start_with_genome(sensor_to_motor_genome(BURSTS_PER_SECOND));
+    let relay = Relay::start(brain.zenoh);
+    let nobody = agents_in_health(&brain);
+    let far = connection(relay.address, "sends", &[proximity()]).unwrap();
+    send_until_counted(&brain, &far, 1, 1);
+    let there = agents_in_health(&brain);
+    assert_eq!((ask(&brain, LIST), there.0), (json!(["sends"]), 1));
+
+    relay.cut();
+    let start = Instant::now();
+    wait_for(&brain, LIST, json!([]));
+    assert!(start.elapsed() < Duration::from_secs(5), "removed, and not only left out");
+    assert_eq!(ask(&brain, "/v1/agent/capabilities/all"), json!({}));
+    assert_eq!(ask(&brain, INPUT), json!({ "frame_stats": [] }));
+    wait_for_agents_in_health(&brain, nobody);
+
+    relay.mend();
+    wait_for(&brain, LIST, json!(["sends"]));
+    wait_for_agents_in_health(&brain, there);
+    far.close();
+    brain.stop();
+}
+
 #[test]
 fn programs_read_what_an_agent_registered_also_after_it_left() {
     let brain = Brain::start_with_genome(sensor_to_motor_genome(BURSTS_PER_SECOND));

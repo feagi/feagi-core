@@ -111,6 +111,26 @@ impl Body {
 
 #[test]
 fn a_wheel_stops_when_its_stimulation_ends() {
+    run(None);
+}
+
+#[test]
+fn a_wheel_with_a_stop_timer_stops_when_its_stimulation_ends() {
+    run(Some(Duration::from_millis(450)));
+}
+
+/// The first burst after a gap. With a stop timer the wheel gives nothing until motion is allowed again
+fn go_on(body: &mut Body, has_stop_timer: bool) {
+    if has_stop_timer {
+        assert_eq!(body.value(WHEEL), None);
+        allowed_burst(&mut body.agent);
+    } else {
+        next_burst(&mut body.agent);
+    }
+    assert_eq!(body.value(WHEEL), Some(0.0));
+}
+
+fn run(stop_timer: Option<Duration>) {
     let (zenoh, rest) = (free_address(), free_address());
     let muscle = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::Muscle))
         .with_channel_size(0, [1, 1, DEPTH])
@@ -119,7 +139,10 @@ fn a_wheel_stops_when_its_stimulation_ends() {
     let (builder, ids) = connected_builder(BURSTS_PER_SECOND, &units, &[]);
     let genome = GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite());
     let brain = start_brain_with_genome(zenoh, rest, genome);
-    let agent = FeagiAgent::new(network(zenoh), id("wheel"), &units, SafeStop::LeftToController).unwrap();
+    let mut agent = FeagiAgent::new(network(zenoh), id("wheel"), &units, SafeStop::LeftToController).unwrap();
+    if let Some(after) = stop_timer {
+        agent.stop_without_brain(after).expect("a stop time");
+    }
     let watcher = connection(zenoh, "watches", &units[..1]).unwrap();
     let ids = ids.iter().map(|id| id.to_base_64().to_string()).collect();
     let mut body = Body {
@@ -139,7 +162,7 @@ fn a_wheel_stops_when_its_stimulation_ends() {
     );
     assert_eq!(body.value(MUSCLE), Some(0.0), "control: a muscle goes slack");
 
-    // A pause takes the permission, and no old speed comes back with it
+    // No old speed comes back after a pause
     body.drive();
     body.post("/v1/burst_engine/control", &Control { action: "pause" });
     let start = Instant::now();
@@ -149,15 +172,12 @@ fn a_wheel_stops_when_its_stimulation_ends() {
     }
     assert_eq!(body.value(WHEEL), None);
     body.post("/v1/burst_engine/control", &Control { action: "resume" });
-    allowed_burst(&mut body.agent);
-    assert_eq!(body.value(WHEEL), Some(0.0));
+    go_on(&mut body, stop_timer.is_some());
 
     // The same after the program didn't look
     body.drive();
     std::thread::sleep(Duration::from_millis(1500));
-    assert_eq!(body.value(WHEEL), None);
-    allowed_burst(&mut body.agent);
-    assert_eq!(body.value(WHEEL), Some(0.0));
+    go_on(&mut body, stop_timer.is_some());
 
     body.watcher.close();
     body.agent.disconnect();

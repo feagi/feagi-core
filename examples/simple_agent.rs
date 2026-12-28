@@ -87,11 +87,11 @@ fn main() -> Result<(), ExampleError> {
                 }
             }
             AgentEvent::Paused => println!("The brain is paused"),
-            // `SafeStop::LeftToController`: the library only reports this. The controller of a real robot has to bring it to a
+            // `SafeStop::LeftToController`: the library only reports this. The controller of a real body has to bring it to a
             // safe state here
-            AgentEvent::Lost(_) => {
+            AgentEvent::Lost(reason) => {
                 just_lost = true;
-                println!("The connection to the brain is lost");
+                println!("Lost the brain: {reason:?}. No new commands come, the controller has to act");
             }
             // Once per burst, so this is the pace of the brain
             AgentEvent::Burst(report) => {

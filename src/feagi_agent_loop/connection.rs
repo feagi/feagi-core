@@ -152,6 +152,12 @@ impl Node {
         let _ = worker.stop().await;
     }
 
+    /// Takes brain frames from `frames` in place of the network's
+    #[cfg(test)]
+    pub(in crate::feagi_agent_loop) fn hear(&mut self, frames: ZenohReceiver<ZenohSample>) {
+        self.brain_frames = frames;
+    }
+
     /// Ends the worker and leaves the rest of the node, as when the session ends by itself
     #[cfg(test)]
     pub(in crate::feagi_agent_loop) fn end_worker(&mut self) {

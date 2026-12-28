@@ -1,11 +1,10 @@
-//! Whether the brain may move the body. It may only after a person or the program allowed it, and only while the brain
-//! keeps showing that it runs and that it gets what the agent sends. Every loss ends it for good: only [`Motion::allow`]
-//! gives it again. Without `std` and a heap, and it reads no clock: time is counted from a start that the caller picks
+//! Whether the brain may move the body: only once a person or the program allowed it, once per registration. With the
+//! stop timer it is also lost unless the brain keeps showing that it runs and gets what the agent sends
 //!
-//! Whether the body may move at a time is worked out from that time when asked, so a program that stands still runs out
-//! of the permission by itself
+//! No `std`, heap or clock: time is counted from a start the caller picks, so a program that stands still runs out too
 
-use crate::feagi_agent_loop::frames::is_newer;
+use crate::feagi_agent_loop::agent_loop::{silence_of, SLOW_BRAIN_US};
+use crate::feagi_agent_loop::frames::{is_newer, max_data_age_ms};
 use core::sync::atomic::{AtomicBool, Ordering};
 use core::time::Duration;
 
@@ -16,6 +15,8 @@ const SENT_REMEMBERED: usize = 16;
 /// Send times are remembered at least this far apart, so that they reach back far enough at any send rate. Further
 /// apart for a slow brain, whose used frames are older
 const BETWEEN_REMEMBERED: Duration = Duration::from_millis(50);
+/// Up to this stop time the slowest brain and the age limit of data are those of 6 bursts a second
+const SHORT_STOP_TIME: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone, Copy)]
 struct Pause {
@@ -27,6 +28,13 @@ struct Pause {
 
 #[derive(Debug)]
 pub struct Motion {
+    /// The stop timer, if the body turned it on: how long it may go on without its brain
+    stop_after: Option<Duration>,
+    registered: bool,
+    /// A person paused the brain. Only kept without a stop timer, as with one the permission ends
+    held: bool,
+    /// The brain is too slow for the stop time
+    too_slow: bool,
     allowed: bool,
     /// A look found the permission run out. It stays ended, also if a frame that came before is read later
     found_run_out: AtomicBool,
@@ -59,6 +67,10 @@ impl Motion {
     /// Not allowed, and no brain heard of
     pub const fn new() -> Self {
         Self {
+            stop_after: None,
+            registered: false,
+            held: false,
+            too_slow: false,
             allowed: false,
             found_run_out: AtomicBool::new(false),
             looked: None,
@@ -76,7 +88,81 @@ impl Motion {
 
     /// For a new connection, or without one
     pub fn reset(&mut self) {
-        *self = Self::new();
+        *self = Self { stop_after: self.stop_after, ..Self::new() };
+    }
+
+    /// For a registration that was accepted, after [`Self::reset`]
+    pub fn registered(&mut self) {
+        self.registered = true;
+    }
+
+    /// Turns the stop timer on: the permission ends `after` this long without the brain. It also ends now
+    pub fn stop_without_brain(&mut self, after: Duration) {
+        self.stop_after = Some(after);
+        self.held = false;
+        // What showed with another limit shows nothing
+        (self.runs_until, self.answers_until) = (None, None);
+        self.block();
+    }
+
+    pub fn has_stop_timer(&self) -> bool {
+        self.stop_after.is_some()
+    }
+
+    /// If the brain is too slow for the stop time, so that it isn't allowed to move the body
+    pub fn is_brain_too_slow(&self) -> bool {
+        self.too_slow
+    }
+
+    /// The time between bursts, as heard. A brain that became too slow for the stop time ends the permission
+    pub fn burst_period(&mut self, microseconds: u32) {
+        self.too_slow = self.stop_after.is_some_and(|after| {
+            if after <= SHORT_STOP_TIME {
+                microseconds > SLOW_BRAIN_US
+            } else {
+                Duration::from_micros(u64::from(microseconds)).saturating_mul(3) > after
+            }
+        });
+        self.allowed &= !self.too_slow;
+    }
+
+    /// How long without a burst until the brain counts as silent
+    pub fn silent_after(&self, microseconds_between_bursts: u32) -> Duration {
+        match self.stop_after {
+            Some(after) if !self.too_slow => after,
+            _ => silence_of(microseconds_between_bursts),
+        }
+    }
+
+    /// How long a sensor frame the brain got shows that the path to it holds, from when it was sent. A cut towards the
+    /// brain shows only here, so never longer than the silence rule
+    pub fn proof_limit(&self, microseconds_between_bursts: u32) -> Duration {
+        let age = Duration::from_millis(u64::from(max_data_age_ms(microseconds_between_bursts)));
+        match self.stop_after {
+            Some(after) if after > SHORT_STOP_TIME => after,
+            Some(after) => age.min(after),
+            None => age.min(silence_of(microseconds_between_bursts)),
+        }
+    }
+
+    /// Somebody paused the brain
+    pub fn pause(&mut self) {
+        match self.stop_after {
+            Some(_) => self.block(),
+            None => self.held = true,
+        }
+    }
+
+    /// The brain runs
+    pub fn resume(&mut self) {
+        self.held = false;
+    }
+
+    /// The brain fell silent
+    pub fn silent(&mut self) {
+        if self.stop_after.is_some() {
+            self.block();
+        }
     }
 
     /// Ends the permission
@@ -84,9 +170,15 @@ impl Motion {
         self.allowed = false;
     }
 
-    /// Lets the brain move the body from now on. False, and nothing changes, while no brain is there to do it
+    /// Lets the brain move the body from now on. False, and nothing changes, without a registration, and with a stop timer
+    /// while no brain that is fast enough is there to do it
     pub fn allow(&mut self, now: Duration) -> bool {
-        let is_there = self.is_proven(now);
+        if self.stop_after.is_none() {
+            self.allowed_anew |= self.registered && !self.allowed;
+            self.allowed |= self.registered;
+            return self.registered;
+        }
+        let is_there = self.is_proven(now) && !self.too_slow;
         let found = self.found_run_out.get_mut();
         // A permission that ran out stays ended, also before a look found it
         *found |= self.allowed && !is_there;
@@ -103,8 +195,12 @@ impl Motion {
         core::mem::take(&mut self.allowed_anew)
     }
 
-    /// Once false because the permission ran out, it stays false until [`Self::allow`]
+    /// Without a stop timer false only before [`Self::allow`] and while somebody paused the brain. With one, once false
+    /// because the permission ran out, it stays false until [`Self::allow`]
     pub fn may_move(&self, now: Duration) -> bool {
+        if self.stop_after.is_none() {
+            return self.allowed && !self.held;
+        }
         if self.allowed && !self.is_proven(now) {
             self.found_run_out.store(true, Ordering::Relaxed);
         }
@@ -114,7 +210,7 @@ impl Motion {
     /// What arrived is looked at. A program that didn't look for longer than `lasts`, which is how long a proof lasts,
     /// loses the permission, whatever waits to be read
     pub fn look(&mut self, now: Duration, lasts: Duration) {
-        self.allowed &= self.looked.is_none_or(|at| now.saturating_sub(at) <= lasts);
+        self.allowed &= self.stop_after.is_none() || self.looked.is_none_or(|at| now.saturating_sub(at) <= lasts);
         self.looked = Some(now);
     }
 
@@ -124,6 +220,9 @@ impl Motion {
 
     /// The permission that ran out stays ended, whatever comes now
     fn end_if_run_out(&mut self, now: Duration) {
+        if self.stop_after.is_none() {
+            return;
+        }
         self.allowed &= !*self.found_run_out.get_mut() && self.is_proven(now);
     }
 
@@ -207,9 +306,16 @@ mod tests {
         Duration::from_millis(milliseconds)
     }
 
+    /// With the stop timer at its shortest
+    fn timed() -> Motion {
+        let mut motion = Motion::new();
+        motion.stop_without_brain(ms(450));
+        motion
+    }
+
     #[test]
     fn only_allowing_gives_the_permission_and_running_out_ends_it() {
-        let mut motion = Motion::new();
+        let mut motion = timed();
         assert!(!motion.allow(ms(0)), "no brain yet");
         motion.sent(1, ms(0));
         motion.runs(ms(450), ms(10));
@@ -231,7 +337,7 @@ mod tests {
 
     /// Allowed, with what was sent at 0 used, and a pause in which FEAGI says that frame 2 arrived
     fn paused_at_200() -> Motion {
-        let mut motion = Motion::new();
+        let mut motion = timed();
         motion.sent(1, ms(0));
         motion.runs(ms(550), ms(100));
         motion.used(1, ms(400), ms(100));
@@ -291,7 +397,7 @@ mod tests {
     /// could move from `cut`, the time from which nothing reaches FEAGI, or if it ever stopped
     fn run(period: u64, motor_every: u64, phase: u64, pause: (u64, u64), cut: u64, late: u64) -> Option<u64> {
         let limit = ms(u64::from(crate::feagi_agent_loop::frames::max_data_age_ms(period as u32 * 1000)).min(450));
-        let (mut motion, mut received, mut used) = (Motion::new(), 0, 0);
+        let (mut motion, mut received, mut used) = (timed(), 0, 0);
         let (mut sent, mut since_resume, mut says, mut bursts) = (0, 0, 0, 0u32);
         let mut next_burst = period;
         let (from, to) = (pause.0, pause.0 + pause.1);
@@ -385,7 +491,7 @@ mod tests {
     /// At one burst a second, with a frame sent every 100 ms, what was used is a second old
     #[test]
     fn a_slow_brain_is_not_taken_for_a_lost_one() {
-        let mut motion = Motion::new();
+        let mut motion = timed();
         for step in 0..100u32 {
             let now = ms(u64::from(step) * 100);
             motion.sent(step, now);
@@ -400,7 +506,7 @@ mod tests {
 
     #[test]
     fn the_send_times_reach_back_and_wrap_with_the_numbers() {
-        let mut motion = Motion::new();
+        let mut motion = timed();
         for step in 0..100u32 {
             motion.sent(u32::MAX.wrapping_add(step), ms(u64::from(step) * 10));
         }

@@ -30,6 +30,8 @@ mod genome;
 mod lost_motor_values;
 #[path = "live_data/manual_stimulation.rs"]
 mod manual_stimulation;
+#[path = "live_data/midi.rs"]
+mod midi;
 #[path = "live_data/motor_limits.rs"]
 mod motor_limits;
 #[path = "live_data/motor_strengths.rs"]
@@ -40,6 +42,8 @@ mod new_units;
 mod old_data;
 #[path = "live_data/old_motor_values.rs"]
 mod old_motor_values;
+#[path = "live_data/ordered.rs"]
+mod ordered;
 #[path = "live_data/pictures.rs"]
 mod pictures;
 #[path = "live_data/sliders.rs"]
@@ -473,7 +477,7 @@ fn the_brain_can_stop_and_start() {
                 other => panic!("round {round}: {other:?} instead of the loss"),
             }
         };
-        assert!(matches!(lost, LostReason::BrainStopping | LostReason::Silence));
+        assert!(matches!(lost, LostReason::BrainStopping | LostReason::Silence | LostReason::RegistrationEnded));
         println!("round {round}: connected after {connected:.1?}, then lost because of {lost:?}");
     }
     agent.disconnect();

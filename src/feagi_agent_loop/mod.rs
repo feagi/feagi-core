@@ -6,6 +6,7 @@
 
 
 pub mod agent_loop;
+pub mod burst_count;
 pub mod description;
 pub mod frames;
 pub mod keys;

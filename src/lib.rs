@@ -261,7 +261,7 @@ pub mod interop {
 pub mod io_units {
     pub use crate::feagi_io_units::{
         AreaCoder, AreaCoding, BooleanLayout, CheckedUnit, CoderError, ColourSpace, Colours, Column, CorticalUnitSpawnRequest, Frames,
-        GazeCommands, GazeState, GridLayout, MotorUnit, PercentageLayout, PictureLayout, PictureShape, Placement, PoseSchema, RequestError, Segmentation,
+        GazeCommands, GazeState, GridLayout, MidiControl, MidiControls, MotorUnit, PercentageLayout, PictureLayout, PictureShape, Placement, PoseSchema, RequestError, Segmentation,
         SensorUnit, SinkFull, SlidersState, Unit, UnitArea, UnitAreaError, UnitCoder, ValueCount, Voxel,
     };
 }
@@ -276,7 +276,7 @@ pub mod migrator {
 #[cfg(feature = "zenoh")]
 pub mod pns {
     pub mod agent {
-        pub use crate::feagi_agent_loop::agent::{AgentEvent, BurstReport, FeagiAgent, FeagiAgentError, LostReason, NotConfirmed, ValueShape};
+        pub use crate::feagi_agent_loop::agent::{AgentEvent, BurstReport, FeagiAgent, FeagiAgentError, LostReason, MotorSnapshot, NotConfirmed, OrderedMotors, ValueShape};
         /// What the calls for sound and poses, and their errors, take and give
         pub use crate::feagi_io_units::{CoderError, Colours, Joint, SpectrumColumn, ValueCount};
     }

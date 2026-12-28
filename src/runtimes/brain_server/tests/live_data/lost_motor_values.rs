@@ -17,13 +17,16 @@ const DEPTH_OF_MOTOR: u32 = 9;
 
 /// An agent that wants 5 motor frames a second of a brain of 30 bursts a second gets those of bursts 1, 7, 13 and so on.
 /// Gives the motor value and if the body may move at each burst the agent heard of
-fn drive(motor: CorticalUnitSpawnRequest, fires: impl Fn(u32) -> Vec<(u32, [u32; 3])>, last: u32) -> Vec<(u32, bool, f32)> {
+fn drive(motor: CorticalUnitSpawnRequest, fires: impl Fn(u32) -> Vec<(u32, [u32; 3])>, last: u32, has_stop_timer: bool) -> Vec<(u32, bool, f32)> {
     let stand = Stand::start(4);
     let (address, units) = (stand.address, [proximity(), motor]);
     let asked = units;
     let (connected, is_connected) = mpsc::channel();
     let agent = std::thread::spawn(move || {
         let mut agent = FeagiAgent::new(network(address), id("misses"), &asked, SafeStop::LeftToController).unwrap();
+        if has_stop_timer {
+            agent.stop_without_brain(Duration::from_millis(450)).expect("a stop time");
+        }
         agent.set_motor_rate(Some(5.0));
         let (mut heard, start, mut value) = (Vec::<(u32, bool, f32)>::new(), Instant::now(), 0.0);
         while heard.last().is_none_or(|(burst, ..)| *burst < last) && start.elapsed() < LIMIT {
@@ -97,9 +100,16 @@ fn a_value_that_fired_in_a_burst_without_a_frame_still_arrives() {
         63 => vec![(1, [0, 0, DEPTH_OF_MOTOR - 1])],
         _ => Vec::new(),
     };
-    let heard = drive(motor, fires, 67);
-    assert_eq!(at(&heard, 61), (true, 1.0));
-    assert_eq!(at(&heard, 67), (true, -1.0), "what fired at burst 63 is lost");
+    // Both at the same time
+    std::thread::scope(|scope| {
+        for has_stop_timer in [false, true] {
+            scope.spawn(move || {
+                let heard = drive(motor, fires, 67, has_stop_timer);
+                assert_eq!(at(&heard, 61), (true, 1.0));
+                assert_eq!(at(&heard, 67), (true, -1.0), "what fired at burst 63 is lost");
+            });
+        }
+    });
 }
 
 /// The areas of the units below, by their numbers in the frames
@@ -258,11 +268,12 @@ fn nothing_from_before_a_pause_or_a_new_agent_is_repeated() {
     let other = register(&brain.stand, "another", &brain.units);
     assert_eq!(brain.burst(&[]), [], "another agent registered");
     other.close();
-    brain.stand.next_of_kind(UnitAreasQuestionKind::Release);
 
     brain.burst(&rotary);
     brain.answer(UnitAreasAnswerKind::AreasChanged);
     brain.stand.next_of_kind(UnitAreasQuestionKind::AreasChangedSeen);
+    brain.stand.next_of_kind(UnitAreasQuestionKind::Release);
+    // That of the other agent, which was still kept
     brain.stand.next_of_kind(UnitAreasQuestionKind::Release);
     brain.link = register(&brain.stand, "all of it", &brain.units);
     assert_eq!(brain.burst(&[]), [], "the areas changed");
@@ -274,6 +285,27 @@ fn nothing_from_before_a_pause_or_a_new_agent_is_repeated() {
         std::thread::sleep(Duration::from_millis(40));
     }
     assert_eq!(brain.burst(&[]), [], "what was held back");
+    brain.stop();
+}
+
+/// The burst loop said that it stood still for an edit, and FEAGI was paused before anybody read it
+#[test]
+fn a_standstill_from_before_a_pause_does_not_end_the_pause() {
+    let mut brain = Lockstep::new();
+    for round in 0..10 {
+        brain.burst(&[]);
+        brain.run(BurstLoopState::Paused, &[]);
+        brain.answer(UnitAreasAnswerKind::Held);
+        // Still computed when FEAGI was paused
+        brain.run(BurstLoopState::Running, &[(ROTARY, 0, 0)]);
+        std::thread::sleep(Duration::from_millis(50));
+        let mut states = Vec::new();
+        while let Some(state) = brain.link.read_next(|header, _| header.state).expect("open") {
+            states.push(state);
+        }
+        assert!(!states.contains(&crate::feagi_agent_loop::frames::BrainState::Running), "round {round}: {states:?}");
+        brain.answer(UnitAreasAnswerKind::Released);
+    }
     brain.stop();
 }
 
@@ -320,4 +352,22 @@ fn nothing_is_repeated_after_input_was_used_too_late() {
     assert_eq!(brain.burst(&[]), [], "made from old input, or kept before it was used");
     sensing.close();
     brain.stop();
+}
+
+/// A burst that was still computed when FEAGI was paused comes out after it said so
+#[test]
+fn a_burst_that_was_computed_as_feagi_was_paused_moves_nothing() {
+    let mut brain = Lockstep::new();
+    assert_eq!(brain.burst(&[(ROTARY, 0, 0)]), [(ROTARY as u16, 0)]);
+    brain.answer(UnitAreasAnswerKind::Held);
+    std::thread::sleep(Duration::from_millis(100));
+    brain.run(BurstLoopState::Running, &[(ROTARY, 0, 0)]);
+    // Short frames and a pause without motor values are left out by `read_next`
+    let (burst, start) = (brain.burst, Instant::now());
+    while start.elapsed() < Duration::from_millis(500) {
+        let moves = brain.link.read_next(|header, _| header.burst == burst && header.has_motor_values);
+        assert_ne!(moves.expect("open"), Some(true), "motor values of a burst after FEAGI said it is paused");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    brain.stand.stop();
 }
