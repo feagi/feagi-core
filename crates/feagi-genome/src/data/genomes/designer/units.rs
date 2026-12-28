@@ -77,7 +77,7 @@ impl<FIQ: FeagiIndexQuantization> From<GenomeConnectomeEditError<FIQ>> for Creat
 
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// Creates or resizes a unit's areas; existing ones keep name, place and settings. `memories` allows forgetting.
-    /// All is checked first, forgetting refused last; resizes done before a later failure stay.
+    /// All is checked first, forgetting refused last; resizes done before a later failure stay, new areas don't.
     pub(crate) async fn create_cortical_unit(
         &mut self,
         request: CorticalUnitSpawnRequest,
@@ -267,6 +267,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 break;
             }
             created.push(id);
+        }
+        // A delete that stops half way marks the engine damaged itself. One that is refused as a whole only leaves the areas
+        if inserted.is_err() && !created.is_empty() && !self.is_engine_damaged {
+            let _ = self.delete_cortical_areas(&created).await;
         }
         // A connectome that may be corrupted stays paused
         let resumed = self.resume_after_edit(edit_paused).await;

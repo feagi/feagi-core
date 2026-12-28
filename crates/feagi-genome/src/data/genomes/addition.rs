@@ -31,6 +31,7 @@ use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_connectome::connectome_basis::modulation::ModulatorKind;
 use feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
+use feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMCorticalPropertiesTag;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMEnum;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -89,6 +90,15 @@ pub(crate) struct AdditionReport {
     pub notices: Vec<String>,
     /// Names of the areas that are on a port list but were not added
     pub dropped_ports: Vec<String>,
+}
+
+/// False for a neuron model that would panic the neural engine at its first burst
+pub(crate) fn engine_can_run(properties: &NMEnum<NMCorticalPropertiesTag>) -> bool {
+    match properties {
+        NMEnum::ExclusivePower(quantized) => matches!(quantized, NMExclusivePowerQuantEnum::Float32(_)),
+        NMEnum::ExclusiveDeath(_) => false,
+        _ => true,
+    }
 }
 
 /// Why a block can't be added. All are found before anything changes
@@ -493,13 +503,7 @@ fn plan_areas<FIQ: FeagiIndexQuantization>(
             continue;
         }
 
-        let properties = area.neurogenesis.copy_editable_cortical_properties();
-        let is_runnable = match properties {
-            NMEnum::ExclusivePower(quantized) => matches!(quantized, NMExclusivePowerQuantEnum::Float32(_)),
-            NMEnum::ExclusiveDeath(_) => false,
-            _ => true,
-        };
-        if !is_runnable {
+        if !engine_can_run(&area.neurogenesis.copy_editable_cortical_properties()) {
             return Err(AdditionError::AreaNotRunnable(area.metadata.name.clone()));
         }
         let id = if CSTProcessingInterconnect::owns_cortical_identifier(block_id) {

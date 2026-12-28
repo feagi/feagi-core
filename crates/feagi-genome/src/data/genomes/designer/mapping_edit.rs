@@ -872,12 +872,24 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         // Then the old ones go. They were all asked about, so only a damaged connectome fails
         let mut removed = self.remove_axon_bundles_of(&pairs, &old_bundles).await;
         if removed.is_ok() {
+            let new_bundles: Vec<_> = added.iter().flat_map(|(_, entries)| entries).map(|(_, bundle, _)| *bundle).collect();
             for (pair, entries) in added {
                 self.forget_mapping(&pair);
                 self.remember_mapping(pair, entries);
             }
-            if has_modulators {
+            if has_modulators && !old_bundles.is_empty() {
                 removed = self.restore_modulators().await;
+            } else if has_modulators {
+                removed = self.send_modulators().await;
+                if removed.is_err() {
+                    // Nothing old is gone, and the new connections have no list yet, so they go again
+                    for pair in &pairs {
+                        self.forget_mapping(pair);
+                    }
+                    if self.remove_axon_bundles(new_bundles).await.is_err() {
+                        self.is_engine_damaged = true;
+                    }
+                }
             }
         }
         let resumed = self.resume_after_edit(edit_paused).await;

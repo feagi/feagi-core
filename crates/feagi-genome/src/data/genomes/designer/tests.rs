@@ -99,6 +99,15 @@ enum Fate {
     RefuseResetAfter(u8),
     /// Fails the step that reads areas out, without saying that it is corrupted
     RefuseReadOut,
+    /// Refuses any step that changes the connectome as if the memory limit was reached, once this many have gone through
+    RefuseStepAfter(u8),
+    /// Answers any step that changes the connectome with an unknown failure, once this many have gone through
+    FailStepAfter(u8),
+    /// Refuses every step that replaces the modulators
+    RefuseEveryModulators,
+    /// Refuses the second area that is added, and then the removal of the first
+    RefuseSecondAreaAndRemoval,
+    RefuseSecondArea,
 }
 
 struct CountingEngineParameters {
@@ -255,6 +264,30 @@ impl BurstEngine<F, ()> for CountingEngine {
                     needed_bytes: 2,
                     most_bytes: 1,
                 }));
+            }
+            (Some(Fate::RefuseStepAfter(left)), ConnectomeEditEnum::EditConnectomeStep(_)) => {
+                if left == 0 {
+                    self.pending_fate = None;
+                    return Err(EditError::ConnectomeReshapingError(ConnectomeReshapeError::WouldExceedMemory { needed_bytes: 2, most_bytes: 1 }));
+                }
+                self.pending_fate = Some(Fate::RefuseStepAfter(left - 1));
+            }
+            (Some(Fate::FailStepAfter(left)), ConnectomeEditEnum::EditConnectomeStep(_)) => {
+                if left == 0 {
+                    self.pending_fate = None;
+                    return Err(EditError::ConnectomeReshapingError(ConnectomeReshapeError::UnknownFailure));
+                }
+                self.pending_fate = Some(Fate::FailStepAfter(left - 1));
+            }
+            (Some(Fate::RefuseEveryModulators), ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::ModulationReplace(_))) => {
+                return Err(EditError::ConnectomeReshapingError(ConnectomeReshapeError::WouldExceedMemory { needed_bytes: 2, most_bytes: 1 }));
+            }
+            (Some(Fate::RefuseSecondAreaAndRemoval), ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::CorticalAreaAdd(_))) => {
+                self.pending_fate = Some(Fate::RefuseSecondArea);
+            }
+            (Some(Fate::RefuseSecondArea), ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::CorticalAreaAdd(_))) => {
+                self.pending_fate = Some(Fate::RefuseRemoval);
+                return Err(EditError::ConnectomeReshapingError(ConnectomeReshapeError::WouldExceedMemory { needed_bytes: 2, most_bytes: 1 }));
             }
             _ => {}
         }
@@ -2870,6 +2903,7 @@ mod board;
 mod ports;
 mod add_block;
 mod missing_units;
+mod failed_change;
 
 //region Learned Forms
 

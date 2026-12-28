@@ -63,6 +63,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             learned_mappings,
             modulators,
             modulator_places: _,
+            sent_modulation: _,
             is_engine_damaged: _,
             areas_used_by_agents: _,
             learned_counts: _,

@@ -16,6 +16,8 @@ use feagi_basis::feagi_id::feagi_id::FeagiID;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_connectome::connectome_basis::modulation::{ModulatorIndex, ModulatorKind, ModulatorListIndex, ModulatorSettings};
+use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
+use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
@@ -67,6 +69,46 @@ impl LeftOut<'_> {
                 .iter()
                 .any(|mapping| mapping.source == *source && mapping.destination == *destination),
         }
+    }
+}
+
+/// A modulator as it was sent: its settings and the area that drives it
+type SentModulator<FIQ> = (ModulatorSettings, Option<EngineCorticalIndex<<FIQ as FeagiIndexQuantization>::CorticalAreaIndexCountQuant>>);
+
+/// The modulators and lists of one send, by what they are on in the connectome
+pub(super) struct SentModulation<FIQ: FeagiIndexQuantization> {
+    modulators: HashMap<ModulatorID, SentModulator<FIQ>>,
+    areas: HashMap<EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, Vec<ModulatorID>>,
+    mappings: HashMap<EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>, Vec<ModulatorID>>,
+    #[allow(clippy::type_complexity)]
+    learned: HashMap<(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>, EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>), Vec<ModulatorID>>,
+}
+
+impl<FIQ: FeagiIndexQuantization> Default for SentModulation<FIQ> {
+    fn default() -> Self {
+        Self { modulators: HashMap::new(), areas: HashMap::new(), mappings: HashMap::new(), learned: HashMap::new() }
+    }
+}
+
+impl<FIQ: FeagiIndexQuantization> SentModulation<FIQ> {
+    /// `ids` are in the order of the step
+    fn of(ids: &[ModulatorID], step: &ConnectomeReshapeStepModulationReplace<FIQ>) -> Self {
+        let list_of = |list: ModulatorListIndex<_>| step.lists[list.quant_to_usize() - 1].iter().map(|place| ids[place.quant_to_usize()]).collect();
+        let axon_list_of = |list: ModulatorListIndex<_>| step.lists[list.quant_to_usize() - 1].iter().map(|place| ids[place.quant_to_usize()]).collect();
+        Self {
+            modulators: ids.iter().zip(&step.modulators).map(|(id, placement)| (*id, (placement.settings, placement.driver))).collect(),
+            areas: step.areas.iter().map(|(area, list)| (*area, list_of(*list))).collect(),
+            mappings: step.mappings.iter().map(|(bundle, list)| (*bundle, axon_list_of(*list))).collect(),
+            learned: step.learned_mappings.iter().map(|learned| ((learned.source, learned.destination), axon_list_of(learned.list))).collect(),
+        }
+    }
+
+    /// Whether a connectome that has this acts as one that has `wanted`. A modulator no longer wanted is on no list, so it acts on nothing
+    fn holds(&self, wanted: &Self) -> bool {
+        self.areas == wanted.areas
+            && self.mappings == wanted.mappings
+            && self.learned == wanted.learned
+            && wanted.modulators.iter().all(|(id, modulator)| self.modulators.get(id) == Some(modulator))
     }
 }
 
@@ -531,14 +573,34 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             })
     }
 
-    /// Sends all modulators again after an edit that some were left out for. If that fails, the connectome may never burst again: without its
-    /// list a connection passes everything on, also what a gate holds back
+    /// Sends all modulators again after an edit that some were left out for. A refusal is no damage if the connectome already acts as with
+    /// all of them. Else it may never burst again: without its list a connection passes everything on, also what a gate holds back
     pub(super) async fn restore_modulators(&mut self) -> Result<(), GenomeConnectomeEditError<FIQ>> {
-        let sent = self.send_modulators().await;
-        if sent.is_err() {
-            self.is_engine_damaged = true;
+        let Err(error) = self.send_modulators().await else {
+            return Ok(());
+        };
+        let is_refusal = matches!(&error, GenomeConnectomeEditError::Edit(refusal) if !refusal.is_connectome_corrupted());
+        if is_refusal && !self.is_engine_damaged && self.sent_holds_all() {
+            return Ok(());
         }
-        sent
+        self.is_engine_damaged = true;
+        Err(error)
+    }
+
+    /// Whether what was last sent acts as all modulators of the genome would now
+    fn sent_holds_all(&self) -> bool {
+        let (ids, places) = self.modulator_order();
+        self.modulation_step(&ids, &places, LeftOut::Nothing)
+            .is_ok_and(|step| self.sent_modulation.holds(&SentModulation::of(&ids, &step)))
+    }
+
+    /// The modulators in the order they are sent, and the place of each
+    fn modulator_order(&self) -> (Vec<ModulatorID>, HashMap<ModulatorID, usize>) {
+        // The order does not matter for what they do, so any that is the same at every start will do
+        let mut ids: Vec<ModulatorID> = self.modulators.keys().copied().collect();
+        ids.sort_by_key(|id| id.into_id_bytes());
+        let places = ids.iter().enumerate().map(|(place, id)| (*id, place)).collect();
+        (ids, places)
     }
 
     /// Sends all modulators and their lists; a running effect goes on if its driver is unchanged.
@@ -548,16 +610,15 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     pub(super) async fn send_modulators_without(&mut self, left_out: LeftOut<'_>) -> Result<(), GenomeConnectomeEditError<FIQ>> {
-        // The order does not matter for what they do, so any that is the same at every start will do
-        let mut ids: Vec<ModulatorID> = self.modulators.keys().copied().collect();
-        ids.sort_by_key(|id| id.into_id_bytes());
-        let places: HashMap<ModulatorID, usize> = ids.iter().enumerate().map(|(place, id)| (*id, place)).collect();
+        let (ids, places) = self.modulator_order();
         let step = self.modulation_step(&ids, &places, left_out)?;
+        let sent = SentModulation::of(&ids, &step);
         match self.request_edit(step.into()).await? {
             ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::ModulationReplace(_)) => {}
             _ => return Err(FeagiRequestResponseError::UnexpectedResponse.into()),
         }
         self.modulator_places = places;
+        self.sent_modulation = sent;
         Ok(())
     }
 

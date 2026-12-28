@@ -98,9 +98,9 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             made.push(id);
         }
         if let Err(NotMade::Failed { unit, area, .. }) = outcome {
-            if !made.is_empty() && !self.is_engine_damaged && self.delete_cortical_areas(&made).await.is_err() {
-                self.is_engine_damaged = true;
-                // What matters now is not why an area was refused, but that some stayed
+            // A delete that stops half way marks the engine damaged itself. One that is refused as a whole only leaves the areas
+            if !made.is_empty() && !self.is_engine_damaged && self.delete_cortical_areas(&made).await.is_err() && self.is_engine_damaged {
+                // What matters now is not why an area was refused, but that the engine is damaged
                 outcome = Err(failed(unit, area, CreationFailure::EngineDamaged));
             }
         }
