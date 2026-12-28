@@ -126,6 +126,16 @@ fn all_pages(address: SocketAddr, areas: &str, since: u64, bursts: u64) -> (Fram
     }
 }
 
+/// The bursts of an area in a reply, each with how many neurons fired in it
+fn frames_in(reply: &Value, area: &str) -> Vec<(u64, usize)> {
+    reply["areas"][area]["frames"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|frame| (frame["burst"].as_u64().unwrap(), frame["voxels"].as_array().unwrap().len()))
+        .collect()
+}
+
 #[test]
 fn fire_history_and_neuron_state_are_read_over_http_while_bursts_run() {
     let frequency = TargetFrequency::new_from_frequency(1000.0).unwrap();
@@ -191,42 +201,67 @@ fn fire_history_and_neuron_state_are_read_over_http_while_bursts_run() {
     let cortical_idx = subscribed["areas"][&id]["cortical_idx"].as_u64().unwrap();
     // Twenty bursts have to pass while the record runs, however long the engine takes for them
     let first = subscribed["current_burst"].as_u64().unwrap();
+    let waiting = Instant::now();
     while get(address, &format!("/v1/burst_engine/fire_history?areas={areas}&bursts=20"))["current_burst"]
         .as_u64()
         .unwrap()
         < first + 25
     {
-        assert!(start.elapsed() < Duration::from_secs(60), "the bursts did not go on");
+        assert!(waiting.elapsed() < Duration::from_secs(60), "the bursts did not go on");
         std::thread::sleep(Duration::from_millis(5));
     }
 
     // While bursts run, a burst may drop out of a reply, but one that is in it is never shown as silent. The 1,600 neurons fire in every
-    // other burst, so two silent ones in a row are a fault. `since` near the oldest burst of the record makes it lose frames while it is read
-    let mut with_since = 0;
+    // other burst, so two silent ones in a row are a fault. `since` near the oldest burst of the record makes it lose frames while it is read.
+    // Each reply is judged by itself, however many bursts the computer lets pass. With `since`, its `current_burst` is read before the engine
+    // copies the record, so the copy is from then or later, and no later than the burst a following request answers
     for round in 0..40 {
         let now = get(address, &format!("/v1/burst_engine/fire_history?areas={areas}&bursts=20"))["current_burst"]
             .as_u64()
             .unwrap();
-        let since = if round % 5 == 4 {
-            String::new()
-        } else {
-            format!("&since={}", now - 19 + round % 5)
-        };
+        let wanted = (round % 5 != 4).then(|| now - 19 + round % 5);
+        let since = wanted.map_or_else(String::new, |wanted| format!("&since={wanted}"));
         let reply = get(address, &format!("/v1/burst_engine/fire_history?areas={areas}&bursts=20{since}"));
         for frame in reply["areas"][POWER]["frames"].as_array().unwrap() {
             assert_eq!(frame["voxels"], json!([[0, 0, 0]]), "burst {}", frame["burst"]);
         }
-        let driven: Vec<(u64, usize)> = reply["areas"][&id]["frames"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|frame| (frame["burst"].as_u64().unwrap(), frame["voxels"].as_array().unwrap().len()))
-            .collect();
-        // The newest burst is always there. With `since`, all that was wanted can be gone by the time of a slow request
-        if since.is_empty() {
-            assert!(!driven.is_empty(), "round {round}: no frames");
-        } else {
-            with_since += u32::from(!driven.is_empty());
+        let driven = frames_in(&reply, &id);
+        let at = reply["current_burst"].as_u64().unwrap();
+        assert!(
+            driven.windows(2).all(|pair| pair[1].0 == pair[0].0 + 1),
+            "round {round}: bursts are missing inside: {driven:?}"
+        );
+        match wanted {
+            // Read and copied at one moment, so the newest burst is always there
+            None => {
+                assert_eq!(driven.last().map(|frame| frame.0), Some(at), "round {round}: {driven:?}");
+                assert!(driven[0].0 + 19 >= at, "round {round}: {driven:?}");
+            }
+            Some(wanted) => {
+                // A burst later than every moment the copy may be from
+                let after = get(address, &format!("/v1/burst_engine/fire_history?areas={areas}&bursts=1"))["current_burst"]
+                    .as_u64()
+                    .unwrap();
+                let last = at.min(wanted + 19);
+                // The record holds the 20 bursts up to the copy. All of the wanted ones may be gone only if the oldest it may hold is past them
+                let gone_at_the_latest = wanted.max(after - 19);
+                let gone_at_the_earliest = wanted.max(at - 19);
+                let what = format!("round {round}: since {wanted}, reply at {at}, next at {after}: {driven:?}");
+                if gone_at_the_latest <= last {
+                    assert!(!driven.is_empty(), "no frames: {what}");
+                }
+                if gone_at_the_earliest > last {
+                    assert!(driven.is_empty(), "frames that the record no longer holds: {what}");
+                }
+                if let (Some(first), Some(newest)) = (driven.first(), driven.last()) {
+                    // The reply starts with the oldest wanted burst the record held at the copy
+                    assert!(
+                        first.0 >= gone_at_the_earliest && first.0 <= gone_at_the_latest && newest.0 <= last,
+                        "{what}"
+                    );
+                    assert!(reply["truncated"] == json!(true) || newest.0 == last, "it ends early: {what}");
+                }
+            }
         }
         for pair in driven.windows(2) {
             assert!(
@@ -237,8 +272,6 @@ fn fire_history_and_neuron_state_are_read_over_http_while_bursts_run() {
             );
         }
     }
-
-    assert!(with_since >= 16, "frames in only {with_since} of 32 requests with `since`");
 
     // Power fires every burst, and with it all 1,600 neurons it drives. The bursts stop, so the pages read the same ones
     let (status, paused) = call(address, "POST", "/v1/burst_engine/control", Some(&json!({"action": "pause"})));
@@ -274,6 +307,45 @@ fn fire_history_and_neuron_state_are_read_over_http_while_bursts_run() {
             .map(|(place, burst)| (burst, if place % 2 == phase { 1600 } else { 0 }))
             .collect::<Vec<_>>()
     );
+    // What `since` near and before the oldest burst of the record shows, with no time in it, as the bursts stand still. The record holds
+    // `current - 19..=current`
+    for wanted in [current - 30, current - 19, current - 18, current - 17, current - 16, current - 15] {
+        let (first, last) = (wanted.max(current - 19), current.min(wanted + 19));
+        // Each area by itself: the 1,600 fill a reply, which would leave no room for another area
+        for area in [POWER, id.as_str()] {
+            let reply = get(
+                address,
+                &format!("/v1/burst_engine/fire_history?areas={}&bursts=20&since={wanted}", encoded(area)),
+            );
+            assert_eq!(reply["current_burst"], json!(current), "{reply}");
+            let got = frames_in(&reply, area);
+            assert_eq!(got.first().map(|frame| frame.0), Some(first), "since {wanted}: {got:?}");
+            assert!(got.windows(2).all(|pair| pair[1].0 == pair[0].0 + 1), "since {wanted}: {got:?}");
+            assert!(got.last().unwrap().0 <= last, "since {wanted}: {got:?}");
+            if area == POWER {
+                // Its one neuron fires in every burst, and all of them fit
+                assert_eq!(got, (first..=last).map(|burst| (burst, 1)).collect::<Vec<_>>(), "since {wanted}");
+                assert_eq!(reply["truncated"], json!(false), "since {wanted}: {reply}");
+            } else {
+                assert!(
+                    reply["truncated"] == json!(true) || got.last().unwrap().0 == last,
+                    "since {wanted} ends early: {got:?}"
+                );
+                // Fired and silent as the pages gave them. A large burst may go on in the next page
+                for (burst, fired) in got {
+                    let whole = frames_of(area).into_iter().find(|frame| frame.0 == burst).unwrap().1;
+                    assert_eq!(fired > 0, whole > 0, "since {wanted}, burst {burst}");
+                }
+            }
+        }
+    }
+    // All that was wanted is gone
+    let gone = get(
+        address,
+        &format!("/v1/burst_engine/fire_history?areas={areas}&bursts=20&since={}", current - 60),
+    );
+    assert!(frames_in(&gone, POWER).is_empty() && frames_in(&gone, &id).is_empty(), "{gone}");
+
     // Without `since`, the newest that fit
     let power = get(address, &format!("/v1/burst_engine/fire_history?areas={}&bursts=20", encoded(POWER)));
     let bursts: Vec<u64> = power["areas"][POWER]["frames"]
