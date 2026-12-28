@@ -192,7 +192,7 @@ members = ["crates/feagi-macro-components", "crates/feagi-basis/feagi-basis-proc
 
 
 [workspace.package]
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 rust-version = "1.99"
 authors = ["Neuraville Inc. <feagi@neuraville.com>"]

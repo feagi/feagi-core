@@ -975,7 +975,7 @@ dependencies = [
 
 [[package]]
 name = "feagi"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "ahash",
  "base64 0.23.1",
@@ -1014,7 +1014,7 @@ dependencies = [
 
 [[package]]
 name = "feagi-basis-proc-common"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "feagi-macro-components",
  "heck",
@@ -1035,7 +1035,7 @@ dependencies = [
 
 [[package]]
 name = "feagi-dataset-contracts"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -1065,7 +1065,7 @@ dependencies = [
 
 [[package]]
 name = "feagi-macro-components"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "heck",
  "indexmap 2.14.2",
@@ -1119,12 +1119,12 @@ dependencies = [
 
 [[package]]
 name = "feagi-trainer"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64 0.23.1",
  "distrs",
  "feagi",
- "feagi-dataset-contracts 0.1.1",
+ "feagi-dataset-contracts 0.1.2",
  "flate2",
  "heapless 0.9.3",
  "image",
