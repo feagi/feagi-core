@@ -233,6 +233,8 @@ pub enum UnitAreasError {
     ChangedInPart,
     #[error("The brain is paused after an earlier failure and can't be changed. Load the brain again, or restart FEAGI")]
     StaysPaused,
+    #[error("A program with this agent's UUID is already connected")]
+    AgentElsewhere,
     #[error("No group is free for another unit {unit}. Delete areas of this kind that you don't need")]
     NoFreeGroup { unit: u8 },
     #[error("There is no room for this change: {reason}. Ask for smaller sizes or fewer units. Nothing was changed")]
@@ -324,8 +326,6 @@ pub type UnitAreasAsker<FIQ> = FeagiRequesterAlloc<UnitAreasQuestion, UnitAreasA
 pub struct UnitAreasResponder<FIQ: FeagiIndexQuantization> {
     questions: Receiver<UnitAreasQuestion>,
     answers: Transmitter<UnitAreasAnswer<FIQ>>,
-    /// The agent of each question whose areas are noted as used
-    owners: HashMap<u32, AgentUuidBytes>,
     /// One more that asks, and gets each answer in reply to its question
     asker: Option<FeagiResponderAlloc<UnitAreasQuestion, UnitAreasAnswer<FIQ>>>,
     /// A hold or release that had no room yet
@@ -349,7 +349,6 @@ pub fn create_unit_areas_channels<FIQ: FeagiIndexQuantization>() -> (UnitAreasRe
         UnitAreasResponder {
             questions: questions_receiver,
             answers,
-            owners: HashMap::new(),
             asker: None,
             untold_hold: Cell::new(None),
         },
@@ -373,7 +372,7 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
         let question = core::mem::take(&mut *received);
         drop(received);
         let mut answer = UnitAreasAnswer::new_for_recycler();
-        self.answer(genome, &question, &mut answer).await;
+        self.answer(genome, &question, &mut answer, false).await;
         if question.kind == UnitAreasQuestionKind::Find {
             // If it doesn't fit, whoever asked gave up on several answers already, and releases the areas when it gives up on this one
             let _ = self.answers.try_send(answer);
@@ -387,7 +386,7 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
         let answered = asker.try_process_next_in_place(async |question: &mut UnitAreasQuestion, answer: &mut UnitAreasAnswer<FIQ>| {
             // The slot may hold the answer to an earlier question
             answer.recycle_self();
-            self.answer(genome, question, answer).await;
+            self.answer(genome, question, answer, true).await;
         });
         let answered = answered.await.is_ok();
         self.asker = Some(asker);
@@ -395,10 +394,9 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
     }
 
     /// Fills in `answer`, which is empty. A `Release` has nothing to say
-    async fn answer(&mut self, genome: &mut GenomeDesigner<FIQ>, question: &UnitAreasQuestion, answer: &mut UnitAreasAnswer<FIQ>) {
+    async fn answer(&mut self, genome: &mut GenomeDesigner<FIQ>, question: &UnitAreasQuestion, answer: &mut UnitAreasAnswer<FIQ>, is_over_rest: bool) {
         if question.kind == UnitAreasQuestionKind::Release {
             genome.release_areas_used_by_agent(question.number);
-            self.owners.remove(&question.number);
             return;
         }
         if question.kind == UnitAreasQuestionKind::AreasChangedSeen {
@@ -410,7 +408,16 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
         let mut made = Vec::new();
         let mut units = question.units.clone();
         if let Some(agent) = &question.agent {
-            let changes = agent.changes.as_ref().filter(|changes| !self.is_connected_besides(agent.uuid, &changes.ending));
+            let mut changes = agent.changes.as_ref();
+            if changes.is_some_and(|changes| genome.has_session_besides(&agent.uuid, &changes.ending)) {
+                // Over REST nothing changes for an agent that is connected. A registration of its own is not connected
+                // twice, so it asks again
+                if !is_over_rest {
+                    answer.refused = Some(UnitAreasError::AgentElsewhere);
+                    return;
+                }
+                changes = None;
+            }
             if let Some(changes) = changes {
                 match self.change(genome, question, agent, changes, answer).await {
                     Ok(Some(done)) => made = done.made,
@@ -430,7 +437,7 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
                 }
             }
         }
-        let looked = find_unit_areas(genome, &units, &mut answer.size_conflicts);
+        let looked = find_unit_areas(genome, &units, question.agent.as_ref().map(|agent| agent.uuid), &mut answer.size_conflicts);
         let found = looked
             .and_then(|(areas, ids)| Ok((areas, ids, find_stimulated_areas(genome, &question.stimulated_areas)?)));
         match found {
@@ -438,7 +445,7 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
                 // `ids` is in the order of `areas` here
                 answer.created = (0u8..).zip(ids.iter().copied()).filter(|(_, id)| made.contains(id)).collect();
                 if let Some(agent) = &question.agent {
-                    self.owners.insert(question.number, agent.uuid);
+                    genome.note_owner_session(question.number, agent.uuid);
                 }
                 answer.groups = units.iter().map(|unit| unit.group()).collect();
                 ids.extend(stimulated_ids);
@@ -480,11 +487,6 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
             UnitAreasQuestionKind::Release => LookWithoutBrain::Answered,
             UnitAreasQuestionKind::AreasChangedSeen => LookWithoutBrain::AreasChangedSeen,
         }
-    }
-
-    /// If a session of this agent that does not end with the question uses areas
-    fn is_connected_besides(&self, uuid: AgentUuidBytes, ending: &[u32]) -> bool {
-        self.owners.iter().any(|(number, owner)| *owner == uuid && !ending.contains(number))
     }
 
     /// Makes the areas of the agent those it asks for. None if areas would change and whoever asks is not ready
@@ -650,6 +652,7 @@ fn refusal<FIQ: FeagiIndexQuantization>(
 fn find_unit_areas<FIQ: FeagiIndexQuantization>(
     genome: &GenomeDesigner<FIQ>,
     units: &[CorticalUnitSpawnRequest],
+    agent: Option<AgentUuidBytes>,
     size_conflicts: &mut Vec<SizeConflict>,
 ) -> Result<(Vec<FoundUnitArea<FIQ>>, Vec<CorticalIdentifier>), UnitAreasError> {
     let mut found = Vec::new();
@@ -677,6 +680,10 @@ fn find_unit_areas<FIQ: FeagiIndexQuantization>(
                 continue;
             };
             let unit_area = container.get_unit_area().expect("was just compared");
+            // Never another agent's, also when nothing may be changed
+            if genome.owner_of(cortical_id).is_some_and(|owner| Some(owner) != agent) {
+                return Err(UnitAreasError::PlaceTaken { unit });
+            }
 
             let not_supported = UnitAreasError::NotSupportedYet { unit, area };
             if !is_supported(&unit_area) {

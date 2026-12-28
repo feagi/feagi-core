@@ -1,7 +1,8 @@
 //! An agent that registers gets the areas the genome lacks, all of them or none
 
 use super::*;
-use super::genome::connected_genome;
+use super::genome::{connected_genome, Fiq};
+use crate::feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use crate::runtimes::brain_server::old_formats::registration::LegacyRegistration;
 use crate::runtimes::brain_server::agent_unit::AgentUnit;
 use crate::feagi_genome::basis::cortical_unit::{MotorUnit, SensorUnit};
@@ -172,6 +173,129 @@ fn a_registration_without_units_changes_nothing() {
     let _ = connection_once_free(brain.zenoh, "first", &[]).map(Connection::close);
     assert_eq!(areas(brain.rest), before);
     stop_brain(brain.worker);
+}
+
+/// A new brain forgets who was connected to the old one, so the areas of an agent that was there can change again
+#[test]
+fn areas_of_an_agent_can_change_after_the_brain_was_replaced_while_it_was_connected() {
+    let brain = Brain::start();
+    let first = connection(brain.zenoh, "first", &[infrared()]).unwrap();
+    let file = saved_bytes(brain.rest);
+    let (status, reply) = send(brain.rest, "POST", "/v1/genome/upload", &file);
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&reply));
+    first.close();
+    let start = Instant::now();
+    loop {
+        match connection_once_free(brain.zenoh, "first", &[infrared(), servo()]) {
+            Ok(agent) => break agent.close(),
+            Err(ConnectionError::Refused(RegistrationRefusal::BrainNotReady)) if start.elapsed() < LIMIT => {}
+            Err(error) => panic!("{error}"),
+        }
+    }
+    stop_brain(brain.worker);
+}
+
+/// With automatic creation off, the area in the asked group is not used if it is another agent's
+#[test]
+fn the_area_of_another_agent_is_refused_as_place_taken_when_nothing_is_made() {
+    let (zenoh, rest) = (free_address(), free_address());
+    let file = {
+        let brain = start_brain_that(zenoh, rest, sensor_to_motor_genome(BURSTS_PER_SECOND), true);
+        groups_of(zenoh, "owner", &[infrared()]);
+        let file = saved_brain(rest);
+        stop_brain(brain);
+        file
+    };
+    let (zenoh, rest) = (free_address(), free_address());
+    let worker = start_brain_that(zenoh, rest, file, false);
+    let refused = connection(zenoh, "other", &[infrared()]).map(Connection::close);
+    assert!(
+        matches!(refused, Err(ConnectionError::Refused(RegistrationRefusal::PlaceTaken { unit: 0 }))),
+        "{refused:?}"
+    );
+    connection(zenoh, "owner", &[infrared()]).unwrap().close();
+    stop_brain(worker);
+}
+
+/// The old call for the plates names the group an agent asks for, where its areas are in another one
+#[test]
+fn a_plate_names_the_group_the_agent_asks_for_where_it_has_another() {
+    let brain = Brain::start();
+    let first = connection(brain.zenoh, "first", &[infrared()]).unwrap();
+    let second = connection(brain.zenoh, "second", &[infrared()]).unwrap();
+    let (status, reply) = call(brain.rest, "GET", "/v1/connectome/io_plates", None);
+    assert_eq!(status, 200, "{reply}");
+    let plate = |name: &str| reply["plates"].as_array().unwrap().iter().find(|plate| plate["owner_agent_uuid"] == uuid_text(name)).unwrap().clone();
+    assert_eq!(plate("first")["local_indexes"], json!({}));
+    let moved = plate("second");
+    let area = moved["input_area_ids"][0].as_str().unwrap();
+    assert_eq!(moved["local_indexes"], json!({ area: 0 }));
+    first.close();
+    second.close();
+    stop_brain(brain.worker);
+}
+
+/// A program that only reads motors sends no data, and still is told only once what the brain changed
+#[test]
+fn a_motor_only_program_is_told_the_changed_motors_once() {
+    let brain = Brain::start();
+    let changed = || {
+        let units = [servo()];
+        let mut agent = FeagiAgent::new(network(brain.zenoh), test_uuid("motors"), id("motors"), &units, SafeStop::LeftToController).unwrap();
+        let start = Instant::now();
+        let changed = loop {
+            if let AgentEvent::Connected { changed_motors, .. } = agent.next_event(LIMIT) {
+                break changed_motors;
+            }
+            assert!(start.elapsed() < LIMIT, "not connected");
+        };
+        // The brain has read what was sent by then
+        next_burst(&mut agent);
+        next_burst(&mut agent);
+        agent.disconnect();
+        changed
+    };
+    assert_ne!(changed(), crate::feagi_agent_loop::registration::UnitSet::default());
+    assert_eq!(changed(), crate::feagi_agent_loop::registration::UnitSet::default());
+    stop_brain(brain.worker);
+}
+
+/// The brain that runs, as a file
+fn saved_brain(rest: SocketAddr) -> GenomeStorageLiteOrFull<Fiq> {
+    GenomeStorageLiteOrFull::from_file_bytes(&saved_bytes(rest)).expect("a brain file")
+}
+
+fn saved_bytes(rest: SocketAddr) -> Vec<u8> {
+    let (status, file) = send(rest, "GET", "/v1/genome/download", &[]);
+    assert_eq!(status, 200);
+    file
+}
+
+fn send(rest: SocketAddr, method: &str, path: &str, body: &[u8]) -> (u16, Vec<u8>) {
+    let mut stream = TcpStream::connect(rest).expect("the server accepts connections");
+    let head = format!(
+        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(head.as_bytes()).unwrap();
+    stream.write_all(body).unwrap();
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).unwrap();
+    let end = response.windows(4).position(|part| part == b"\r\n\r\n").expect("a head");
+    let status = std::str::from_utf8(&response[9..12]).unwrap().parse().unwrap();
+    (status, response.split_off(end + 4))
+}
+
+/// A slow brain takes the replaced session's end at its next burst, which is after the time a check may take
+#[test]
+fn a_change_of_areas_succeeds_on_a_slow_brain() {
+    let (zenoh, rest) = (free_address(), free_address());
+    let worker = start_brain_that(zenoh, rest, sensor_to_motor_genome(0.5), true);
+    groups_of(zenoh, "slow", &[infrared()]);
+    let before = area_count(rest);
+    groups_of(zenoh, "slow", &[infrared(), servo()]);
+    assert!(area_count(rest) > before);
+    stop_brain(worker);
 }
 
 fn call(address: SocketAddr, method: &str, path: &str, body: Option<&Value>) -> (u16, Value) {
@@ -348,6 +472,10 @@ fn old_registrations_over_rest_make_areas_and_are_kept() {
 
     // What programs use of the old form comes back, also after being edited and saved again. As a window saves it, for
     // an agent that is connected, which capabilities/all lists
+    // Its areas are used below by another agent's registration, so they have to be no one's
+    let forget = json!({"agent_uuid": uuid_text("rest")});
+    let (status, reply) = call(rest, "DELETE", "/v1/connectome/agent_areas", Some(&forget));
+    assert_eq!(status, 200, "{reply}");
     let wired = connection(zenoh, "wired", &[proximity()]).unwrap();
     let mut named = second.clone();
     let unit = &mut named["input_units_and_encoder_properties"]["Infrared"][0];

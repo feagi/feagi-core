@@ -212,15 +212,15 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         self.owner_scope.as_deref()
     }
 
-    /// Whether an area of the record is in use, so whoever owns it is connected
-    pub(in crate::feagi_genome) fn is_owner_connected(&self, record: &OwnerRecord) -> bool {
-        record.units.iter().flat_map(|unit| &unit.areas).any(|area| self.is_used_by_agent(area))
+    /// Whether the owner itself is registered. Another agent that uses one of its areas says nothing about it
+    pub(in crate::feagi_genome) fn is_owner_connected(&self, owner: &AgentUuidBytes) -> bool {
+        self.has_session_besides(owner, &[])
     }
 
     /// Drops the record of an owner that isn't connected, and gives the areas it had. Areas and connections stay
     pub(in crate::feagi_genome) fn forget_disconnected_owner(&mut self, owner: &AgentUuidBytes) -> Result<Vec<CorticalIdentifier>, NotForgotten> {
         let record = self.unit_owners.get(owner).ok_or(NotForgotten::Unknown)?;
-        if self.is_owner_connected(record) {
+        if self.is_owner_connected(owner) {
             return Err(NotForgotten::Connected);
         }
         let areas = record.units.iter().flat_map(|unit| unit.areas.iter().copied()).collect();

@@ -1842,9 +1842,17 @@ fn owners_and_their_scope_survive_save_and_load() {
 
 #[test]
 fn a_copy_to_share_and_an_exported_circuit_have_no_owners_and_every_connection() {
-    let (genome, _) = owned_genome();
+    let (mut genome, _) = owned_genome();
+    let scope = "a-scope-nothing-else-says";
+    genome.owner_scope = Some(scope.to_string());
+    let has_scope = |bytes: &[u8]| bytes.windows(scope.len()).any(|part| part == scope.as_bytes());
+    let (mut whole, _) = owned_genome();
+    whole.owner_scope = Some(scope.to_string());
+    assert!(has_scope(&bytes_of(whole)), "or the search says nothing");
     let expected = connections(&genome);
-    let shared = lite(&bytes_of(genome.without_owners()));
+    let bytes = bytes_of(genome.without_owners());
+    assert!(!has_scope(&bytes), "the scope is in the file to share");
+    let shared = lite(&bytes);
     assert!(shared.unit_owners.is_empty() && shared.owner_scope.is_none());
     assert_eq!(connections(&shared), expected);
 

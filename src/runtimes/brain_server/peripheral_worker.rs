@@ -90,6 +90,12 @@ const IDLE_POLL_INTERVAL_WITHOUT_AGENTS: Duration = Duration::from_millis(5);
 /// How long the genome manager gets to find the areas of an agent. Must be shorter than an agent waits
 const MAX_WAIT_FOR_AREAS: Duration = Duration::from_secs(3);
 
+/// How long a registration may wait. A check needs the genome manager, and the end of the replaced session needs a burst
+/// or two, so the slower the brain the longer it is
+fn longest_wait(time_between_bursts: Duration) -> Duration {
+    MAX_WAIT_FOR_AREAS.saturating_add(time_between_bursts.saturating_mul(3))
+}
+
 /// New input is passed on at most this many times between two bursts, so that the channel to the burst loop, which is
 /// emptied once per burst, always has room
 const MAX_INPUTS_PER_BURST: u32 = 32;
@@ -824,7 +830,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 continue;
             };
             if answer.is_change_needed {
-                self.end_replaced(index);
+                self.end_replaced(index, answer.bursts_per_second);
                 continue;
             }
             let WaitingRegistration {
@@ -848,10 +854,11 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 },
             );
         }
+        let longest_wait = longest_wait(self.time_between_bursts);
         let too_late = self
             .waiting_registrations
             // Once areas change, the answer is waited for
-            .extract_if(.., |waiting| waiting.phase != Phase::Applying && waiting.since.elapsed() >= MAX_WAIT_FOR_AREAS);
+            .extract_if(.., |waiting| waiting.phase != Phase::Applying && waiting.since.elapsed() >= longest_wait);
         for waiting in too_late {
             reply(&waiting.query, &AgentRegistrationReply::Refused(RegistrationRefusal::BrainNotReady));
             // The areas may be found later, or were found and the answer got lost. Released after either
@@ -861,9 +868,14 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
     }
 
     /// Ends what the new registration replaces, as its areas are about to change
-    fn end_replaced(&mut self, index: usize) {
+    fn end_replaced(&mut self, index: usize, bursts_per_second: f64) {
+        // Before the first brain frame the answer is what says how fast the brain is
+        if let Ok(period) = Duration::try_from_secs_f64(bursts_per_second.recip()) {
+            self.time_between_bursts = self.time_between_bursts.max(period);
+        }
         let waiting = &mut self.waiting_registrations[index];
         waiting.phase = Phase::Ending;
+        waiting.since = Instant::now();
         let (uuid, node_id) = (waiting.request.agent_uuid, waiting.request.agent_node_id);
         let replaced = self.agents.remove_replaced(uuid, node_id);
         self.away.retain(|(away, _)| replaced.iter().all(|agent| agent.node_id() != *away));
@@ -1756,6 +1768,7 @@ fn refusal_of(error: UnitAreasError, size_conflicts: &[GenomeSizeConflict]) -> R
         UnitAreasError::ChangeRefused { reason } => RegistrationRefusal::ChangeRefused { reason },
         UnitAreasError::ChangedInPart => RegistrationRefusal::ChangedInPart,
         UnitAreasError::StaysPaused => RegistrationRefusal::BrainStaysPaused,
+        UnitAreasError::AgentElsewhere => RegistrationRefusal::AgentElsewhere,
         UnitAreasError::NoFreeGroup { unit } => RegistrationRefusal::NoFreeGroup { unit },
         UnitAreasError::NoRoom { reason } => RegistrationRefusal::NoRoom { reason },
     }
@@ -1796,6 +1809,15 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_registration_waits_longer_the_slower_the_brain_is() {
+        assert_eq!(longest_wait(Duration::ZERO), MAX_WAIT_FOR_AREAS);
+        // The replaced session ends with the next burst, which must be inside the wait
+        for period in [Duration::from_secs(2), Duration::from_secs(60), Duration::from_secs(24 * 60 * 60)] {
+            assert!(longest_wait(period) > period * 2);
+        }
+    }
 
     #[test]
     fn a_standstill_is_seen_by_either_clock_and_not_in_a_wall_clock_set_back() {

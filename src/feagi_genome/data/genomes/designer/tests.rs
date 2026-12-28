@@ -5297,8 +5297,14 @@ fn a_change_that_stops_and_cannot_be_resumed_says_that_the_brain_stays_paused() 
 #[test]
 fn a_connected_agent_is_not_forgotten_and_a_forgotten_unit_goes_to_the_next_with_its_wiring() {
     let (mut brain, ids, areas) = brain_with(&[vision(8)]);
+    // Another agent that was given one of the areas doesn't make the owner connected
+    brain.designer.note_areas_used_by_agent(8, areas[0].clone());
+    brain.designer.note_owner_session(8, owner(2));
+    assert!(!brain.designer.is_owner_connected(&owner(1)));
     brain.designer.note_areas_used_by_agent(7, areas[0].clone());
+    brain.designer.note_owner_session(7, owner(1));
     assert_eq!(brain.designer.forget_disconnected_owner(&owner(1)), Err(NotForgotten::Connected));
+    brain.designer.release_areas_used_by_agent(8);
     brain.designer.release_areas_used_by_agent(7);
     assert_eq!(brain.designer.forget_disconnected_owner(&owner(2)), Err(NotForgotten::Unknown));
     assert_eq!(brain.designer.forget_disconnected_owner(&owner(1)), Ok(areas[0].clone()));

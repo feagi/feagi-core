@@ -10,7 +10,7 @@ use crate::feagi_genome::genome_worker::genome_server::requests::categories::con
     ConnectomeRequestCategory, DeleteAgentAreasFeagiRequestMessage,
     EditAgentAreasScopeFeagiRequestMessage, ForgetAgentError, ReadAgentAreasFeagiRequestMessage, ReadCorticalAreasListDetailedFeagiRequestMessage,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use super::OldCalls;
 
@@ -31,6 +31,8 @@ pub struct IoPlate {
     pub input_area_ids: Vec<CorticalIdentifierBase64>,
     pub output_area_ids: Vec<CorticalIdentifierBase64>,
     pub connected: bool,
+    /// The group the agent itself asks for, for those of its areas that are in another one
+    pub local_indexes: BTreeMap<String, u16>,
 }
 
 /// The sensor and motor areas of no agent
@@ -171,6 +173,8 @@ async fn plates(genome: &mut Connectome) -> Option<ReadIoPlatesFeagiRequestMessa
         .agents
         .into_iter()
         .map(|agent| {
+            let moved = agent.units.iter().filter(|unit| unit.asked_group != unit.group);
+            let local_indexes = moved.flat_map(|unit| unit.cortical_area_ids.iter().map(|id| (id.as_str().to_string(), unit.asked_group))).collect();
             let (output_area_ids, input_area_ids) = agent.units.into_iter().flat_map(|unit| unit.cortical_area_ids).partition(|id| is_output(id));
             let plate = IoPlate {
                 owner_agent_uuid: agent.agent_uuid,
@@ -179,6 +183,7 @@ async fn plates(genome: &mut Connectome) -> Option<ReadIoPlatesFeagiRequestMessa
                 input_area_ids,
                 output_area_ids,
                 connected: agent.connected,
+                local_indexes,
             };
             anchor[0] = anchor[0].saturating_add(PLATE_SPACING);
             plate

@@ -26,6 +26,7 @@ use core::future::{poll_fn, Future};
 use core::pin::pin;
 use core::task::Poll;
 use core::time::Duration;
+use crate::feagi_agent_loop::frames::{FrameWriter, SensorHeader};
 use crate::basis::parallelism::block_on_thread;
 use crate::basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelReceiver;
 use crate::basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelReceiveError;
@@ -61,7 +62,7 @@ pub enum AgentEvent {
         ///
         /// These motors changed. They may now move differently, so make sure the embodiment is safe before you allow movement
         changed_motors: UnitSet,
-        /// Units the brain deleted since motion was last allowed, as they were not asked for any more. Their names are
+        /// Units the brain deleted since the program was last told, as they were not asked for any more. Their names are
         /// in the brain's log and over REST
         deleted_units: u8,
     },
@@ -797,12 +798,14 @@ impl FeagiAgent {
         if !core::mem::take(&mut self.tell_connected) || !self.state.link.is_registered() {
             return None;
         }
+        self.confirm_changes();
         Some(self.connected_event())
     }
 
     fn told(&mut self, event: AgentEvent) -> AgentEvent {
         if matches!(event, AgentEvent::Connected { .. }) {
             self.tell_connected = false;
+            self.confirm_changes();
         }
         event
     }
@@ -1045,7 +1048,8 @@ impl FeagiAgent {
                 for unit in registered.registration.changed_motors.iter() {
                     self.changed_motors.insert(unit);
                 }
-                self.deleted_units = self.deleted_units.saturating_add(registered.registration.deleted_units);
+                // The brain adds these up until it heard that the program was told
+                self.deleted_units = registered.registration.deleted_units;
                 self.elsewhere_since = None;
                 self.tell_connected = true;
                 self.state.registered(registered, Instant::now());
@@ -1061,10 +1065,31 @@ impl FeagiAgent {
                 let event = self.not_connected(error);
                 if is_elsewhere {
                     self.give_up_if_elsewhere_for_long(Instant::now());
+                } else {
+                    self.elsewhere_since = None;
                 }
                 event
             }
         }
+    }
+
+    /// Lets the brain know that the program was told what it changed, by an empty data frame. Else a program that only
+    /// reads motors would be told the same again at every connection
+    fn confirm_changes(&mut self) {
+        if self.changed_motors == UnitSet::default() && self.deleted_units == 0 {
+            return;
+        }
+        // For the brain's time: the frame is refused if it is old
+        self.read_waiting();
+        let Some(echo_ms) = self.state.link.brain_time_ms() else { return };
+        let (Some((session, sensor_key)), Some(node)) = (self.state.link.session().zip(self.state.sensor_key.as_ref()), &self.node) else {
+            return;
+        };
+        let sequence = self.state.last_sequence.checked_add(1).unwrap_or(1);
+        let header = SensorHeader { session, sequence, echo_ms };
+        let Ok(writer) = FrameWriter::new_sensor(&mut self.state.frame_buffer, header) else { return };
+        node.send(sensor_key, writer.finish());
+        self.state.last_sequence = sequence;
     }
 
     fn connected_event(&self) -> AgentEvent {

@@ -109,6 +109,14 @@ impl Stand {
     /// The same, with a Death area of one voxel at this place in the engine
     pub(super) fn answer_with_death(&self, units: &[CorticalUnitSpawnRequest], bursts_per_second: f64, death: Option<u32>) {
         let number = self.next_of_kind(UnitAreasQuestionKind::Find);
+        self.answer_areas_with_death(number, units, bursts_per_second, death);
+    }
+
+    fn answer_areas(&self, number: u32, units: &[CorticalUnitSpawnRequest]) {
+        self.answer_areas_with_death(number, units, BURSTS_PER_SECOND, None);
+    }
+
+    fn answer_areas_with_death(&self, number: u32, units: &[CorticalUnitSpawnRequest], bursts_per_second: f64, death: Option<u32>) {
         let asked = units.iter().enumerate().flat_map(|(unit, request)| {
             request.clone().check().expect("a unit").areas(0).map(move |area| (unit, area))
         });
@@ -209,11 +217,11 @@ impl Stand {
         }
     }
 
-    /// Voxels of agents that reached the burst loop within a short while, or as soon as some did
-    fn voxels_used(&mut self, is_expected: bool) -> usize {
+    /// Voxels of agents that reached the burst loop, once some did
+    fn voxels_used(&mut self) -> usize {
         let (start, mut voxels) = (Instant::now(), 0);
-        let wait = if is_expected { LIMIT } else { Duration::from_millis(200) };
-        while start.elapsed() < wait && !(is_expected && voxels > 0) {
+        while voxels == 0 {
+            assert!(start.elapsed() < LIMIT, "nothing reached the burst loop");
             while let Ok(input) = self.burst_loop.input.try_recv_ref() {
                 voxels += input.signals.len();
             }
@@ -240,7 +248,7 @@ fn a_refused_change_leaves_the_old_session_as_it_was() {
     let refused = Some(UnitAreasError::PlaceTaken { unit: 0 });
     stand.send_answer(UnitAreasAnswer { refused, ..bare_answer(number) });
     agent.send_sensor_frame(&sensor_frame(&agent, 1, 0, 0));
-    assert_eq!(stand.voxels_used(true), 1);
+    assert_eq!(stand.voxels_used(), 1);
     assert_eq!(stand.connected(), [uuid_text("keeps")]);
     agent.close();
     stand.stop();
@@ -251,20 +259,22 @@ fn what_is_sent_while_areas_change_reaches_no_area() {
     let mut stand = Stand::start_with(4, true);
     let mut agent = connected_sensor(&stand, "changes");
     agent.send_sensor_frame(&sensor_frame(&agent, 1, 0, 0));
-    assert_eq!(stand.voxels_used(true), 1);
+    assert_eq!(stand.voxels_used(), 1);
 
-    agent.begin_again(test_uuid("changes"), &[servo()]);
+    agent.begin_again(test_uuid("changes"), &[proximity()]);
     let number = stand.let_areas_change();
     assert!(stand.connected().is_empty(), "the old session has ended");
     agent.send_sensor_frame(&sensor_frame(&agent, 2, 0, 0));
-    assert_eq!(stand.voxels_used(false), 0);
-    stand.send_answer(bare_answer(number));
+    stand.answer_areas(number, &[proximity()]);
+    agent.finish_again().expect("accepted");
+    // The network keeps the order: had the old frame been used, its voxel would be there before this one's
+    agent.send_sensor_frame(&sensor_frame(&agent, 3, 0, 0));
+    assert_eq!(stand.voxels_used(), 1);
     agent.close();
     stand.stop();
 }
 
-/// Once areas change, the answer is waited for, however long it takes. The changed motors are told until the agent
-/// shows that it heard: by sending in its new session
+/// The changed motors are told until the agent shows that it heard: by sending in its new session
 #[test]
 fn a_change_is_waited_for_and_told_until_heard() {
     let mut stand = Stand::start_with(4, true);
@@ -272,9 +282,6 @@ fn a_change_is_waited_for_and_told_until_heard() {
 
     let agent = register(stand.address);
     let number = stand.let_areas_change();
-    // Longer than a check that changes nothing may take
-    std::thread::sleep(Duration::from_millis(3500));
-    assert!(!agent.is_finished(), "refused while areas change");
     let changed_motors = vec![(count_motor().unit(), count_motor().group())];
     let owner = Some(test_uuid("waits"));
     stand.send_answer(UnitAreasAnswer { owner, changed_motors, ..bare_answer(number) });
@@ -289,7 +296,7 @@ fn a_change_is_waited_for_and_told_until_heard() {
     let second = agent.join().unwrap().expect("accepted");
     assert!(second.registration().changed_motors.contains(1));
     second.send_sensor_frame(&sensor_frame(&second, 1, 0, 0));
-    assert_eq!(stand.voxels_used(true), 1);
+    assert_eq!(stand.voxels_used(), 1);
     second.close();
     stand.next_of_kind(UnitAreasQuestionKind::Release);
 
@@ -351,8 +358,8 @@ fn what_a_node_that_left_asked_is_not_registered() {
     }
     // Waits its turn
     leaver.begin_again(test_uuid("leaver"), &[servo()]);
-    // Only so that it is there before the link breaks. Were it not, the test would pass without saying anything
-    std::thread::sleep(Duration::from_millis(300));
+    // Read before the link breaks, or the test would pass without saying anything
+    leaver.wait_until_read();
     relay.cut();
     let mut uuid = [0; AGENT_UUID_TEXT_LENGTH];
     let uuid = test_uuid("leaver").write_uuid_text(&mut uuid).to_owned();

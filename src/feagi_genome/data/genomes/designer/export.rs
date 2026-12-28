@@ -66,6 +66,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             sent_modulation: _,
             is_engine_damaged: _,
             areas_used_by_agents: _,
+            owner_sessions: _,
             unit_owners,
             owner_scope,
             learned_counts: _,

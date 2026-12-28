@@ -101,9 +101,9 @@ fn the_old_calls_answer_as_the_old_interface_did() {
         json!({
             "plates": [
                 {"owner_agent_uuid": MOTOR_AGENT, "label": "Ümit's camera", "anchor": anchor, "input_area_ids": [],
-                    "output_area_ids": [motor_area], "connected": false},
+                    "output_area_ids": [motor_area], "connected": false, "local_indexes": {}},
                 {"owner_agent_uuid": SENSOR_AGENT, "label": "Ümit's camera", "anchor": [x + 100, y, z], "input_area_ids": [sensor_area],
-                    "output_area_ids": [], "connected": false},
+                    "output_area_ids": [], "connected": false, "local_indexes": {}},
             ],
             "unassigned": {"input_area_ids": own["unowned_sensor_area_ids"], "output_area_ids": own["unowned_motor_area_ids"]},
         })

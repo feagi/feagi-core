@@ -131,6 +131,8 @@ pub(in crate::feagi_genome) use registration_plan::{Registration, RegistrationRe
 pub(in crate::feagi_genome) use unit_owners::{owner_label, check_owner_record, NotForgotten, OwnedUnit, OwnerLabel, OwnerRecord, OwnerRecords, WrongOwnerRecord};
 pub(in crate::feagi_genome) use units::{CreateCorticalUnitError, NewUnitPlace, UnitAreasMade};
 
+use crate::feagi_interop::node::agent_uuid::AgentUuidBytes;
+
 pub(in crate::feagi_genome) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {
     connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>,
     pub state: DesignerGenomeState,
@@ -160,6 +162,8 @@ pub(in crate::feagi_genome) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {
     /// The areas of the sensor and motor units that were found for whoever connects bodies to the brain, by the number of
     /// the question. Such an area can't be deleted or resized, as what connects the body holds its place in the engine
     areas_used_by_agents: HashMap<u32, Vec<CorticalIdentifier>>,
+    /// The agent of each number above that is a registration's
+    owner_sessions: std::collections::HashMap<u32, AgentUuidBytes>,
     /// Which connecting program owns which areas, also while it is away
     unit_owners: OwnerRecords,
     /// Where the owners were made. Whoever loads the brain says where that is
@@ -251,6 +255,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             sent_modulation: Default::default(),
             is_engine_damaged: false,
             areas_used_by_agents: HashMap::new(),
+            owner_sessions: Default::default(),
             unit_owners,
             owner_scope,
         };
@@ -492,6 +497,17 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// Drops the areas noted for the question of this number. An unknown number is ignored
     pub(in crate::feagi_genome) fn release_areas_used_by_agent(&mut self, question: u32) {
         self.areas_used_by_agents.remove(&question);
+        self.owner_sessions.remove(&question);
+    }
+
+    /// Notes whose registration the question of this number is for. A new brain knows none of the old
+    pub(in crate::feagi_genome) fn note_owner_session(&mut self, question: u32, owner: AgentUuidBytes) {
+        self.owner_sessions.insert(question, owner);
+    }
+
+    /// Whether the owner has a registration other than those of these numbers
+    pub(in crate::feagi_genome) fn has_session_besides(&self, owner: &AgentUuidBytes, ending: &[u32]) -> bool {
+        self.owner_sessions.iter().any(|(question, of)| of == owner && !ending.contains(question))
     }
 
     /// Whether whoever connects bodies to the brain was given this area

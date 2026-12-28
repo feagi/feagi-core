@@ -22,7 +22,7 @@ use crate::feagi_interop::node::feagi_node_id::FeagiNodeID;
 use crate::feagi_interop::node::feagi_role::{FeagiRole, FeagiRoles};
 use crate::feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfiguration;
 use crate::feagi_interop::transport::zenoh::zenoh_worker_builder::{FeagiBuildZenohWorkerError, ZenohStdWorker, ZenohWorkerBuilder, ZenohWorkerRequests};
-use crate::feagi_interop::transport::zenoh::zenoh_worker_requests::{ZenohDiscoveredNode, ZenohQueryReply, ZenohReceiver, ZenohSample, ZenohSender, ZenohWorkerRequestError};
+use crate::feagi_interop::transport::zenoh::zenoh_worker_requests::{ZenohDiscoveredNode, ZenohQueryReply, ZenohReceiver, ZenohSample, ZenohSender, ZenohWorkerRequest, ZenohWorkerRequestError, ZenohWorkerResponse};
 use crate::feagi_io_units::CorticalUnitSpawnRequest;
 
 const DISCOVERY_CAPACITY: usize = 64;
@@ -34,9 +34,8 @@ pub(in crate::feagi_agent_loop) const BRAIN_FRAME_CAPACITY: usize = 64;
 const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long a query stays open. The brain answers when its change of the brain is done, which can take much longer than
 /// finding out what to change. A brain that drops the query or leaves ends it at once
-const REGISTRATION_TIMEOUT: Duration = Duration::from_secs(60);
+const REGISTRATION_TIMEOUT: Duration = Duration::from_secs(4 * 24 * 60 * 60);
 
-/// An agent's place on the network. Kept over registrations, so that none of them starts or stops a worker
 pub(in crate::feagi_agent_loop) struct Node {
     /// A handle on the worker's session. Always dropped before the worker: the last handle closes the session where it
     /// is dropped, and Zenoh panics if that is on a runtime with only one thread. So it stays the first field
@@ -49,17 +48,52 @@ pub(in crate::feagi_agent_loop) struct Node {
     asking: Option<Asking>,
 }
 
+/// How far a request is. The network worker is asked without waiting, so that no thread of a program is held up
 enum Asking {
-    /// Looking for a brain to send the request to
+    /// Nodes are still to be asked for
+    WantNodes { payload: Vec<u8> },
+    AwaitingNodes { payload: Vec<u8> },
     Finding {
         payload: Vec<u8>,
         nodes: ZenohReceiver<ZenohDiscoveredNode>,
     },
+    /// A brain was found, and the query is still to be sent
+    WantQuery { brain: FeagiNodeID, payload: Vec<u8> },
+    AwaitingQuery { brain: FeagiNodeID, payload: Vec<u8> },
     Asked {
         brain: FeagiNodeID,
         payload: Vec<u8>,
         replies: ZenohReceiver<ZenohQueryReply>,
     },
+}
+
+impl Asking {
+    fn payload(&self) -> &Vec<u8> {
+        match self {
+            Self::WantNodes { payload }
+            | Self::AwaitingNodes { payload }
+            | Self::Finding { payload, .. }
+            | Self::WantQuery { payload, .. }
+            | Self::AwaitingQuery { payload, .. }
+            | Self::Asked { payload, .. } => payload,
+        }
+    }
+
+    /// What the network worker has to be asked for next
+    fn request(&self) -> Option<ZenohWorkerRequest> {
+        match self {
+            Self::WantNodes { .. } | Self::AwaitingNodes { .. } => {
+                Some(ZenohWorkerRequest::FindNodes { timeout: DISCOVERY_TIMEOUT, capacity: DISCOVERY_CAPACITY })
+            }
+            Self::WantQuery { brain, payload } | Self::AwaitingQuery { brain, payload } => Some(ZenohWorkerRequest::Query {
+                key: registration_key(*brain).as_str().to_owned(),
+                payload: payload.clone(),
+                timeout: REGISTRATION_TIMEOUT,
+                capacity: REPLY_CAPACITY,
+            }),
+            Self::Finding { .. } | Self::Asked { .. } => None,
+        }
+    }
 }
 
 /// The outcome of a registration, once there is one
@@ -149,17 +183,56 @@ impl Node {
         if payload.len() > MAX_DESCRIBED_REGISTRATION_BYTES {
             return Err(WriteDescriptionError::TooLarge.into());
         }
-        let under_way = match &self.asking {
-            Some(Asking::Finding { payload, .. } | Asking::Asked { payload, .. }) => Some(payload),
-            None => None,
-        };
         // Another request takes the place of the open one, and the brain gives that one up
-        if under_way != Some(&payload) {
-            // The worker answers at once. Nothing is awaited, so that no dropped future can leave a request untold
-            let nodes = block_on_thread(self.worker.find_nodes(DISCOVERY_TIMEOUT, DISCOVERY_CAPACITY))?;
-            self.asking = Some(Asking::Finding { payload, nodes });
+        if self.asking.as_ref().map(Asking::payload) != Some(&payload) {
+            self.asking = Some(Asking::WantNodes { payload });
+            // Told to the worker at once. If that fails, `poll` says so
+            self.ask_worker().map_or(Ok(()), |outcome| outcome.map(drop))
+        } else {
+            Ok(())
         }
-        Ok(())
+    }
+
+    /// Sends what the network worker is to be asked for, if it is free for it
+    fn ask_worker(&mut self) -> Outcome {
+        let request = match &self.asking {
+            Some(asking @ (Asking::WantNodes { .. } | Asking::WantQuery { .. })) => asking.request().expect("a wanted request"),
+            _ => return None,
+        };
+        match self.worker.try_start_request(request) {
+            Ok(()) => {
+                self.asking = match self.asking.take() {
+                    Some(Asking::WantNodes { payload }) => Some(Asking::AwaitingNodes { payload }),
+                    Some(Asking::WantQuery { brain, payload }) => Some(Asking::AwaitingQuery { brain, payload }),
+                    other => other,
+                };
+                None
+            }
+            // The response of a request that was given up is in the way. Thrown away once it is there
+            Err(FeagiRequestResponseError::RequestAlreadyOpen) => {
+                let _ = self.worker.try_take_response();
+                None
+            }
+            Err(error) => self.over(ZenohWorkerRequestError::from(error).into()),
+        }
+    }
+
+    fn worker_answered(&mut self, response: ZenohWorkerResponse) -> Outcome {
+        match (self.asking.take(), response) {
+            (Some(Asking::AwaitingNodes { payload } | Asking::WantNodes { payload }), ZenohWorkerResponse::Nodes(nodes)) => {
+                self.asking = Some(Asking::Finding { payload, nodes });
+                None
+            }
+            (
+                Some(Asking::AwaitingQuery { brain, payload } | Asking::WantQuery { brain, payload }),
+                ZenohWorkerResponse::QueryReplies(replies),
+            ) => {
+                self.asking = Some(Asking::Asked { brain, payload, replies });
+                None
+            }
+            (_, ZenohWorkerResponse::Failed(error)) => self.over(ZenohWorkerRequestError::Zenoh(error).into()),
+            _ => self.over(ZenohWorkerRequestError::UnexpectedResponse.into()),
+        }
     }
 
     pub(in crate::feagi_agent_loop) fn is_asking(&self) -> bool {
@@ -171,6 +244,23 @@ impl Node {
         loop {
             match &self.asking {
                 None => return None,
+                Some(Asking::WantNodes { .. } | Asking::WantQuery { .. }) => {
+                    if let Some(outcome) = self.ask_worker() {
+                        return Some(outcome);
+                    }
+                    if matches!(self.asking, Some(Asking::WantNodes { .. } | Asking::WantQuery { .. })) {
+                        return None;
+                    }
+                }
+                Some(Asking::AwaitingNodes { .. } | Asking::AwaitingQuery { .. }) => match self.worker.try_take_response() {
+                    Ok(None) => return None,
+                    Ok(Some(response)) => {
+                        if let Some(outcome) = self.worker_answered(response) {
+                            return Some(outcome);
+                        }
+                    }
+                    Err(error) => return self.over(ZenohWorkerRequestError::from(error).into()),
+                },
                 Some(Asking::Finding { nodes, .. }) => match FeagiChannelReceiver::try_recv(nodes).map_err(FeagiChannelReceiveError::from) {
                     Ok(item) => {
                         if let Some(outcome) = self.found(item.into_inner()) {
@@ -198,6 +288,16 @@ impl Node {
     async fn step(&mut self) -> Outcome {
         match &self.asking {
             None => Some(Err(ConnectionError::NoReply)),
+            // Waiting is what this is for, so the request is made again if one is open: its response is thrown away
+            Some(
+                asking @ (Asking::WantNodes { .. } | Asking::AwaitingNodes { .. } | Asking::WantQuery { .. } | Asking::AwaitingQuery { .. }),
+            ) => {
+                let request = asking.request().expect("a wanted request");
+                match self.worker.make_request(request).await {
+                    Ok(response) => self.worker_answered(response),
+                    Err(error) => self.over(ZenohWorkerRequestError::from(error).into()),
+                }
+            }
             Some(Asking::Finding { nodes, .. }) => match nodes.async_recv().await {
                 Ok(item) => self.found(item.into_inner()),
                 Err(_) => self.over(ConnectionError::NoBrainFound),
@@ -221,15 +321,8 @@ impl Node {
             return None;
         }
         let Some(Asking::Finding { payload, .. }) = self.asking.take() else { return None };
-        let brain = node.node_id;
-        let key = registration_key(brain).as_str().to_owned();
-        match block_on_thread(self.worker.query(key, payload.clone(), REGISTRATION_TIMEOUT, REPLY_CAPACITY)) {
-            Ok(replies) => {
-                self.asking = Some(Asking::Asked { brain, payload, replies });
-                None
-            }
-            Err(error) => Some(Err(error.into())),
-        }
+        self.asking = Some(Asking::WantQuery { brain: node.node_id, payload });
+        None
     }
 
     fn replied(&mut self, reply: Option<ZenohQueryReply>) -> Outcome {
@@ -399,29 +492,6 @@ impl Connection {
         }
     }
 
-    /// Registers again from the same node, without waiting. What is read stays that of the first registration
-    #[cfg(test)]
-    pub(crate) fn begin_again(&mut self, agent_uuid: AgentUuidBytes, units: &[CorticalUnitSpawnRequest]) {
-        let units = heapless::Vec::from_slice(units).expect("few units");
-        self.node.begin(agent_uuid, None, &units, &StimulatedAreas::new(), None, &[]).expect("begun");
-        // Waits until it is sent
-        while matches!(self.node.asking, Some(Asking::Finding { .. })) {
-            assert!(self.node.poll().is_none(), "no brain");
-            std::thread::sleep(Duration::from_millis(1));
-        }
-    }
-
-    /// Like [`Self::begin_again`], and waits for the reply
-    #[cfg(test)]
-    pub(crate) fn register_again(&mut self, agent_uuid: AgentUuidBytes, units: &[CorticalUnitSpawnRequest]) -> Result<(), ConnectionError> {
-        self.begin_again(agent_uuid, units);
-        loop {
-            if let Some(outcome) = block_on_thread(self.node.step()) {
-                return outcome.map(drop);
-            }
-        }
-    }
-
     /// Leaves the network, and waits until that is done
     pub fn close(self) {
         self.node.disconnect();
@@ -481,6 +551,52 @@ use crate::test_ports as ports;
 
 #[cfg(test)]
 mod tests {
+    impl Connection {
+        /// Registers again from the same node, without waiting. What is read stays that of the first registration
+        pub(crate) fn begin_again(&mut self, agent_uuid: AgentUuidBytes, units: &[CorticalUnitSpawnRequest]) {
+            let units = heapless::Vec::from_slice(units).expect("few units");
+            self.node.begin(agent_uuid, None, &units, &StimulatedAreas::new(), None, &[]).expect("begun");
+            // Waits until it is sent
+            while !matches!(self.node.asking, Some(Asking::Asked { .. })) {
+                assert!(self.node.poll().is_none(), "no brain");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+
+        /// Like [`Self::begin_again`], and waits for the reply
+        pub(crate) fn register_again(&mut self, agent_uuid: AgentUuidBytes, units: &[CorticalUnitSpawnRequest]) -> Result<(), ConnectionError> {
+            self.begin_again(agent_uuid, units);
+            loop {
+                if let Some(outcome) = block_on_thread(self.node.step()) {
+                    return outcome.map(drop);
+                }
+            }
+        }
+
+        /// Waits for the reply to what [`Self::begin_again`] asked. The connection is that of the new registration then
+        pub(crate) fn finish_again(&mut self) -> Result<(), ConnectionError> {
+            loop {
+                if let Some(outcome) = block_on_thread(self.node.step()) {
+                    let registered = outcome?;
+                    self.brain_time_ms.set(registered.registration.time_ms);
+                    self.registered = registered;
+                    return Ok(());
+                }
+            }
+        }
+
+        /// Returns once the brain has read what was asked before: it answers this only after that
+        pub(crate) fn wait_until_read(&mut self) {
+            let brain = match &self.node.asking {
+                Some(Asking::Asked { brain, .. }) => *brain,
+                _ => panic!("nothing was asked"),
+            };
+            let key = registration_key(brain).as_str().to_owned();
+            let replies = block_on_thread(self.node.worker.query(key, vec![0], DISCOVERY_TIMEOUT, REPLY_CAPACITY)).expect("asked");
+            let _ = block_on_thread(replies.async_recv()).expect("a reply");
+        }
+    }
+
     use super::ports::free_address;
     use super::*;
     use crate::feagi_agent_loop::registration::test_uuid;
@@ -545,7 +661,7 @@ mod tests {
 
         let ask = |node: &mut Node, motor_rate_hz| {
             node.begin(uuid, None, &units, &stimulated, motor_rate_hz, &[]).expect("begun");
-            while matches!(node.asking, Some(Asking::Finding { .. })) {
+            while !matches!(node.asking, Some(Asking::Asked { .. })) {
                 assert!(block_on_thread(node.step()).is_none(), "no brain");
             }
         };

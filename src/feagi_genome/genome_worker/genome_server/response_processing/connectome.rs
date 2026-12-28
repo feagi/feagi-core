@@ -94,7 +94,7 @@ fn agent_areas<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>) -> Read
         .map(|(uuid, record)| AgentAreasInfo {
             agent_uuid: uuid_text(*uuid),
             label: (!record.label.is_empty()).then(|| record.label.as_str().to_string()),
-            connected: graph.is_owner_connected(record),
+            connected: graph.is_owner_connected(uuid),
             units: record
                 .units
                 .iter()
