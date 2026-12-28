@@ -80,8 +80,11 @@ fn run() -> Result<(), ExampleError> {
 
     let mut step = 0u32;
     let mut said_not_connected = false;
+    let mut said_reading_refused = false;
     // The simulated servo is where it was last told to go, so that it isn't taken for a stuck one
     let mut position = 0.5;
+    // Ctrl+C or a crash ends the program at once and runs nothing more. This servo is only a number, but a real
+    // one keeps its last command, so its controller has to stop it then too
     loop {
         let mut to_print = None;
         let mut just_lost = false;
@@ -118,7 +121,13 @@ fn run() -> Result<(), ExampleError> {
                     Err(error) => println!("Sensor value not used: {error}"),
                 }
                 // A real controller reports what its servo says, and writes what `read_servo` gives
-                agent.report_position(SERVO, 0, position).expect("a position of this servo");
+                // A refused reading is left out, and said once: ending here could leave a motor moving
+                if let Err(error) = agent.report_position(SERVO, 0, position) {
+                    if !said_reading_refused {
+                        said_reading_refused = true;
+                        println!("Servo position not used: {error}");
+                    }
+                }
                 if step.is_multiple_of(30) {
                     to_print = Some((report.burst, distance));
                 }
