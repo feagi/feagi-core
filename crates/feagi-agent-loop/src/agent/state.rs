@@ -246,6 +246,7 @@ impl AgentState {
             }
             LoopEvent::Paused => {
                 self.silence();
+                self.units.iter_mut().for_each(UnitState::reset_controls);
                 AgentEvent::Paused
             }
             LoopEvent::Lost(reason) => self.lost(reason),

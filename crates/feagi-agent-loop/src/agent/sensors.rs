@@ -7,7 +7,7 @@ use core::future::Future;
 use core::num::NonZeroU8;
 use core::ops::ControlFlow;
 use core::time::Duration;
-use feagi_io_units::{BooleanLayout, CoderError, Colours, GridLayout, PercentageLayout, PictureLayout, SinkFull, SpectrumColumn, SpectrumLayout, TextLayout, ValueCount, Voxel};
+use feagi_io_units::{BooleanLayout, CoderError, Colours, GridLayout, MidiControls, MidiLayout, PercentageLayout, PictureLayout, SinkFull, SpectrumColumn, SpectrumLayout, TextLayout, ValueCount, Voxel};
 use std::time::Instant;
 
 /// The values of one area
@@ -60,9 +60,30 @@ pub enum ValueShape {
         height: u32,
         colours: Colours,
     },
+    /// The notes of a MIDI instrument per channel, each a strength of 0 to 1
+    MidiNotes {
+        channels: u16,
+        notes: u32,
+    },
+    /// The controls of a MIDI instrument per channel, in the order of `MidiControl`
+    MidiControls {
+        channels: u16,
+    },
 }
 
 impl ValueShape {
+    /// Of both areas, in their order
+    pub(super) fn of_midi(layout: &MidiLayout) -> [Self; 2] {
+        let channels = layout.channels().get();
+        [
+            Self::MidiNotes {
+                channels,
+                notes: layout.notes(),
+            },
+            Self::MidiControls { channels },
+        ]
+    }
+
     pub(super) fn of_grid(layout: &GridLayout) -> Self {
         Self::Grid {
             channels: layout.channels().get(),
@@ -111,6 +132,8 @@ pub(super) enum SensorLayout {
     Spectrum(SpectrumLayout),
     Text(TextLayout),
     Boolean(BooleanLayout),
+    MidiNotes(MidiLayout),
+    MidiControls(MidiLayout),
 }
 
 /// Takes what a coder writes into a buffer, which has no end
@@ -165,13 +188,25 @@ impl SensorArea {
 
     /// Replaces the voxels of a channel by those `encode` writes. After an error the channel keeps what it had
     fn keep(&mut self, channel: u16, date: Instant, encode: impl FnOnce(&mut Vec<Voxel>) -> Result<(), CoderError>) -> Result<(), FeagiAgentError> {
-        let voxels = self.channels.get_mut(usize::from(channel)).ok_or(FeagiAgentError::NoSuchSensor)?;
+        self.encode_spare(channel, encode)?;
+        self.keep_spare(channel, date);
+        Ok(())
+    }
+
+    /// Writes the next voxels of a channel beside those it has
+    fn encode_spare(&mut self, channel: u16, encode: impl FnOnce(&mut Vec<Voxel>) -> Result<(), CoderError>) -> Result<(), FeagiAgentError> {
+        if usize::from(channel) >= self.channels.len() {
+            return Err(FeagiAgentError::NoSuchSensor);
+        }
         self.spare.clear();
-        encode(&mut self.spare).map_err(FeagiAgentError::Value)?;
-        core::mem::swap(voxels, &mut self.spare);
+        encode(&mut self.spare).map_err(FeagiAgentError::Value)
+    }
+
+    /// Makes what [`Self::encode_spare`] wrote the value of the channel it was written for
+    fn keep_spare(&mut self, channel: u16, date: Instant) {
+        core::mem::swap(&mut self.channels[usize::from(channel)], &mut self.spare);
         self.dates[usize::from(channel)] = Some(date);
         self.is_new[usize::from(channel)] = true;
-        Ok(())
     }
 }
 
@@ -202,6 +237,8 @@ impl FeagiAgent {
                     channels: layout.channels().get(),
                     depth: layout.depth(),
                 },
+                SensorLayout::MidiNotes(layout) => ValueShape::of_midi(layout)[0],
+                SensorLayout::MidiControls(layout) => ValueShape::of_midi(layout)[1],
             }),
             _ => None,
         }
@@ -214,7 +251,7 @@ impl FeagiAgent {
         self.set_area(unit, area, |area, date| match area.layout {
             SensorLayout::Percentage(layout) => area.keep(channel, date, |voxels| layout.encode(channel, values, push(voxels))),
             SensorLayout::Grid(layout) => area.keep(channel, date, |voxels| layout.encode(channel, values, push(voxels))),
-            SensorLayout::Picture(_) | SensorLayout::Spectrum(_) | SensorLayout::Text(_) | SensorLayout::Boolean(_) => Err(FeagiAgentError::OtherKindOfSensor),
+            SensorLayout::Picture(_) | SensorLayout::Spectrum(_) | SensorLayout::Text(_) | SensorLayout::Boolean(_) | SensorLayout::MidiNotes(_) | SensorLayout::MidiControls(_) => Err(FeagiAgentError::OtherKindOfSensor),
         })
     }
 
@@ -223,7 +260,7 @@ impl FeagiAgent {
     pub fn set_sensor_picture(&mut self, unit: usize, area: usize, channel: u16, picture: &[u8]) -> Result<(), FeagiAgentError> {
         self.set_area(unit, area, |area, date| match area.layout {
             SensorLayout::Picture(layout) => area.keep(channel, date, |voxels| layout.encode(channel, picture, push(voxels))),
-            SensorLayout::Percentage(_) | SensorLayout::Grid(_) | SensorLayout::Spectrum(_) | SensorLayout::Text(_) | SensorLayout::Boolean(_) => Err(FeagiAgentError::OtherKindOfSensor),
+            SensorLayout::Percentage(_) | SensorLayout::Grid(_) | SensorLayout::Spectrum(_) | SensorLayout::Text(_) | SensorLayout::Boolean(_) | SensorLayout::MidiNotes(_) | SensorLayout::MidiControls(_) => Err(FeagiAgentError::OtherKindOfSensor),
         })
     }
 
@@ -252,6 +289,28 @@ impl FeagiAgent {
             SensorLayout::Boolean(layout) => area.keep(channel, date, |voxels| layout.encode(channel, on, push(voxels))),
             _ => Err(FeagiAgentError::OtherKindOfSensor),
         })
+    }
+
+    /// For a MIDI input, which takes no other call: notes and controls of one channel, both taken or neither. `notes` has a
+    /// strength of 0 to 1 per note, 0 releases it. A control that is None isn't driven
+    pub fn set_sensor_midi(&mut self, unit: usize, channel: u16, notes: &[f32], controls: &MidiControls) -> Result<(), FeagiAgentError> {
+        let date = Instant::now();
+        let Some(UnitState::Sensor { areas, has_new, was_set, .. }) = self.state.units.get_mut(unit) else {
+            return Err(FeagiAgentError::NoSuchSensor);
+        };
+        let [note_area, control_area] = areas.as_mut_slice() else {
+            return Err(FeagiAgentError::OtherKindOfSensor);
+        };
+        let (SensorLayout::MidiNotes(layout), SensorLayout::MidiControls(_)) = (note_area.layout, control_area.layout) else {
+            return Err(FeagiAgentError::OtherKindOfSensor);
+        };
+        note_area.encode_spare(channel, |voxels| layout.encode_notes(channel, notes, push(voxels)))?;
+        control_area.encode_spare(channel, |voxels| layout.encode_controls(channel, controls, push(voxels)))?;
+        note_area.keep_spare(channel, date);
+        control_area.keep_spare(channel, date);
+        *has_new = true;
+        *was_set = true;
+        Ok(())
     }
 
     /// Gives an area of a sensor a new value, and marks the unit for the next [`Self::send`] if it took it
@@ -567,15 +626,15 @@ impl FeagiAgent {
 mod picture_tests {
     use super::*;
     use crate::agent::{SensorName, TooOldData};
-    use crate::description::{DescriptionRecord, UnitDescription};
     use crate::connection::Registered;
     use crate::keys::{brain_frame_keys, sensor_key};
+    use crate::description::{DescriptionRecord, UnitDescription};
     use crate::registration::AcceptedRegistration;
-    use feagi_io_units::GivenName;
-    use feagi_interop::node::feagi_node_id::FeagiNodeID;
     use crate::registration::FeagiAgentIdentifier;
     use crate::safe_stop::SafeStop;
+    use feagi_interop::node::feagi_node_id::FeagiNodeID;
     use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
+    use feagi_io_units::GivenName;
     use feagi_io_units::{CorticalUnitSpawnRequest, Frames, SensorUnit, Unit};
 
     /// A 4 by 2 RGB picture sensor and a proximity sensor, never connected
@@ -619,14 +678,20 @@ mod picture_tests {
         agent.set_sensor(1, 0, 0, &[1.0]).expect("a value");
         assert_eq!(agent.oldest_waiting(), Some(1));
         agent.state.frame_sent(7, 1);
-        let refused = Outcome::Refused { sequence: 7, burst_period_us: 10_000 };
+        let refused = Outcome::Refused {
+            sequence: 7,
+            burst_period_us: 10_000,
+        };
         assert_eq!(
             agent.confirmed(refused).expect_err("refused").to_string(),
             "The value of the \"Proximity Sensor\" sensor was older than 0.4 seconds when it reached FEAGI, so FEAGI didn't \
              use any value in the data frame. Set new values and send them. If this happens again, check for a slow connection"
         );
         // Not remembered: only what is known
-        let unknown = Outcome::Refused { sequence: 8, burst_period_us: 10_000 };
+        let unknown = Outcome::Refused {
+            sequence: 8,
+            burst_period_us: 10_000,
+        };
         assert_eq!(agent.confirmed(unknown).expect_err("refused").to_string(), "The data frame is too old");
         let report = BurstReport {
             burst: 1,
@@ -641,7 +706,11 @@ mod picture_tests {
              data frame. Send new values for all its sensors"
         );
         let several = TooOldData {
-            sensor: SensorName { kind: "Simple Vision", name: None, is_one_of_several: true },
+            sensor: SensorName {
+                kind: "Simple Vision",
+                name: None,
+                is_one_of_several: true,
+            },
             limit_ms: 1099,
         };
         assert_eq!(
@@ -649,13 +718,18 @@ mod picture_tests {
             "The value of one of the \"Simple Vision\" sensors was older than 1.099 seconds, so FEAGI didn't use any value \
              in the data frame. Send new values for all its sensors. Give your sensors names to see which one it was"
         );
-        let named = SensorName { name: GivenName::new("Front camera").ok(), ..several.sensor.clone() };
+        let named = SensorName {
+            name: GivenName::new("Front camera").ok(),
+            ..several.sensor.clone()
+        };
         assert_eq!(
             NotConfirmed::TimedOut { sensor: named.clone() }.to_string().split(", so").next(),
             Some("FEAGI didn't confirm the data frame with the value of the sensor \"Front camera\" (Simple Vision) in time")
         );
         assert_eq!(named.hint(), "");
-        assert!(NotConfirmed::TooOld(Some(several)).to_string().ends_with("check for a slow connection. Give your sensors names to see which one it was"));
+        assert!(NotConfirmed::TooOld(Some(several))
+            .to_string()
+            .ends_with("check for a slow connection. Give your sensors names to see which one it was"));
     }
 
     /// As when the brain accepts the registration
@@ -676,7 +750,13 @@ mod picture_tests {
     #[test]
     fn a_name_is_said_from_the_registration_it_went_with() {
         let mut agent = agent();
-        let named = |name| [DescriptionRecord::Unit(UnitDescription { unit: 0, name: Some(name), step: None })];
+        let named = |name| {
+            [DescriptionRecord::Unit(UnitDescription {
+                unit: 0,
+                name: Some(name),
+                step: None,
+            })]
+        };
         let said = |agent: &FeagiAgent| agent.state.sensor_name(0).expect("a sensor").name;
         agent.describe(&named("Left eye")).expect("can be written");
         assert_eq!(said(&agent), None, "not registered with it yet");
@@ -780,5 +860,85 @@ mod picture_tests {
             buffers.push(buffer(&agent));
         }
         assert_eq!(buffers[2..4], buffers[4..6]);
+    }
+
+    /// Two instruments of two channels and four notes, never connected
+    fn instruments() -> FeagiAgent {
+        let instrument = |group| {
+            CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::MidiInput))
+                .with_group(group)
+                .with_channels(2.try_into().expect("two"))
+                .with_channel_size(0, [4, 1, 1])
+                .expect("an instrument can have four notes")
+        };
+        let number = CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::Proximity));
+        let mut config = ZenohConfigurationBuilder::new();
+        config.set_ws_client_target("127.0.0.1:1".parse().expect("an address"));
+        let name = FeagiAgentIdentifier::try_new("midi").expect("a name");
+        FeagiAgent::new(
+            config.build().expect("settings"),
+            name,
+            &[instrument(0), instrument(1), number],
+            SafeStop::LeftToController,
+        )
+        .expect("an agent")
+    }
+
+    /// The columns and strengths of the notes and of the controls a channel would send
+    fn instrument_voxels(agent: &FeagiAgent, unit: usize, channel: usize) -> [Vec<(u32, f32)>; 2] {
+        let UnitState::Sensor { areas, .. } = &agent.state.units[unit] else {
+            panic!("a sensor")
+        };
+        [0, 1].map(|area| {
+            areas[area].channels[channel]
+                .iter()
+                .map(|voxel| (voxel.xyz()[0], voxel.strength_value()))
+                .collect()
+        })
+    }
+
+    #[test]
+    fn midi_channels_and_instruments_keep_their_own_notes_and_controls() {
+        let mut agent = instruments();
+        assert_eq!(agent.sensor_shape(0, 0), Some(ValueShape::MidiNotes { channels: 2, notes: 4 }));
+        assert_eq!(agent.sensor_shape(0, 1), Some(ValueShape::MidiControls { channels: 2 }));
+        let all = [Some(0.0), Some(0.25), Some(0.5), Some(0.75), Some(1.0)];
+        agent.set_sensor_midi(0, 1, &[0.0, 1.0, 0.0, 0.5], &all).expect("notes");
+        agent.set_sensor_midi(1, 0, &[1.0, 0.0, 0.0, 0.0], &[None; 5]).expect("notes");
+
+        let [notes, controls] = instrument_voxels(&agent, 0, 1);
+        assert_eq!(notes, [(5, 255.0), (7, 127.5)]);
+        let columns: Vec<u32> = controls.iter().map(|(x, _)| *x).collect();
+        assert_eq!(columns, [5, 6, 7, 8, 9]);
+        assert_eq!(instrument_voxels(&agent, 0, 0), [vec![], vec![]]);
+        assert_eq!(instrument_voxels(&agent, 1, 0), [vec![(0, 255.0)], vec![]]);
+
+        // Silence is a value, and replaces what was held
+        agent.set_sensor_midi(0, 1, &[0.0; 4], &[None; 5]).expect("silence");
+        assert_eq!(instrument_voxels(&agent, 0, 1), [vec![], vec![]]);
+        assert_eq!(instrument_voxels(&agent, 1, 0), [vec![(0, 255.0)], vec![]]);
+        agent.set_sensor_midi(0, 1, &[1.0, 0.0, 0.0, 0.0], &[None; 5]).expect("a note again");
+        assert_eq!(instrument_voxels(&agent, 0, 1), [vec![(4, 255.0)], vec![]]);
+    }
+
+    #[test]
+    fn a_midi_value_that_cannot_be_taken_leaves_notes_and_controls() {
+        let mut agent = instruments();
+        let held = [Some(1.0), None, None, None, None];
+        agent.set_sensor_midi(0, 0, &[1.0; 4], &held).expect("notes");
+        let before = instrument_voxels(&agent, 0, 0);
+
+        let short = FeagiAgentError::Value(CoderError::WrongGridLength { expected: 4, got: 3 });
+        assert_eq!(agent.set_sensor_midi(0, 0, &[0.0; 3], &held), Err(short));
+        // The notes were fine, the controls are not: neither is taken
+        let not_a_number = FeagiAgentError::Value(CoderError::ValueOutOfRange { value: 2 });
+        let controls = [None, None, Some(f32::NAN), None, None];
+        assert_eq!(agent.set_sensor_midi(0, 0, &[0.0; 4], &controls), Err(not_a_number));
+        assert_eq!(agent.set_sensor_midi(0, 2, &[0.0; 4], &held), Err(FeagiAgentError::NoSuchSensor));
+        assert_eq!(agent.set_sensor_midi(3, 0, &[0.0; 4], &held), Err(FeagiAgentError::NoSuchSensor));
+        assert_eq!(agent.set_sensor_midi(2, 0, &[0.0; 4], &held), Err(FeagiAgentError::OtherKindOfSensor));
+        assert_eq!(agent.set_sensor(0, 0, 0, &[0.0; 4]), Err(FeagiAgentError::OtherKindOfSensor));
+        assert_eq!(agent.set_sensor_picture(0, 1, 0, &[0; 4]), Err(FeagiAgentError::OtherKindOfSensor));
+        assert_eq!(instrument_voxels(&agent, 0, 0), before);
     }
 }

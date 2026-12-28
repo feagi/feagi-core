@@ -28,6 +28,8 @@ mod genome;
 mod lost_motor_values;
 #[path = "live_data/manual_stimulation.rs"]
 mod manual_stimulation;
+#[path = "live_data/midi.rs"]
+mod midi;
 #[path = "live_data/motor_limits.rs"]
 mod motor_limits;
 #[path = "live_data/motor_strengths.rs"]

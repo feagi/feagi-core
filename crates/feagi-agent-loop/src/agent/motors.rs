@@ -7,7 +7,7 @@ use crate::motor_gate::{Command, MotorGateError, Slot, SpeedLimit};
 use core::num::NonZeroUsize;
 use core::time::Duration;
 use feagi_io_units::coders::servo::DEFAULT_STEP;
-use feagi_io_units::{GazeCommands, GazeState, GridLayout, Joint, PercentageLayout, PointerState, ServoState, SlidersState, SpectrumColumn, Voxel};
+use feagi_io_units::{GazeCommands, GazeState, GridLayout, Joint, MidiControl, MidiControls, PercentageLayout, PointerState, ServoState, SlidersState, SpectrumColumn, Voxel};
 use std::time::Instant;
 
 /// Long enough for a program that fires a speed every few bursts, short enough that a motor doesn't run far
@@ -120,6 +120,10 @@ impl UnitState {
             }
             Self::Gaze { states, .. } => states.fill(GazeState::new()),
             Self::Sliders { start, state, .. } => *state = *start,
+            Self::Midi { notes, controls, .. } => {
+                notes.fill(0.0);
+                controls.fill(None);
+            }
         }
     }
 
@@ -154,11 +158,22 @@ impl UnitState {
         }
     }
 
-    /// A sound must not go on while nothing new comes. A picture stays
+    /// A sound or a note must not go on while nothing new comes. A picture stays, and so do the controls of an instrument
     pub(super) fn silence(&mut self) {
-        if let Self::Spectra { columns, changed, .. } = self {
-            columns.fill(SpectrumColumn::default());
-            changed.fill(true);
+        match self {
+            Self::Spectra { columns, changed, .. } => {
+                columns.fill(SpectrumColumn::default());
+                changed.fill(true);
+            }
+            Self::Midi { notes, .. } => notes.fill(0.0),
+            _ => {}
+        }
+    }
+
+    /// The brain said that it paused, so an instrument forgets its controls. Lost frames are no pause
+    pub(super) fn reset_controls(&mut self) {
+        if let Self::Midi { controls, .. } = self {
+            controls.fill(None);
         }
     }
 
@@ -373,6 +388,20 @@ impl UnitState {
                         .expect("the buffers were made for this layout");
                 }
             }
+            Self::Midi {
+                areas,
+                layout,
+                notes,
+                controls,
+                scratch,
+                changed,
+            } => {
+                read_voxels(areas);
+                let voxels = |area: usize| areas.get(area).map_or(&[][..], |area| &area.voxels).iter();
+                layout
+                    .decode(voxels(0), voxels(1), notes, controls, scratch, changed)
+                    .expect("the buffers were made for this layout");
+            }
         }
     }
 }
@@ -402,6 +431,7 @@ impl FeagiAgent {
             UnitState::Pointer { areas, layout, .. } => (area < areas.len()).then(|| ValueShape::Pointer {
                 channels: layout.channels().get(),
             }),
+            UnitState::Midi { layout, .. } => ValueShape::of_midi(layout).get(area).copied(),
             UnitState::Sensor { .. } | UnitState::Gaze { .. } | UnitState::Sliders { .. } => None,
         }
     }
@@ -419,7 +449,8 @@ impl FeagiAgent {
             | UnitState::Servo { areas, .. }
             | UnitState::Pointer { areas, .. }
             | UnitState::Gaze { areas, .. }
-            | UnitState::Sliders { areas, .. } => areas.len(),
+            | UnitState::Sliders { areas, .. }
+            | UnitState::Midi { areas, .. } => areas.len(),
         })
     }
 
@@ -491,6 +522,19 @@ impl FeagiAgent {
             UnitState::Switches { on, commanded, .. } if *commanded.get(usize::from(channel))? => on.get(usize::from(channel)).copied(),
             _ => None,
         }
+    }
+
+    /// The notes and controls of one channel of a MIDI output after the last burst: a strength of 0 to 1 per note, 0 when
+    /// silent, and None for a control that didn't fire.
+    /// A pause releases the notes and sets the controls to None. A lost brain releases the notes and keeps the controls
+    pub fn motor_midi(&self, unit: usize, channel: u16) -> Option<(&[f32], &MidiControls)> {
+        let UnitState::Midi { layout, notes, controls, .. } = self.open_unit(unit)? else {
+            return None;
+        };
+        let per_channel = layout.notes() as usize;
+        let notes = notes.chunks_exact(per_channel).nth(usize::from(channel))?;
+        let controls = controls.get(usize::from(channel) * MidiControl::COUNT..)?.first_chunk()?;
+        Some((notes, controls))
     }
 
     // The calls below are temporary, as is `crate::motor_gate`: pipeline stages will replace them
@@ -589,6 +633,8 @@ impl FeagiAgent {
             | UnitState::Servo { changed, .. }
             | UnitState::Pointer { changed, .. } => Some(changed),
             UnitState::Sensor { .. } | UnitState::Gaze { .. } | UnitState::Sliders { .. } => None,
+            // The MIDI coder flags every channel in every burst, which says nothing
+            UnitState::Midi { .. } => None,
         }
     }
 
@@ -726,7 +772,8 @@ impl AgentState {
                 | UnitState::Poses { .. }
                 | UnitState::Spectra { .. }
                 | UnitState::Gaze { .. }
-                | UnitState::Sliders { .. } => {}
+                | UnitState::Sliders { .. }
+                | UnitState::Midi { .. } => {}
             }
         }
     }
@@ -753,7 +800,8 @@ pub(super) fn gate_slots(units: &[UnitState]) -> (Vec<Slot>, Vec<Vec<usize>>) {
             | UnitState::Poses { .. }
             | UnitState::Spectra { .. }
             | UnitState::Gaze { .. }
-            | UnitState::Sliders { .. } => Vec::new(),
+            | UnitState::Sliders { .. }
+            | UnitState::Midi { .. } => Vec::new(),
         });
     }
     (slots, starts)
@@ -772,7 +820,7 @@ mod tests {
     use core::time::Duration;
     use feagi_interop::node::feagi_node_id::FeagiNodeID;
     use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
-    use feagi_io_units::{CorticalUnitSpawnRequest, Frames, MotorUnit, Unit};
+    use feagi_io_units::{CorticalUnitSpawnRequest, Frames, MidiLayout, MotorUnit, Unit, UnitCoder};
 
     const SIZE: [u32; 3] = [3, 1, 10];
 
@@ -918,6 +966,180 @@ mod tests {
             assert_eq!(take(&mut agent), ([0.1, 1.0, 0.4], [false, true, false]));
             slide(&mut agent, BrainState::Running, 101, &[(0, 2)]);
         }
+    }
+
+    /// Two MIDI outputs of two channels and four notes, registered
+    fn instruments() -> (FeagiAgent, [MidiLayout; 2]) {
+        let requests = [0, 1].map(|group| {
+            CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::MidiOutput))
+                .with_group(group)
+                .with_channels(2.try_into().unwrap())
+                .with_channel_size(0, [4, 1, 1])
+                .unwrap()
+        });
+        let layouts = requests.map(|request| match request.check().unwrap().coder().unwrap() {
+            UnitCoder::Midi(layout) => layout,
+            other => panic!("{other:?}"),
+        });
+        let mut network = ZenohConfigurationBuilder::new();
+        network.set_ws_server_bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)));
+        let network = network.build().unwrap();
+        let mut agent = FeagiAgent::new(network, None::<FeagiAgentIdentifier>, &requests, SafeStop::LeftToController).unwrap();
+        register_instruments(&mut agent, &requests);
+        (agent, layouts)
+    }
+
+    fn register_instruments(agent: &mut FeagiAgent, requests: &[CorticalUnitSpawnRequest]) {
+        let node = FeagiNodeID::new_random();
+        let areas = requests
+            .iter()
+            .enumerate()
+            .flat_map(|(unit, request)| {
+                let checked = request.check().unwrap();
+                checked.areas(0).enumerate().map(move |(area, new)| RegisteredArea {
+                    unit: unit as u8,
+                    area: area as u8,
+                    size: new.size(),
+                })
+            })
+            .collect();
+        let registration = AcceptedRegistration {
+            skipped_kinds: 0,
+            session: core::num::NonZeroU32::MIN,
+            time_ms: 0,
+            areas,
+            stimulated_areas: Default::default(),
+            has_death_signal: false,
+            created: Default::default(),
+        };
+        let registered = Registered {
+            sensor_key: sensor_key(node, node),
+            brain_keys: brain_frame_keys(node, node),
+            registration,
+        };
+        agent.state.registered(registered, Instant::now());
+    }
+
+    /// A burst in which these voxels fired, each in an area by its number
+    fn fire(agent: &mut FeagiAgent, burst: u32, fired: &[(u16, Voxel)]) {
+        let header = BrainHeader {
+            state: BrainState::Running,
+            session: 1,
+            burst,
+            sensor_note: SensorNote::Nothing,
+            refused: None,
+            microseconds_between_bursts: 10_000,
+            has_motor_values: true,
+            time_ms: 0,
+        };
+        let mut buffer = [0; 1024];
+        let mut writer = FrameWriter::new_brain(&mut buffer, header).expect("room");
+        for number in 0..4u16 {
+            let size = agent.state.units.iter().find_map(|unit| match unit {
+                UnitState::Midi { areas, .. } => areas.iter().find(|area| area.number == Some(number)).map(|area| area.size),
+                _ => None,
+            });
+            let mut in_area = fired.iter().filter(|(area, _)| *area == number).peekable();
+            if in_area.peek().is_some() {
+                writer.start_area(number).expect("room");
+            }
+            for (_, voxel) in in_area {
+                let place = place_of(voxel.xyz(), size.expect("registered")).expect("in the area");
+                writer.write_voxel(place, voxel.strength_value()).expect("room");
+            }
+        }
+        let length = writer.finish().len();
+        agent.state.on_frame(&buffer[..length], Instant::now(), Instant::now()).expect("a burst");
+    }
+
+    /// The voxels of one channel as its coder writes them, for the areas of the instrument at `unit`
+    fn played(layout: MidiLayout, unit: u16, channel: u16, notes: &[f32], controls: &MidiControls) -> Vec<(u16, Voxel)> {
+        let mut voxels = Vec::new();
+        layout
+            .encode_notes(channel, notes, |voxel| {
+                voxels.push((2 * unit, voxel));
+                Ok(())
+            })
+            .unwrap();
+        layout
+            .encode_controls(channel, controls, |voxel| {
+                voxels.push((2 * unit + 1, voxel));
+                Ok(())
+            })
+            .unwrap();
+        voxels
+    }
+
+    #[test]
+    fn a_pause_resets_the_controls_and_a_loss_keeps_them_and_both_release_the_notes() {
+        let (mut agent, [first, _]) = instruments();
+        let none = [None; MidiControl::COUNT];
+        let all = [Some(1.0); MidiControl::COUNT];
+        let held = played(first, 0, 0, &[0.0, 1.0, 0.0, 0.0], &all);
+        let silent = [0.0; 4];
+
+        fire(&mut agent, 100, &held);
+        let lost = agent.state.on_time(Instant::now() + Duration::from_secs(1)).expect("silent");
+        agent.keep(lost);
+        assert_eq!(agent.motor_midi(0, 0), Some((silent.as_slice(), &all)));
+
+        fire(&mut agent, 101, &held);
+        let mut buffer = [0; 64];
+        let header = BrainHeader {
+            state: BrainState::Paused,
+            session: 1,
+            burst: 101,
+            sensor_note: SensorNote::Nothing,
+            refused: None,
+            microseconds_between_bursts: 10_000,
+            has_motor_values: true,
+            time_ms: 0,
+        };
+        let payload = FrameWriter::new_brain(&mut buffer, header).expect("room").finish();
+        let paused = agent.state.on_frame(payload, Instant::now(), Instant::now());
+        assert!(matches!(paused, Some(AgentEvent::Paused)));
+        assert_eq!(agent.motor_midi(0, 0), Some((silent.as_slice(), &none)));
+    }
+
+    #[test]
+    fn midi_notes_and_controls_are_given_per_instrument_and_released_by_a_silent_burst() {
+        let (mut agent, [first, second]) = instruments();
+        assert_eq!(agent.motor_shape(0, 0), Some(ValueShape::MidiNotes { channels: 2, notes: 4 }));
+        assert_eq!(agent.motor_shape(0, 1), Some(ValueShape::MidiControls { channels: 2 }));
+        assert_eq!(agent.motor_shape(0, 2), None);
+        let all = [Some(1.0), Some(0.0), Some(1.0), Some(0.0), Some(1.0)];
+        let silent = ([0.0; 4].as_slice(), &[None; MidiControl::COUNT]);
+
+        let mut fired = played(first, 0, 1, &[0.0, 1.0, 0.0, 0.0], &all);
+        fired.extend(played(second, 1, 0, &[0.0, 0.0, 0.0, 1.0], &[None; MidiControl::COUNT]));
+        fire(&mut agent, 100, &fired);
+        assert_eq!(agent.motor_midi(0, 1), Some(([0.0, 1.0, 0.0, 0.0].as_slice(), &all)));
+        assert_eq!(agent.motor_midi(0, 0), Some(silent));
+        assert_eq!(
+            agent.motor_midi(1, 0),
+            Some(([0.0, 0.0, 0.0, 1.0].as_slice(), &[None; MidiControl::COUNT]))
+        );
+        assert_eq!(agent.motor_midi(1, 1), Some(silent));
+        assert_eq!(agent.motor_midi(0, 2), None);
+        assert_eq!(agent.motor_midi(2, 0), None);
+        assert_eq!(agent.motor_values(0, 0), None);
+        assert_eq!(agent.changed_channels(0), None);
+
+        fire(&mut agent, 101, &[]);
+        for (unit, channel) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+            assert_eq!(agent.motor_midi(unit, channel), Some(silent), "{unit} {channel}");
+        }
+
+        fire(&mut agent, 102, &played(first, 0, 1, &[1.0, 0.0, 0.0, 0.0], &[None; MidiControl::COUNT]));
+        assert_eq!(
+            agent.motor_midi(0, 1),
+            Some(([1.0, 0.0, 0.0, 0.0].as_slice(), &[None; MidiControl::COUNT]))
+        );
+
+        // A new registration starts silent
+        let requests = agent.requests.clone();
+        register_instruments(&mut agent, &requests);
+        assert_eq!(agent.motor_midi(0, 1), Some(silent));
     }
 
     #[test]

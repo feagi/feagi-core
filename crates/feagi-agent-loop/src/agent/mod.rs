@@ -10,8 +10,10 @@ pub use crate::agent_loop::{BurstReport, LostReason};
 use crate::agent_loop::SILENCE;
 use feagi_io_units::coders::servo::DEFAULT_STEP;
 use feagi_io_units::GivenName;
-use crate::description::{write_description, Description, DescriptionRecord, UnitDescription, WriteDescriptionError, MAX_DESCRIBED_REGISTRATION_BYTES};
 use crate::connection::{ConnectionError, Node, Registered, BRAIN_FRAME_CAPACITY};
+use crate::description::{
+    write_description, Description, DescriptionRecord, UnitDescription, WriteDescriptionError, MAX_DESCRIBED_REGISTRATION_BYTES,
+};
 use crate::frames::{FrameError, SENSOR_HEADER_BYTES};
 use crate::motor_gate::MotorGate;
 use crate::motor_units::{is_in_steps, moves};
@@ -25,7 +27,7 @@ use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelReceiver;
 use feagi_basis::parallelism::feagi_channel::base_channels::base_errors::FeagiChannelReceiveError;
 use feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfiguration;
-use feagi_io_units::{AreaCoder, BooleanLayout, CoderError, CoderRule, Frames, Column, CorticalUnitSpawnRequest, GazeLayout, GazeState, Joint, JointScratch, MotorUnit, PictureLayout, PointerLayout, PointerState, PoseLayout, ServoLayout, ServoState, SlidersLayout, SlidersState, SpectrumColumn, SpectrumLayout, Unit, UnitCoder};
+use feagi_io_units::{AreaCoder, BooleanLayout, CoderError, CoderRule, Frames, Column, CorticalUnitSpawnRequest, GazeLayout, GazeState, Joint, JointScratch, MidiLayout, MotorUnit, PictureLayout, PointerLayout, PointerState, PoseLayout, ServoLayout, ServoState, SlidersLayout, SlidersState, SpectrumColumn, SpectrumLayout, Unit, UnitCoder};
 use motors::{GridMotor, MotorArea, PercentageMotor, RotaryStop};
 use sensors::{SensorArea, SensorLayout};
 use state::AgentState;
@@ -290,6 +292,18 @@ enum UnitState {
         state: SlidersState,
         scratch: Vec<Column>,
     },
+    /// The notes and controls of an instrument, decoded together
+    Midi {
+        areas: Vec<MotorArea>,
+        layout: MidiLayout,
+        /// The notes of all channels, one after the other
+        notes: Vec<f32>,
+        /// The controls of all channels, one after the other
+        controls: Vec<Option<f32>>,
+        /// The coder flags the channels it read
+        changed: Vec<bool>,
+        scratch: Vec<Column>,
+    },
 }
 
 impl UnitState {
@@ -314,6 +328,24 @@ impl UnitState {
                 .collect()
         };
         let scratch = vec![Column::default(); coder.scratch_columns()];
+        let sensor_area = |layout, size: &[u32; 3]| SensorArea {
+            layout,
+            size: *size,
+            channels: vec![Vec::new(); channels],
+            dates: vec![None; channels],
+            is_new: vec![false; channels],
+            spare: Vec::new(),
+            bytes: Vec::new(),
+            number: None,
+            is_changes: false,
+        };
+        let sensor = |areas| Self::Sensor {
+            kind: request.unit().definition().name,
+            name: None,
+            areas,
+            has_new: false,
+            was_set: false,
+        };
         match (request.unit(), coder) {
             (Unit::Sensor(_), UnitCoder::Areas(coders)) => {
                 let areas = coders
@@ -342,14 +374,22 @@ impl UnitState {
                         })
                     })
                     .collect::<Result<_, _>>()?;
-                Ok(Self::Sensor {
-                    kind: request.unit().definition().name,
-                    name: None,
-                    areas,
-                    has_new: false,
-                    was_set: false,
-                })
+                Ok(sensor(areas))
             }
+            (Unit::Sensor(_), UnitCoder::Midi(layout)) => {
+                let layouts = [SensorLayout::MidiNotes(layout), SensorLayout::MidiControls(layout)];
+                Ok(sensor(
+                    layouts.into_iter().zip(&sizes).map(|(layout, size)| sensor_area(layout, size)).collect(),
+                ))
+            }
+            (Unit::Motor(_), UnitCoder::Midi(layout)) => Ok(Self::Midi {
+                areas: motor_areas(),
+                layout,
+                notes: vec![0.0; layout.notes_total()],
+                controls: vec![None; layout.controls_total()],
+                changed: vec![false; channels],
+                scratch,
+            }),
             (Unit::Motor(motor), UnitCoder::Areas(coders)) if matches!(coders.get(0), Some(AreaCoder::Grid(_))) => {
                 let motors = coders
                     .iter()
@@ -475,7 +515,7 @@ impl UnitState {
     /// If it can move something, so that it needs the permission. On/off outputs, poses, servos, pointers and gazes always do
     fn is_movable(&self) -> bool {
         match self {
-            Self::Sensor { .. } | Self::Pictures { .. } | Self::Spectra { .. } | Self::Sliders { .. } => false,
+            Self::Sensor { .. } | Self::Pictures { .. } | Self::Spectra { .. } | Self::Sliders { .. } | Self::Midi { .. } => false,
             Self::Percentages { is_movable, .. } | Self::Grids { is_movable, .. } => *is_movable,
             Self::Switches { .. } | Self::Poses { .. } | Self::Servo { .. } | Self::Pointer { .. } | Self::Gaze { .. } => true,
         }
@@ -494,7 +534,8 @@ impl UnitState {
             | Self::Servo { areas, .. }
             | Self::Pointer { areas, .. }
             | Self::Gaze { areas, .. }
-            | Self::Sliders { areas, .. } => areas.get_mut(area).map(|area| &mut area.number),
+            | Self::Sliders { areas, .. }
+            | Self::Midi { areas, .. } => areas.get_mut(area).map(|area| &mut area.number),
         };
         if let Some(slot) = slot {
             *slot = Some(number);
@@ -1118,10 +1159,10 @@ mod tests {
         assert!(matches!(UnitState::new(0, &narrow), Err(FeagiAgentError::NotSupportedYet { unit: 0 })));
     }
 
-    /// The areas of a unit share one list of the channels that fired. With a second area, the silent one would pass
-    /// for new, so a unit like that needs a list per area first
+    /// Areas read one by one share one list of the channels that fired. With a second area, the silent one would pass
+    /// for new, so a unit like that needs a list per area first. Servo and MIDI read their areas together
     #[test]
-    fn no_motor_the_agent_takes_has_a_second_area_besides_the_servo() {
+    fn no_motor_read_area_by_area_has_a_second_area() {
         for unit in MotorUnit::ALL {
             let request = CorticalUnitSpawnRequest::new(Unit::Motor(*unit));
             match UnitState::new(0, &request) {
