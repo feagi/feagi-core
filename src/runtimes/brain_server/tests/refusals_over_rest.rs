@@ -13,7 +13,9 @@ use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 
-use crate::runtimes::brain_server::old_formats::{OldCalls, OldFormats};
+use crate::runtimes::brain_server::old_formats::{
+    EditIoPlateScopeFeagiRequestMessageError, EditIoPlatesMoveFeagiRequestMessageError, OldCalls, OldFormats, UnlockPlateError,
+};
 use crate::runtimes::brain_server::peripheral_worker::create_agent_question_channels;
 use crate::basis::feagi_basis_proc_common::define_request_message_category;
 use crate::basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiRequestCategory};
@@ -93,6 +95,11 @@ define_request_message_category! {
         "T50": { path: "t50", description: "Refused", response: { ok: bool, }, error: stub_errors::LegacyStubError, },
         "T51": { path: "t51", description: "Refused", response: { ok: bool, }, error: FeagiUnexpectedError, },
         "T52": { path: "t52", description: "Refused", response: { ok: bool, }, error: genome::ApplyChangeError, },
+        "T53": { path: "t53", description: "Refused", response: { ok: bool, }, error: connectome::ForgetAgentError, },
+        "T54": { path: "t54", description: "Refused", response: { ok: bool, }, error: connectome::EditAgentAreasScopeFeagiRequestMessageError, },
+        "T55": { path: "t55", description: "Refused", response: { ok: bool, }, error: UnlockPlateError, },
+        "T56": { path: "t56", description: "Refused", response: { ok: bool, }, error: EditIoPlatesMoveFeagiRequestMessageError, },
+        "T57": { path: "t57", description: "Refused", response: { ok: bool, }, error: EditIoPlateScopeFeagiRequestMessageError, },
     },
 }
 
@@ -199,6 +206,7 @@ fn every_refusal() -> Vec<Refused> {
     add("t09", "cortical_area::EditCorticalAreaFeagiRequestMessageError::InvalidDeviceCount", RefusalsResponses::ReadT09(Err(cortical_area::EditCorticalAreaFeagiRequestMessageError::InvalidDeviceCount)));
     add("t09", "cortical_area::EditCorticalAreaFeagiRequestMessageError::ChannelsUnknown", RefusalsResponses::ReadT09(Err(cortical_area::EditCorticalAreaFeagiRequestMessageError::ChannelsUnknown)));
     add("t09", "cortical_area::EditCorticalAreaFeagiRequestMessageError::AreaUsedByAgent", RefusalsResponses::ReadT09(Err(cortical_area::EditCorticalAreaFeagiRequestMessageError::AreaUsedByAgent)));
+    add("t09", "cortical_area::EditCorticalAreaFeagiRequestMessageError::AreaOwned", RefusalsResponses::ReadT09(Err(cortical_area::EditCorticalAreaFeagiRequestMessageError::AreaOwned)));
     add("t09", "cortical_area::EditCorticalAreaFeagiRequestMessageError::DensityNotSupported", RefusalsResponses::ReadT09(Err(cortical_area::EditCorticalAreaFeagiRequestMessageError::DensityNotSupported)));
     add("t09", "cortical_area::EditCorticalAreaFeagiRequestMessageError::TooManySynapses", RefusalsResponses::ReadT09(Err(cortical_area::EditCorticalAreaFeagiRequestMessageError::TooManySynapses)));
     add("t09", "cortical_area::EditCorticalAreaFeagiRequestMessageError::EngineDamaged", RefusalsResponses::ReadT09(Err(cortical_area::EditCorticalAreaFeagiRequestMessageError::EngineDamaged)));
@@ -249,6 +257,7 @@ fn every_refusal() -> Vec<Refused> {
     add("t10", "cortical_area::CreateCorticalAreaFeagiRequestMessageError::ResizeRefused", RefusalsResponses::ReadT10(Err(cortical_area::CreateCorticalAreaFeagiRequestMessageError::ResizeRefused { cortical_id: id(), reason: cortical_area::EditCorticalAreaFeagiRequestMessageError::ChannelsDontDivideWidth { width: 7, channels: 2 } })));
     add("t10", "cortical_area::CreateCorticalAreaFeagiRequestMessageError::ResizeRefused", RefusalsResponses::ReadT10(Err(cortical_area::CreateCorticalAreaFeagiRequestMessageError::ResizeRefused { cortical_id: id(), reason: cortical_area::EditCorticalAreaFeagiRequestMessageError::EngineDamaged })));
     add("t10", "cortical_area::CreateCorticalAreaFeagiRequestMessageError::ResizeRefused", RefusalsResponses::ReadT10(Err(cortical_area::CreateCorticalAreaFeagiRequestMessageError::ResizeRefused { cortical_id: id(), reason: cortical_area::EditCorticalAreaFeagiRequestMessageError::AreaUsedByAgent })));
+    add("t10", "cortical_area::CreateCorticalAreaFeagiRequestMessageError::ResizeRefused", RefusalsResponses::ReadT10(Err(cortical_area::CreateCorticalAreaFeagiRequestMessageError::ResizeRefused { cortical_id: id(), reason: cortical_area::EditCorticalAreaFeagiRequestMessageError::AreaOwned })));
     add("t10", "cortical_area::CreateCorticalAreaFeagiRequestMessageError::ResizeRefused", RefusalsResponses::ReadT10(Err(cortical_area::CreateCorticalAreaFeagiRequestMessageError::ResizeRefused { cortical_id: id(), reason: cortical_area::EditCorticalAreaFeagiRequestMessageError::FieldsNotSupported(names()) })));
     add("t10", "cortical_area::CreateCorticalAreaFeagiRequestMessageError::ResizeRefused", RefusalsResponses::ReadT10(Err(cortical_area::CreateCorticalAreaFeagiRequestMessageError::ResizeRefused { cortical_id: id(), reason: cortical_area::EditCorticalAreaFeagiRequestMessageError::ResizeForgetsMemories { memory_areas: forgotten(), not_listed: 3 } })));
     add("t10", "cortical_area::CreateCorticalAreaFeagiRequestMessageError::ResizeRefused", RefusalsResponses::ReadT10(Err(cortical_area::CreateCorticalAreaFeagiRequestMessageError::ResizeRefused { cortical_id: id(), reason: cortical_area::EditCorticalAreaFeagiRequestMessageError::UnitRefused(RequestError::TooManyVoxels { area: 1, channels: 2, size: [3, 4, 5] }) })));
@@ -259,6 +268,7 @@ fn every_refusal() -> Vec<Refused> {
     add("t11", "cortical_area::DeleteCorticalAreaFeagiRequestMessageError::TwinBelongsToMemory", RefusalsResponses::ReadT11(Err(cortical_area::DeleteCorticalAreaFeagiRequestMessageError::TwinBelongsToMemory)));
     add("t11", "cortical_area::DeleteCorticalAreaFeagiRequestMessageError::AreaBelongsToModulator", RefusalsResponses::ReadT11(Err(cortical_area::DeleteCorticalAreaFeagiRequestMessageError::AreaBelongsToModulator)));
     add("t11", "cortical_area::DeleteCorticalAreaFeagiRequestMessageError::AreaUsedByAgent", RefusalsResponses::ReadT11(Err(cortical_area::DeleteCorticalAreaFeagiRequestMessageError::AreaUsedByAgent)));
+    add("t11", "cortical_area::DeleteCorticalAreaFeagiRequestMessageError::AreaOwned", RefusalsResponses::ReadT11(Err(cortical_area::DeleteCorticalAreaFeagiRequestMessageError::AreaOwned)));
     add("t11", "cortical_area::DeleteCorticalAreaFeagiRequestMessageError::EngineRefusedRemoval", RefusalsResponses::ReadT11(Err(cortical_area::DeleteCorticalAreaFeagiRequestMessageError::EngineRefusedRemoval)));
     add("t11", "cortical_area::DeleteCorticalAreaFeagiRequestMessageError::EngineDamaged", RefusalsResponses::ReadT11(Err(cortical_area::DeleteCorticalAreaFeagiRequestMessageError::EngineDamaged)));
     add("t11", "cortical_area::DeleteCorticalAreaFeagiRequestMessageError::ConnectomeEditFailed", RefusalsResponses::ReadT11(Err(cortical_area::DeleteCorticalAreaFeagiRequestMessageError::ConnectomeEditFailed)));
@@ -269,6 +279,7 @@ fn every_refusal() -> Vec<Refused> {
     add("t12", "cortical_area::DeleteMultiCorticalAreaFeagiRequestMessageError::TwinBelongsToMemory", RefusalsResponses::ReadT12(Err(cortical_area::DeleteMultiCorticalAreaFeagiRequestMessageError::TwinBelongsToMemory)));
     add("t12", "cortical_area::DeleteMultiCorticalAreaFeagiRequestMessageError::AreaBelongsToModulator", RefusalsResponses::ReadT12(Err(cortical_area::DeleteMultiCorticalAreaFeagiRequestMessageError::AreaBelongsToModulator)));
     add("t12", "cortical_area::DeleteMultiCorticalAreaFeagiRequestMessageError::AreaUsedByAgent", RefusalsResponses::ReadT12(Err(cortical_area::DeleteMultiCorticalAreaFeagiRequestMessageError::AreaUsedByAgent)));
+    add("t12", "cortical_area::DeleteMultiCorticalAreaFeagiRequestMessageError::AreaOwned", RefusalsResponses::ReadT12(Err(cortical_area::DeleteMultiCorticalAreaFeagiRequestMessageError::AreaOwned)));
     add("t12", "cortical_area::DeleteMultiCorticalAreaFeagiRequestMessageError::EngineRefusedRemoval", RefusalsResponses::ReadT12(Err(cortical_area::DeleteMultiCorticalAreaFeagiRequestMessageError::EngineRefusedRemoval)));
     add("t12", "cortical_area::DeleteMultiCorticalAreaFeagiRequestMessageError::EngineDamaged", RefusalsResponses::ReadT12(Err(cortical_area::DeleteMultiCorticalAreaFeagiRequestMessageError::EngineDamaged)));
     add("t12", "cortical_area::DeleteMultiCorticalAreaFeagiRequestMessageError::ConnectomeEditFailed", RefusalsResponses::ReadT12(Err(cortical_area::DeleteMultiCorticalAreaFeagiRequestMessageError::ConnectomeEditFailed)));
@@ -279,6 +290,7 @@ fn every_refusal() -> Vec<Refused> {
     add("t13", "cortical_area::CreateMoveGroupsFeagiRequestMessageError::ListedTwice", RefusalsResponses::ReadT13(Err(cortical_area::CreateMoveGroupsFeagiRequestMessageError::ListedTwice)));
     add("t13", "cortical_area::CreateMoveGroupsFeagiRequestMessageError::GroupTaken", RefusalsResponses::ReadT13(Err(cortical_area::CreateMoveGroupsFeagiRequestMessageError::GroupTaken)));
     add("t13", "cortical_area::CreateMoveGroupsFeagiRequestMessageError::AreaUsedByAgent", RefusalsResponses::ReadT13(Err(cortical_area::CreateMoveGroupsFeagiRequestMessageError::AreaUsedByAgent)));
+    add("t13", "cortical_area::CreateMoveGroupsFeagiRequestMessageError::AreaOwned", RefusalsResponses::ReadT13(Err(cortical_area::CreateMoveGroupsFeagiRequestMessageError::AreaOwned)));
     add("t13", "cortical_area::CreateMoveGroupsFeagiRequestMessageError::NotImplemented", RefusalsResponses::ReadT13(Err(cortical_area::CreateMoveGroupsFeagiRequestMessageError::NotImplemented)));
     add("t14", "cortical_area::EditResetWeightsFeagiRequestMessageError::CorticalAreaNotFound", RefusalsResponses::ReadT14(Err(cortical_area::EditResetWeightsFeagiRequestMessageError::CorticalAreaNotFound)));
     add("t14", "cortical_area::EditResetWeightsFeagiRequestMessageError::EmptyAreaList", RefusalsResponses::ReadT14(Err(cortical_area::EditResetWeightsFeagiRequestMessageError::EmptyAreaList)));
@@ -458,6 +470,7 @@ fn every_refusal() -> Vec<Refused> {
     add("t47", "region::EditRegionError::NothingToChange", RefusalsResponses::ReadT47(Err(region::EditRegionError::NothingToChange)));
     add("t47", "region::EditRegionError::TwinBelongsToMemory", RefusalsResponses::ReadT47(Err(region::EditRegionError::TwinBelongsToMemory)));
     add("t47", "region::EditRegionError::AreaUsedByAgent", RefusalsResponses::ReadT47(Err(region::EditRegionError::AreaUsedByAgent)));
+    add("t47", "region::EditRegionError::AreaOwned", RefusalsResponses::ReadT47(Err(region::EditRegionError::AreaOwned)));
     add("t47", "region::EditRegionError::EngineRefusedRemoval", RefusalsResponses::ReadT47(Err(region::EditRegionError::EngineRefusedRemoval)));
     add("t47", "region::EditRegionError::EngineDamaged", RefusalsResponses::ReadT47(Err(region::EditRegionError::EngineDamaged)));
     add("t47", "region::EditRegionError::ConnectomeEditFailed", RefusalsResponses::ReadT47(Err(region::EditRegionError::ConnectomeEditFailed)));
@@ -487,6 +500,20 @@ fn every_refusal() -> Vec<Refused> {
     add("t52", "genome::ApplyChangeError::NothingToChange", RefusalsResponses::ReadT52(Err(genome::ApplyChangeError::NothingToChange)));
     add("t52", "genome::ApplyChangeError::PartlyMade", RefusalsResponses::ReadT52(Err(genome::ApplyChangeError::PartlyMade)));
     add("t52", "genome::ApplyChangeError::EngineFailed", RefusalsResponses::ReadT52(Err(genome::ApplyChangeError::EngineFailed)));
+    add("t53", "connectome::ForgetAgentError::NotAnAgentId", RefusalsResponses::ReadT53(Err(connectome::ForgetAgentError::NotAnAgentId)));
+    add("t53", "connectome::ForgetAgentError::UnknownAgent", RefusalsResponses::ReadT53(Err(connectome::ForgetAgentError::UnknownAgent)));
+    add("t53", "connectome::ForgetAgentError::AgentConnected", RefusalsResponses::ReadT53(Err(connectome::ForgetAgentError::AgentConnected)));
+    add("t53", "connectome::ForgetAgentError::NotImplemented", RefusalsResponses::ReadT53(Err(connectome::ForgetAgentError::NotImplemented)));
+    add("t54", "connectome::EditAgentAreasScopeFeagiRequestMessageError::EmptyScope", RefusalsResponses::ReadT54(Err(connectome::EditAgentAreasScopeFeagiRequestMessageError::EmptyScope)));
+    add("t54", "connectome::EditAgentAreasScopeFeagiRequestMessageError::NotImplemented", RefusalsResponses::ReadT54(Err(connectome::EditAgentAreasScopeFeagiRequestMessageError::NotImplemented)));
+    add("t55", "UnlockPlateError::Forget", RefusalsResponses::ReadT55(Err(UnlockPlateError::Forget(connectome::ForgetAgentError::NotAnAgentId))));
+    add("t55", "UnlockPlateError::Forget", RefusalsResponses::ReadT55(Err(UnlockPlateError::Forget(connectome::ForgetAgentError::UnknownAgent))));
+    add("t55", "UnlockPlateError::Forget", RefusalsResponses::ReadT55(Err(UnlockPlateError::Forget(connectome::ForgetAgentError::AgentConnected))));
+    add("t55", "UnlockPlateError::NotImplemented", RefusalsResponses::ReadT55(Err(UnlockPlateError::NotImplemented)));
+    add("t56", "EditIoPlatesMoveFeagiRequestMessageError::NotAvailable", RefusalsResponses::ReadT56(Err(EditIoPlatesMoveFeagiRequestMessageError::NotAvailable)));
+    add("t56", "EditIoPlatesMoveFeagiRequestMessageError::NotImplemented", RefusalsResponses::ReadT56(Err(EditIoPlatesMoveFeagiRequestMessageError::NotImplemented)));
+    add("t57", "EditIoPlateScopeFeagiRequestMessageError::EmptyScope", RefusalsResponses::ReadT57(Err(EditIoPlateScopeFeagiRequestMessageError::EmptyScope)));
+    add("t57", "EditIoPlateScopeFeagiRequestMessageError::NotImplemented", RefusalsResponses::ReadT57(Err(EditIoPlateScopeFeagiRequestMessageError::NotImplemented)));
     refusals
 }
 

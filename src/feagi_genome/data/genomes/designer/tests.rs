@@ -5290,3 +5290,40 @@ fn a_change_that_stops_and_cannot_be_resumed_says_that_the_brain_stays_paused() 
 }
 
 //endregion
+
+//region Forget and scope
+
+#[test]
+fn a_connected_agent_is_not_forgotten_and_a_forgotten_unit_goes_to_the_next_with_its_wiring() {
+    let (mut brain, ids, areas) = brain_with(&[vision(8)]);
+    brain.designer.note_areas_used_by_agent(7, areas[0].clone());
+    assert_eq!(brain.designer.forget_disconnected_owner(&owner(1)), Err(NotForgotten::Connected));
+    brain.designer.release_areas_used_by_agent(7);
+    assert_eq!(brain.designer.forget_disconnected_owner(&owner(2)), Err(NotForgotten::Unknown));
+    assert_eq!(brain.designer.forget_disconnected_owner(&owner(1)), Ok(areas[0].clone()));
+    assert!(brain.designer.unit_owners.is_empty());
+    assert!(brain.designer.cortical_areas[&areas[0][0]].1.incoming_mappings.contains(&ids.a));
+
+    let asked = Registration { owner: owner(2), label: owner_label("next"), units: &[vision(8)], stimulated: &[], unit_names: &[], ending: &[] };
+    let done = block_on_thread(brain.designer.apply_registration(&asked)).unwrap();
+    assert!(done.made.is_empty());
+    assert_eq!(done.taken_over, areas[0]);
+    assert_eq!(brain.record_of(2), [(vision(8).unit(), 0, 0, areas[0].clone())]);
+    assert!(brain.designer.cortical_areas[&areas[0][0]].1.incoming_mappings.contains(&ids.a));
+    brain.stop();
+}
+
+#[test]
+fn another_scope_of_the_running_brain_drops_every_owner_and_no_connection() {
+    let (mut brain, ids, areas) = brain_with(&[vision(8)]);
+    // A brain that had no scope takes the first one and keeps its owners
+    assert!(brain.designer.enter_owner_scope("here").is_empty());
+    assert!(brain.designer.enter_owner_scope("here").is_empty());
+    assert_eq!(brain.designer.enter_owner_scope("there"), [owner(1)]);
+    assert!(brain.designer.unit_owners.is_empty());
+    assert_eq!(brain.designer.owner_scope(), Some("there"));
+    assert!(brain.designer.cortical_areas[&areas[0][0]].1.incoming_mappings.contains(&ids.a));
+    brain.stop();
+}
+
+//endregion

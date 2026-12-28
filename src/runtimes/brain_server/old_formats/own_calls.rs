@@ -14,6 +14,7 @@ use crate::feagi_genome::genome_worker::genome_server::requests::categories::pre
 use crate::feagi_genome::genome_worker::genome_server::requests::category_structs::GenomeManagerRequesters;
 use crate::feagi_interop::transport::rest::server::server_basis::RestRefusals;
 
+use super::agent_plates::{answer_plates, AgentPlateRequestCategory, AgentPlateRequests, Connectome};
 use super::area_edits::{answer, CorticalAreas, OldAreaEditRequestCategory, OldAreaEditRequests};
 use super::old_rule_names::{answer_mapping, answer_rule, Mappings, Rules};
 use super::repeated_changes::{answer_change, Genome, RepeatedChangeRequestCategory, RepeatedChangeRequests};
@@ -30,6 +31,7 @@ pub(crate) type OldCallRequesters = (
     FeagiCategoryRequester<CorticalMappingRequestCategory, Channels>,
     FeagiCategoryRequester<MorphologyRequestCategory, Channels>,
     FeagiCategoryRequester<RepeatedChangeRequestCategory, Channels>,
+    FeagiCategoryRequester<AgentPlateRequestCategory, Channels>,
 );
 
 /// What answers these calls. Each of them waits on the genome manager
@@ -38,6 +40,8 @@ pub(crate) struct OldCallsWork {
     mapping_calls: FeagiCategoryResponder<CorticalMappingRequestCategory, Channels>,
     rule_calls: FeagiCategoryResponder<MorphologyRequestCategory, Channels>,
     change_calls: FeagiCategoryResponder<RepeatedChangeRequestCategory, Channels>,
+    plate_calls: FeagiCategoryResponder<AgentPlateRequestCategory, Channels>,
+    connectome: Connectome,
     cortical_areas: CorticalAreas,
     mappings: Mappings,
     rules: Rules,
@@ -45,17 +49,24 @@ pub(crate) struct OldCallsWork {
 }
 
 pub(crate) fn create_old_calls(genome: &GenomeManagerRequesters<Channels>) -> (OldCallRequesters, OldCallsWork) {
-    create_old_calls_to(genome.cortical_area.clone(), genome.cortical_mapping.clone(), genome.morphology.clone(), genome.genome.clone())
+    create_old_calls_to(genome.cortical_area.clone(), genome.cortical_mapping.clone(), genome.morphology.clone(), genome.genome.clone(), genome.connectome.clone())
 }
 
 /// As [`create_old_calls`], with only what the calls are sent on to
-pub(crate) fn create_old_calls_to(cortical_areas: CorticalAreas, mappings: Mappings, rules: Rules, genome: Genome) -> (OldCallRequesters, OldCallsWork) {
+pub(crate) fn create_old_calls_to(
+    cortical_areas: CorticalAreas,
+    mappings: Mappings,
+    rules: Rules,
+    genome: Genome,
+    connectome: Connectome,
+) -> (OldCallRequesters, OldCallsWork) {
     let (edit_requester, old_edits) = OldAreaEditRequestCategory::spawn_alloc_requester_responser_pair(QUEUE_LENGTH);
     let (mapping_requester, mapping_calls) = CorticalMappingRequestCategory::spawn_alloc_requester_responser_pair(QUEUE_LENGTH);
     let (rule_requester, rule_calls) = MorphologyRequestCategory::spawn_alloc_requester_responser_pair(QUEUE_LENGTH);
     let (change_requester, change_calls) = RepeatedChangeRequestCategory::spawn_alloc_requester_responser_pair(QUEUE_LENGTH);
-    let work = OldCallsWork { old_edits, mapping_calls, rule_calls, change_calls, cortical_areas, mappings, rules, genome };
-    ((edit_requester, mapping_requester, rule_requester, change_requester), work)
+    let (plate_requester, plate_calls) = AgentPlateRequestCategory::spawn_alloc_requester_responser_pair(QUEUE_LENGTH);
+    let work = OldCallsWork { old_edits, mapping_calls, rule_calls, change_calls, plate_calls, connectome, cortical_areas, mappings, rules, genome };
+    ((edit_requester, mapping_requester, rule_requester, change_requester, plate_requester), work)
 }
 
 pub(crate) fn old_call_configurables() -> (
@@ -63,12 +74,14 @@ pub(crate) fn old_call_configurables() -> (
     &'static <CorticalMappingRequestCategory as FeagiRequestCategory>::Configurables,
     &'static <MorphologyRequestCategory as FeagiRequestCategory>::Configurables,
     &'static <RepeatedChangeRequestCategory as FeagiRequestCategory>::Configurables,
+    &'static <AgentPlateRequestCategory as FeagiRequestCategory>::Configurables,
 ) {
     (
         OldAreaEditRequestCategory::EMPTY_CONFIGURABLES.expect("the category of old edit calls declares no configurables"),
         CorticalMappingRequestCategory::EMPTY_CONFIGURABLES.expect("the category of mappings declares no configurables"),
         MorphologyRequestCategory::EMPTY_CONFIGURABLES.expect("the category of morphologies declares no configurables"),
         RepeatedChangeRequestCategory::EMPTY_CONFIGURABLES.expect("the category of repeated changes declares no configurables"),
+        AgentPlateRequestCategory::EMPTY_CONFIGURABLES.expect("the category of agent plates declares no configurables"),
     )
 }
 
@@ -85,11 +98,18 @@ impl RestRefusals<RepeatedChangeRequestCategory> for BrainRefusals {
     }
 }
 
+impl RestRefusals<AgentPlateRequestCategory> for BrainRefusals {
+    fn refuse(&self, method: FeagiMessageEnum, _request: &AgentPlateRequests) -> Option<(u16, &'static str)> {
+        self.without_brain(method)
+    }
+}
+
 impl OldCallsWork {
     /// Answers the calls until the server stops. Each category has a loop of its own, which owns the responder and takes one request
     /// after another with `async_process_next`. It is dropped before the worker stops only if the genome's worker is gone
     pub(crate) async fn answer(self) -> Infallible {
-        let Self { old_edits, mapping_calls, rule_calls, change_calls, cortical_areas, mut mappings, rules, mut genome } = self;
+        let Self { old_edits, mapping_calls, rule_calls, change_calls, plate_calls, mut connectome, cortical_areas, mut mappings, rules, mut genome } =
+            self;
         let (mut edited_areas, mut mapped_areas, mut changed_areas) = (cortical_areas.clone(), cortical_areas.clone(), cortical_areas);
         let (mut mapping_rules, mut changed_rules, mut rules) = (rules.clone(), rules.clone(), rules);
         // Only a closed channel fails, and then nothing more comes
@@ -115,7 +135,11 @@ impl OldCallsWork {
             .await;
             pending::<Infallible>().await
         });
-        side_by_side(edits, mapping, naming, repeating).await
+        let plates = pin!(async {
+            answer_while_genome(plate_calls, async |request| answer_plates(&mut connectome, request).await).await;
+            pending::<Infallible>().await
+        });
+        side_by_side(edits, mapping, naming, repeating, plates).await
     }
 }
 
@@ -144,12 +168,13 @@ async fn answer_while_genome<Category: FeagiRequestCategory>(
     .await
 }
 
-/// Moves all four on each time it is polled, so that none waits for another
+/// Moves all five on each time it is polled, so that none waits for another
 async fn side_by_side(
     mut first: impl Future<Output = Infallible> + Unpin,
     mut second: impl Future<Output = Infallible> + Unpin,
     mut third: impl Future<Output = Infallible> + Unpin,
     mut fourth: impl Future<Output = Infallible> + Unpin,
+    mut fifth: impl Future<Output = Infallible> + Unpin,
 ) -> Infallible {
     poll_fn(|context| {
         // They never end
@@ -157,6 +182,7 @@ async fn side_by_side(
         let _ = Pin::new(&mut second).poll(context);
         let _ = Pin::new(&mut third).poll(context);
         let _ = Pin::new(&mut fourth).poll(context);
+        let _ = Pin::new(&mut fifth).poll(context);
         Poll::Pending
     })
     .await

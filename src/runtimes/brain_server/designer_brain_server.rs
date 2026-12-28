@@ -95,9 +95,13 @@ type RestGroup = (
     FeagiCategoryRequester<NetworkRequestCategory, ChannelBackend>,
 );
 
-/// [`RestGroup`] without [`OldCallRequesters`], as the genome manager's own categories describe the same paths
+/// [`RestGroup`] without [`OldCallRequesters`], as the genome manager's own categories describe the same paths, but for the old calls
+/// about IO plates, which have paths of their own
 #[cfg(any(test, feature = "rest_open_api"))]
-type DocumentedGroup = (
+type DocumentedGroup = super::served::Documented<CoreCalls>;
+
+#[cfg(any(test, feature = "rest_open_api"))]
+type CoreCalls = (
     (FeagiCategoryRequester<GenomeFileRequestCategory, ChannelBackend>, FeagiCategoryRequester<UploadCategory, ChannelBackend>),
     GenomeManagerRequesters<ChannelBackend>,
     FeagiCategoryRequester<SystemRequestCategory, ChannelBackend>,
@@ -141,7 +145,8 @@ pub(super) const REST_MAX_BODY_LEN: usize = 2 * 1024 * 1024;
 /// itself, and stops them when stopped
 pub struct DesignerBrainServerWorkerBuilder {
     pub rest_server_socket: core::net::SocketAddr,
-    /// Which web pages may use the REST server. Pages that are not allowed are refused
+    /// Which web pages may use the REST server. Pages that are not allowed are refused. Whoever can reach the server can read the
+    /// IDs of the agents there, and use them
     pub rest_web_page_access: WebPageAccess,
     /// Whether an agent that registers gets the areas the genome lacks. On unless turned off
     pub auto_create_missing_cortical_areas: bool,
@@ -622,7 +627,7 @@ mod file_worker_stop_tests {
 
         let mut upload_requester = upload_requester.clone();
         std::thread::spawn(move || {
-            let upload = CreateUploadFeagiRequestMessage { genome: Vec::new(), file_name: None };
+            let upload = CreateUploadFeagiRequestMessage { genome: Vec::new(), file_name: None, scope: None };
             let _ = block_on_thread(upload_requester.make_request(GenomeUploadRequests::CreateUpload(upload)));
         });
         let start = Instant::now();
@@ -659,7 +664,7 @@ mod tests {
     use core::task::Poll;
     use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome::GenomeRequestCategory;
     use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::{
-        CorticalAreaRequestCategory, CorticalMappingRequestCategory, MorphologyRequestCategory, ReadInfoFeagiRequestMessage,
+        ConnectomeRequestCategory, CorticalAreaRequestCategory, CorticalMappingRequestCategory, MorphologyRequestCategory, ReadInfoFeagiRequestMessage,
         ReadMappingListFeagiRequestMessage,
     };
 
@@ -670,7 +675,8 @@ mod tests {
         let (mappings, _) = CorticalMappingRequestCategory::spawn_alloc_requester_responser_pair(1);
         let (rules, _) = MorphologyRequestCategory::spawn_alloc_requester_responser_pair(1);
         let (genome, _) = GenomeRequestCategory::spawn_alloc_requester_responser_pair(1);
-        let ((old_edits, ..), work) = create_old_calls_to(cortical_areas, mappings, rules, genome);
+        let (connectome, _) = ConnectomeRequestCategory::spawn_alloc_requester_responser_pair(1);
+        let ((old_edits, ..), work) = create_old_calls_to(cortical_areas, mappings, rules, genome, connectome);
         (old_edits, work)
     }
 
@@ -755,7 +761,8 @@ mod tests {
         let (mappings, _) = CorticalMappingRequestCategory::spawn_alloc_requester_responser_pair(1);
         let (rules, _) = MorphologyRequestCategory::spawn_alloc_requester_responser_pair(1);
         let (genome, _) = GenomeRequestCategory::spawn_alloc_requester_responser_pair(1);
-        let ((_, mut mapping_calls, mut rule_calls, _), work) = create_old_calls_to(cortical_areas, mappings, rules, genome);
+        let (connectome, _) = ConnectomeRequestCategory::spawn_alloc_requester_responser_pair(1);
+        let ((_, mut mapping_calls, mut rule_calls, ..), work) = create_old_calls_to(cortical_areas, mappings, rules, genome, connectome);
         let mut slow_calls = pin!(work.answer());
         block_on_thread(polled_beside(
             async {

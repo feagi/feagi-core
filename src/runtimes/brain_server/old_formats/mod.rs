@@ -3,6 +3,7 @@
 //! edit, and the old names of connectivity rules, which it turns into the current ones, also in a change that is to be repeated. Nothing
 //! else depends on it
 
+mod agent_plates;
 mod area_edits;
 mod area_words;
 mod body_and_query;
@@ -22,6 +23,9 @@ mod repeated_changes;
 mod replies;
 mod requests;
 
+pub use agent_plates::AgentPlateRequestCategory;
+#[cfg(test)]
+pub(crate) use agent_plates::{EditIoPlateScopeFeagiRequestMessageError, EditIoPlatesMoveFeagiRequestMessageError, UnlockPlateError};
 pub use area_edits::OldAreaEditRequestCategory;
 pub(crate) use own_calls::{create_old_calls, old_call_configurables, OldCallRequesters, OldCallsWork};
 #[cfg(test)]

@@ -9,3 +9,15 @@ pub(super) use super::old_formats::{
 pub(super) use super::rest_forms::{create_old_calls, old_call_configurables, CurrentForms as Forms, OldCallRequesters, OldCallsWork};
 #[cfg(not(feature = "old-formats"))]
 pub(super) use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_upload::GenomeFileUploads as Uploads;
+
+/// The calls the API description lists: those of the core, and the old ones that have paths of their own
+#[cfg(all(feature = "old-formats", any(test, feature = "rest_open_api")))]
+pub(super) type Documented<Core> = (
+    Core,
+    crate::basis::feagi_message::request::feagi_request_message_category::FeagiCategoryRequester<
+        super::old_formats::AgentPlateRequestCategory,
+        crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend,
+    >,
+);
+#[cfg(all(not(feature = "old-formats"), any(test, feature = "rest_open_api")))]
+pub(super) type Documented<Core> = Core;

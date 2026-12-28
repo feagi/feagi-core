@@ -1004,4 +1004,4 @@ pub mod description;
 mod schema_11;
 
 #[cfg(test)]
-mod tests;
+pub(in crate::feagi_genome) mod tests;

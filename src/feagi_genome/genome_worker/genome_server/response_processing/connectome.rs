@@ -5,11 +5,16 @@ use super::cortical_area::{cortical_area_info, neuron_count_of};
 use super::learning::learning_frozen;
 use super::memory_inspection::memory_neuron;
 use super::neuron_state::read_neuron_state;
-use crate::feagi_genome::data::genomes::designer::GenomeDesigner;
+use crate::feagi_genome::data::genomes::designer::{GenomeDesigner, NotForgotten};
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
+use crate::feagi_interop::node::agent_uuid::{AgentUuidBytes, AGENT_UUID_TEXT_LENGTH};
+use crate::basis::feagi_id::feagi_id::FeagiID;
 use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
 use crate::feagi_genome::genome_worker::genome_server::requests::unit_codes;
 // Other categories have stats of their own, so this name is not unique in the prelude
-use crate::feagi_genome::genome_worker::genome_server::requests::categories::connectome::{ConnectomeCorticalTypeGroup, ReadStatsFeagiRequestMessageResponse};
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::connectome::{
+    AgentAreasInfo, AgentUnitInfo, ConnectomeCorticalTypeGroup, ForgetAgentError, ReadStatsFeagiRequestMessageResponse,
+};
 use crate::basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryResponder, FeagiRequestCategory};
 use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
@@ -31,6 +36,9 @@ pub(in crate::feagi_genome) async fn connectome_response<FIQ: FeagiIndexQuantiza
                     .collect();
                 ConnectomeResponses::ReadCorticalAreasListDetailed(Ok(ReadCorticalAreasListDetailedFeagiRequestMessageResponse { areas }))
             }
+            ConnectomeRequests::ReadAgentAreas(_) => ConnectomeResponses::ReadAgentAreas(Ok(agent_areas(graph))),
+            ConnectomeRequests::DeleteAgentAreas(request) => ConnectomeResponses::DeleteAgentAreas(forget_agent(graph, &request.agent_uuid)),
+            ConnectomeRequests::EditAgentAreasScope(request) => ConnectomeResponses::EditAgentAreasScope(set_scope(graph, &request.scope)),
             ConnectomeRequests::ReadCorticalAreaListTypes(_) => {
                 ConnectomeResponses::ReadCorticalAreaListTypes(Ok(ReadCorticalAreaListTypesFeagiRequestMessageResponse {
                     types: areas_by_unit(graph),
@@ -70,6 +78,82 @@ pub(in crate::feagi_genome) async fn connectome_response<FIQ: FeagiIndexQuantiza
         })
         .await
         .is_ok()
+}
+
+fn uuid_text(uuid: AgentUuidBytes) -> String {
+    uuid.write_uuid_text(&mut [0; AGENT_UUID_TEXT_LENGTH]).to_string()
+}
+
+/// The records of the agents, and the sensor and motor areas of nobody
+fn agent_areas<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>) -> ReadAgentAreasFeagiRequestMessageResponse {
+    let mut records: Vec<_> = graph.owner_records().iter().collect();
+    records.sort_by_key(|(uuid, _)| uuid.get_id_bytes());
+    let agents = records
+        .into_iter()
+        .map(|(uuid, record)| AgentAreasInfo {
+            agent_uuid: uuid_text(*uuid),
+            label: (!record.label.is_empty()).then(|| record.label.as_str().to_string()),
+            connected: graph.is_owner_connected(record),
+            units: record
+                .units
+                .iter()
+                .map(|unit| AgentUnitInfo {
+                    kind: unit_codes::unit_key(unit.kind).to_string(),
+                    asked_group: unit.asked_group,
+                    group: unit.group,
+                    cortical_area_ids: unit.areas.iter().map(|id| id.to_base_64()).collect(),
+                })
+                .collect(),
+        })
+        .collect();
+    let mut unowned_sensor_area_ids = Vec::new();
+    let mut unowned_motor_area_ids = Vec::new();
+    for id in graph.cortical_areas.keys() {
+        let list = match id {
+            CorticalIdentifier::Sensor(_) => &mut unowned_sensor_area_ids,
+            CorticalIdentifier::Motor(_) => &mut unowned_motor_area_ids,
+            _ => continue,
+        };
+        if graph.owner_of(id).is_none() {
+            list.push(id.to_base_64());
+        }
+    }
+    unowned_sensor_area_ids.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+    unowned_motor_area_ids.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+    ReadAgentAreasFeagiRequestMessageResponse {
+        agents,
+        unowned_sensor_area_ids,
+        unowned_motor_area_ids,
+        scope: graph.owner_scope().map(str::to_string),
+    }
+}
+
+fn forget_agent<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    agent_uuid: &str,
+) -> Result<DeleteAgentAreasFeagiRequestMessageResponse, ForgetAgentError> {
+    let uuid = AgentUuidBytes::from_uuid_text(agent_uuid).map_err(|_| ForgetAgentError::NotAnAgentId)?;
+    let areas = graph.forget_disconnected_owner(&uuid).map_err(|refused| match refused {
+        NotForgotten::Unknown => ForgetAgentError::UnknownAgent,
+        NotForgotten::Connected => ForgetAgentError::AgentConnected,
+    })?;
+    Ok(DeleteAgentAreasFeagiRequestMessageResponse { cortical_area_ids: areas.iter().map(|id| id.to_base_64()).collect() })
+}
+
+fn set_scope<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    scope: &str,
+) -> Result<EditAgentAreasScopeFeagiRequestMessageResponse, EditAgentAreasScopeFeagiRequestMessageError> {
+    let scope = scope.trim();
+    if scope.is_empty() {
+        return Err(EditAgentAreasScopeFeagiRequestMessageError::EmptyScope);
+    }
+    let mut dropped = graph.enter_owner_scope(scope);
+    dropped.sort_by_key(|uuid| *uuid.get_id_bytes());
+    Ok(EditAgentAreasScopeFeagiRequestMessageResponse {
+        scope: scope.to_string(),
+        forgotten_agent_uuids: dropped.into_iter().map(uuid_text).collect(),
+    })
 }
 
 /// The sensor and motor areas by kind of unit. The key is that of the unit without the letter that says if it is a sensor or a motor, as

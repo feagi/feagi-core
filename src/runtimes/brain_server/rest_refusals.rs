@@ -56,6 +56,7 @@ impl RestRefusals<GenomeFileRequestCategory> for BrainRefusals {
     fn refuse(&self, method: FeagiMessageEnum, request: &GenomeFileRequests) -> Option<(u16, &'static str)> {
         match request {
             GenomeFileRequests::ReadDownload(_)
+            | GenomeFileRequests::ReadDownloadShared(_)
             | GenomeFileRequests::ReadDownloadRegion(_)
             | GenomeFileRequests::ReadDownloadGenomePlus(_)
             | GenomeFileRequests::ReadDownloadConnectome(_)

@@ -57,10 +57,12 @@ define_request_message_category! {
             payload: {
                 genome: Vec<u8>, "A genome file",
                 file_name: Option<String>, "What the sender calls the file",
+                scope: Option<String>, "Where the brain is loaded, any text such as the ID of an experiment. Agents registered somewhere else are forgotten",
             },
             response: {
                 cortical_area_count: u32,
                 brain_region_count: u32,
+                agents_forgotten: u32, "Agents registered in another scope than the one given",
             },
             error: GenomeLoadError,
         },
@@ -71,10 +73,12 @@ define_request_message_category! {
             payload: {
                 genome: Vec<u8>, "A genome file",
                 file_name: Option<String>, "What the sender calls the file",
+                scope: Option<String>, "Where the brain is loaded, any text such as the ID of an experiment. Agents registered somewhere else are forgotten",
             },
             response: {
                 cortical_area_count: u32,
                 brain_region_count: u32,
+                agents_forgotten: u32, "Agents registered in another scope than the one given",
             },
             error: GenomeLoadError,
         },
@@ -135,8 +139,8 @@ impl UploadCalls for GenomeFileUploads {
     fn take(request: GenomeUploadRequests) -> Option<Sent<UploadCall, AddCall>> {
         use GenomeUploadRequests as R;
         Some(match request {
-            R::CreateUpload(sent) => Sent::Load(UploadCall::Upload, Upload { bytes: sent.genome, file_name: sent.file_name }),
-            R::CreateUploadFile(sent) => Sent::Load(UploadCall::UploadFile, Upload { bytes: sent.genome, file_name: sent.file_name }),
+            R::CreateUpload(sent) => Sent::Load(UploadCall::Upload, Upload { bytes: sent.genome, file_name: sent.file_name, scope: sent.scope }),
+            R::CreateUploadFile(sent) => Sent::Load(UploadCall::UploadFile, Upload { bytes: sent.genome, file_name: sent.file_name, scope: sent.scope }),
             R::CreateAmalgamationByPayload(sent) => Sent::Add(AddCall::ByPayload, GenomeSource::Upload(sent.genome)),
             R::CreateAmalgamationByUpload(sent) => Sent::Add(AddCall::ByUpload, GenomeSource::Upload(sent.genome)),
             R::CreateAmalgamationByFilename(sent) => Sent::Add(AddCall::ByFilename, sent.built_in.into()),
@@ -155,11 +159,13 @@ impl UploadCalls for GenomeFileUploads {
             UploadCall::Upload => GenomeUploadResponses::CreateUpload(result.map(|loaded| CreateUploadFeagiRequestMessageResponse {
                 cortical_area_count: loaded.cortical_area_count,
                 brain_region_count: loaded.brain_region_count,
+                agents_forgotten: loaded.agents_forgotten,
             })),
             UploadCall::UploadFile => {
                 GenomeUploadResponses::CreateUploadFile(result.map(|loaded| CreateUploadFileFeagiRequestMessageResponse {
                     cortical_area_count: loaded.cortical_area_count,
                     brain_region_count: loaded.brain_region_count,
+                    agents_forgotten: loaded.agents_forgotten,
                 }))
             }
         }

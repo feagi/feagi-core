@@ -60,6 +60,7 @@ impl OldCalls for GenomeFileRequestCategory {
             _ => {
                 return match response {
                     R::ReadDownload(Ok(reply)) => file(GENOME_CONTENT_TYPE, None, None, reply.bytes),
+                    R::ReadDownloadShared(Ok(reply)) => file(GENOME_CONTENT_TYPE, None, None, reply.bytes),
                     R::ReadDownloadRegion(Ok(reply)) => file(GENOME_CONTENT_TYPE, Some(REGION_FILE_NAME), None, reply.bytes),
                     R::ReadDownloadGenomePlus(Ok(reply)) => file(GENOME_PLUS_CONTENT_TYPE, None, left_out_header(reply.left_out), reply.bytes),
                     R::ReadDownloadConnectome(Ok(reply)) => file(CONNECTOME_CONTENT_TYPE, None, left_out_header(reply.left_out), reply.bytes),

@@ -121,10 +121,12 @@ define_request_message_category! {
             payload: {
                 genome: Vec<u8>, "A genome file, or a genome of the old FEAGI",
                 file_name: Option<String>, "What the sender calls the file",
+                scope: Option<String>, "Where the brain is loaded. Agents registered somewhere else are forgotten",
             },
             response: {
                 cortical_area_count: u32,
                 brain_region_count: u32,
+                agents_forgotten: u32, "Agents registered in another scope than the one given",
                 conversion: Option<ConversionSummary>, "What was converted of a genome of the old FEAGI",
             },
             error: UploadError,
@@ -136,10 +138,12 @@ define_request_message_category! {
             payload: {
                 genome: Vec<u8>, "A genome file, or a genome of the old FEAGI",
                 file_name: Option<String>, "What the sender calls the file",
+                scope: Option<String>, "Where the brain is loaded. Agents registered somewhere else are forgotten",
             },
             response: {
                 cortical_area_count: u32,
                 brain_region_count: u32,
+                agents_forgotten: u32, "Agents registered in another scope than the one given",
                 conversion: Option<ConversionSummary>, "What was converted of a genome of the old FEAGI",
             },
             error: UploadError,
@@ -174,8 +178,8 @@ impl UploadCalls for OldUploads {
     fn take(request: GenomeUploadRequests) -> Option<Sent<UploadCall, AddCall>> {
         use GenomeUploadRequests as R;
         Some(match request {
-            R::CreateUpload(sent) => Sent::Load(UploadCall::Upload, Upload { bytes: sent.genome, file_name: sent.file_name }),
-            R::CreateUploadFile(sent) => Sent::Load(UploadCall::UploadFile, Upload { bytes: sent.genome, file_name: sent.file_name }),
+            R::CreateUpload(sent) => Sent::Load(UploadCall::Upload, Upload { bytes: sent.genome, file_name: sent.file_name, scope: sent.scope }),
+            R::CreateUploadFile(sent) => Sent::Load(UploadCall::UploadFile, Upload { bytes: sent.genome, file_name: sent.file_name, scope: sent.scope }),
             R::CreateAmalgamationByPayload(sent) => Sent::Add(AddCall::ByPayload, GenomeSource::Upload(sent.genome)),
             R::CreateAmalgamationByUpload(sent) => Sent::Add(AddCall::ByUpload, GenomeSource::Upload(sent.genome)),
             R::CreateAmalgamationByFilename(sent) => Sent::Add(AddCall::ByFilename, sent.built_in.into()),
@@ -199,12 +203,14 @@ impl UploadCalls for OldUploads {
             UploadCall::Upload => GenomeUploadResponses::CreateUpload(result.map(|(loaded, conversion)| CreateUploadFeagiRequestMessageResponse {
                 cortical_area_count: loaded.cortical_area_count,
                 brain_region_count: loaded.brain_region_count,
+                agents_forgotten: loaded.agents_forgotten,
                 conversion,
             })),
             UploadCall::UploadFile => {
                 GenomeUploadResponses::CreateUploadFile(result.map(|(loaded, conversion)| CreateUploadFileFeagiRequestMessageResponse {
                     cortical_area_count: loaded.cortical_area_count,
                     brain_region_count: loaded.brain_region_count,
+                    agents_forgotten: loaded.agents_forgotten,
                     conversion,
                 }))
             }
@@ -237,7 +243,7 @@ impl OldCalls for GenomeUploadRequestCategory {
         // The body of an upload is the file itself, and for `upload/file` also a web form, as the old FEAGI takes
         // it from Studio and the Brain Visualizer
         let body = sent.body.unwrap_or_default();
-        let file_name = || sent.query_as::<UploadQuery>().unwrap_or_default().file_name;
+        let query = || sent.query_as::<UploadQuery>().unwrap_or_default();
         match call {
             GenomeUploadPathMatch::CreateAmalgamationByPayload(_) => {
                 Ok(CreateAmalgamationByPayloadFeagiRequestMessage::new(body.to_vec()).into())
@@ -265,14 +271,18 @@ impl OldCalls for GenomeUploadRequestCategory {
             GenomeUploadPathMatch::CreateUpload(_) if is_form(sent.content_type) => {
                 Err(ReadError::Refused(GenomeUploadResponses::CreateUpload(Err(UploadError::FormNotSupported))))
             }
-            GenomeUploadPathMatch::CreateUpload(_) => Ok(CreateUploadFeagiRequestMessage::new(body.to_vec(), file_name()).into()),
+            GenomeUploadPathMatch::CreateUpload(_) => {
+                let UploadQuery { file_name, scope } = query();
+                Ok(CreateUploadFeagiRequestMessage::new(body.to_vec(), file_name, scope).into())
+            }
             GenomeUploadPathMatch::CreateUploadFile(_) => {
                 let file = match sent.content_type {
                     Some(content_type) if is_form(sent.content_type) => file_of_form(content_type, body)
                         .map_err(|error| ReadError::Refused(GenomeUploadResponses::CreateUploadFile(Err(error))))?,
                     _ => body,
                 };
-                Ok(CreateUploadFileFeagiRequestMessage::new(file.to_vec(), file_name()).into())
+                let UploadQuery { file_name, scope } = query();
+                Ok(CreateUploadFileFeagiRequestMessage::new(file.to_vec(), file_name, scope).into())
             }
         }
     }
@@ -284,11 +294,13 @@ impl OldCalls for GenomeUploadRequestCategory {
                 reply.cortical_area_count,
                 reply.brain_region_count,
                 &reply.conversion,
+                reply.agents_forgotten,
             )),
             R::CreateUploadFile(Ok(reply)) => serde_json::to_string(&Uploaded::new(
                 reply.cortical_area_count,
                 reply.brain_region_count,
                 &reply.conversion,
+                reply.agents_forgotten,
             )),
             _ => return RestReply::AsMessage(response),
         };
@@ -307,6 +319,10 @@ impl OldCalls for GenomeUploadRequestCategory {
     }
 }
 
+fn is_zero(count: &u32) -> bool {
+    *count == 0
+}
+
 /// The names the old FEAGI takes for which built-in brain to add
 #[derive(serde::Deserialize)]
 struct NamedBrain {
@@ -319,6 +335,7 @@ struct NamedBrain {
 #[derive(Default, serde::Deserialize)]
 struct UploadQuery {
     file_name: Option<String>,
+    scope: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -329,11 +346,14 @@ struct Uploaded<'a> {
     brain_region_count: u32,
     /// Empty for a new genome file
     conversion: &'a Option<ConversionSummary>,
+    /// Agents dropped for another scope. The old interface had no such field
+    #[serde(skip_serializing_if = "is_zero")]
+    agents_forgotten: u32,
 }
 
 impl<'a> Uploaded<'a> {
-    fn new(cortical_area_count: u32, brain_region_count: u32, conversion: &'a Option<ConversionSummary>) -> Self {
-        Self { success: true, message: "Genome loaded", cortical_area_count, brain_region_count, conversion }
+    fn new(cortical_area_count: u32, brain_region_count: u32, conversion: &'a Option<ConversionSummary>, agents_forgotten: u32) -> Self {
+        Self { success: true, message: "Genome loaded", cortical_area_count, brain_region_count, conversion, agents_forgotten }
     }
 }
 

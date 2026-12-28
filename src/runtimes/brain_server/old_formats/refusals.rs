@@ -37,6 +37,10 @@ use crate::feagi_genome::genome_worker::genome_server::requests::categories::reg
     CreateCloneFeagiRequestMessageError as CreateRegionCloneError, EditRegionError, ReadRegionFeagiRequestMessageError,
 };
 use crate::runtimes::brain_server::request_agents::RegisterAgentError;
+use super::agent_plates::{EditIoPlateScopeFeagiRequestMessageError, EditIoPlatesMoveFeagiRequestMessageError, UnlockPlateError};
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::connectome::{
+    EditAgentAreasScopeFeagiRequestMessageError, ForgetAgentError,
+};
 use crate::feagi_genome::genome_worker::genome_server::requests::categories::stub_errors::LegacyStubError;
 use crate::feagi_genome::genome_worker::genome_server::requests::pattern_text::{PatternAxis, PatternTextElementError, PatternTextError};
 use crate::feagi_interop::transport::rest::server::server_basis::{Refusal, WriteRefusal};
@@ -149,6 +153,19 @@ without_data! {
         FireRecordError::EngineUnavailable => 500,
     }
     // Connectome
+    ForgetAgentError {
+        ForgetAgentError::UnknownAgent => 404,
+        ForgetAgentError::AgentConnected => 409,
+    }
+    EditAgentAreasScopeFeagiRequestMessageError {}
+    UnlockPlateError {
+        UnlockPlateError::Forget(ForgetAgentError::UnknownAgent) => 404,
+        UnlockPlateError::Forget(ForgetAgentError::AgentConnected) => 409,
+    }
+    EditIoPlatesMoveFeagiRequestMessageError {
+        EditIoPlatesMoveFeagiRequestMessageError::NotAvailable => 501,
+    }
+    EditIoPlateScopeFeagiRequestMessageError {}
     ReadMemoryNeuronFeagiRequestMessageError {}
     ReadLearningFrozenFeagiRequestMessageError {}
     CreateUploadFeagiRequestMessageError {}

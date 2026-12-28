@@ -20,7 +20,7 @@ use crate::feagi_genome::genome_worker::genome_load::{build, check, check_runnab
 use crate::feagi_genome::genome_worker::genome_server::genome_copy::{GenomeCopyQuestion, GenomeCopyRequester};
 use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_file::{
     LeftOut, CreateResetFeagiRequestMessageError, CreateResetFeagiRequestMessageResponse,
-    CreateSaveFeagiRequestMessage, CreateSaveFeagiRequestMessageResponse, CreateUploadBarebonesFeagiRequestMessageResponse,
+    CreateSaveFeagiRequestMessage, CreateSaveFeagiRequestMessageResponse, ReadDownloadSharedFeagiRequestMessageResponse, CreateUploadBarebonesFeagiRequestMessageResponse,
     CreateUploadEssentialFeagiRequestMessageResponse,
     GenomeFileError, GenomeLoadError, GenomeFileRequestCategory, GenomeFileRequests,
     GenomeFileResponses, ReadDownloadFeagiRequestMessageResponse, ReadDownloadRegionFeagiRequestMessageResponse, ReadDownloadGenomePlusFeagiRequestMessageResponse, ReadDownloadConnectomeFeagiRequestMessageResponse, ReadFileNameFeagiRequestMessageResponse,
@@ -113,12 +113,16 @@ pub struct Upload {
     pub bytes: Vec<u8>,
     /// What the sender calls the file
     pub file_name: Option<String>,
+    /// Where the brain is loaded. None leaves its agents as they are
+    pub scope: Option<String>,
 }
 
 /// What a brain that was loaded holds
 pub struct Loaded {
     pub cortical_area_count: u32,
     pub brain_region_count: u32,
+    /// Agents dropped for having been registered in another scope
+    pub agents_forgotten: u32,
 }
 
 /// Why an upload left no new brain
@@ -331,6 +335,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeFiles<FIQ> {
             GenomeFileRequests::ReadDownload(_) => GenomeFileResponses::ReadDownload(
                 self.running_genome().await.and_then(file_bytes).map(|bytes| ReadDownloadFeagiRequestMessageResponse { bytes }),
             ),
+            GenomeFileRequests::ReadDownloadShared(_) => GenomeFileResponses::ReadDownloadShared(
+                self.running_genome()
+                    .await
+                    .and_then(|genome| file_bytes(genome.without_owners()))
+                    .map(|bytes| ReadDownloadSharedFeagiRequestMessageResponse { bytes }),
+            ),
             GenomeFileRequests::ReadDownloadRegion(request) => GenomeFileResponses::ReadDownloadRegion(
                 self.region_file(request.region_id).await.map(|bytes| ReadDownloadRegionFeagiRequestMessageResponse { bytes }),
             ),
@@ -400,9 +410,9 @@ impl<FIQ: FeagiIndexQuantization> GenomeFiles<FIQ> {
         request: <Uploads::Category as FeagiRequestCategory>::RequestEnum,
     ) -> <Uploads::Category as FeagiRequestCategory>::ResponseEnum {
         match Uploads::take(request) {
-            Some(Sent::Load(call, Upload { bytes, file_name })) => {
+            Some(Sent::Load(call, Upload { bytes, file_name, scope })) => {
                 let read = || Uploads::to_genome_file(bytes).map(|(bytes, report)| (GenomeSource::Upload(bytes), report));
-                Uploads::reply(call, self.load(read, file_name).await)
+                Uploads::reply(call, self.load(read, file_name, scope).await)
             }
             Some(Sent::Add(call, source)) => {
                 let source = match source {
@@ -422,7 +432,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeFiles<FIQ> {
     }
 
     async fn load_built_in(&mut self, source: GenomeSource) -> Result<Loaded, GenomeLoadError> {
-        match self.load(|| Ok::<_, Infallible>((source, ())), None).await {
+        match self.load(|| Ok::<_, Infallible>((source, ())), None, None).await {
             Ok((loaded, ())) => Ok(loaded),
             Err(NotLoaded::Load(error)) => Err(error),
             Err(NotLoaded::Upload(never)) => match never {},
@@ -434,6 +444,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeFiles<FIQ> {
         &mut self,
         read: impl FnOnce() -> Result<(GenomeSource, Report), Refusal>,
         file_name: Option<String>,
+        scope: Option<String>,
     ) -> Result<(Loaded, Report), NotLoaded<Refusal>> {
         self.step(LoadStep::Start).await.map_err(NotLoaded::Load)?;
         let checked = read().map_err(NotLoaded::Upload).and_then(|(source, report)| {
@@ -448,8 +459,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeFiles<FIQ> {
                 return Err(refused);
             }
         };
-        let loaded = Loaded { cortical_area_count: checked.cortical_areas, brain_region_count: checked.brain_regions };
-        self.replace_brain(checked.genome).await.map_err(NotLoaded::Load)?;
+        let mut genome = checked.genome;
+        let scope = scope.as_deref().map(str::trim).filter(|scope| !scope.is_empty());
+        // Far below what u32 holds, as an agent has an area
+        let agents_forgotten = u32::try_from(genome.enter_scope(scope)).unwrap_or(u32::MAX);
+        let loaded = Loaded { cortical_area_count: checked.cortical_areas, brain_region_count: checked.brain_regions, agents_forgotten };
+        self.replace_brain(genome).await.map_err(NotLoaded::Load)?;
         self.file_name = file_name;
         Ok((loaded, report))
     }

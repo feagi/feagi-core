@@ -4,12 +4,14 @@
 
 use super::units::area_size;
 use super::GenomeDesigner;
+use crate::basis::feagi_info;
+use crate::basis::observability::component;
 use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::feagi_genome::basis::cortical_unit::{NewArea, Unit, UnitArea, MAX_AREAS};
 use crate::feagi_genome::data::containers::cortical_area::CorticalAreaContainer;
 use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
-use crate::feagi_interop::node::agent_uuid::AgentUuidBytes;
+use crate::feagi_interop::node::agent_uuid::{AgentUuidBytes, AGENT_UUID_TEXT_LENGTH};
 use crate::feagi_io_units::CheckedUnit;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -47,6 +49,26 @@ pub(in crate::feagi_genome) struct OwnedUnit {
 pub(in crate::feagi_genome) struct OwnerRecord {
     pub label: OwnerLabel,
     pub units: Vec<OwnedUnit>,
+}
+
+/// Takes a new scope. Owners made in another one are dropped, their areas and connections stay. A brain that has no scope yet keeps
+/// its owners. Gives those dropped
+pub(in crate::feagi_genome) fn change_scope(owners: &mut OwnerRecords, saved: &mut Option<String>, scope: &str) -> Vec<AgentUuidBytes> {
+    let mut dropped = Vec::new();
+    if saved.as_deref().is_some_and(|saved| saved != scope) {
+        dropped = owners.keys().copied().collect();
+        owners.clear();
+        feagi_info!(component::GENOME, "The brain is in another scope now, so it forgot {} agents. Their areas and connections stay", dropped.len());
+    }
+    *saved = Some(scope.to_string());
+    dropped
+}
+
+/// Why an owner was not forgotten
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::feagi_genome) enum NotForgotten {
+    Unknown,
+    Connected,
 }
 
 /// Why a brain can't keep a record
@@ -165,13 +187,50 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             |id| self.cortical_areas.get(id).map(|(area, _)| area.unit_area),
             |id| self.owner_of(id).is_some_and(|other| other != owner),
         )?;
-        self.unit_owners.insert(owner, record);
+        if self.unit_owners.insert(owner, record).is_none() {
+            let (mut buffer, count) = ([0; AGENT_UUID_TEXT_LENGTH], self.unit_owners.len());
+            feagi_info!(component::GENOME, "The brain keeps the areas of agent {}. It keeps areas for {count} agents now", owner.write_uuid_text(&mut buffer));
+        }
         Ok(())
     }
 
     /// Drops the record of an owner. Its areas and their connections stay. False if it had none
     pub(in crate::feagi_genome) fn forget_unit_owner(&mut self, owner: &AgentUuidBytes) -> bool {
-        self.unit_owners.remove(owner).is_some()
+        let had_one = self.unit_owners.remove(owner).is_some();
+        if had_one {
+            let (mut buffer, count) = ([0; AGENT_UUID_TEXT_LENGTH], self.unit_owners.len());
+            feagi_info!(component::GENOME, "The brain forgot agent {}. It keeps areas for {count} agents now", owner.write_uuid_text(&mut buffer));
+        }
+        had_one
+    }
+
+    pub(in crate::feagi_genome) fn owner_records(&self) -> &OwnerRecords {
+        &self.unit_owners
+    }
+
+    pub(in crate::feagi_genome) fn owner_scope(&self) -> Option<&str> {
+        self.owner_scope.as_deref()
+    }
+
+    /// Whether an area of the record is in use, so whoever owns it is connected
+    pub(in crate::feagi_genome) fn is_owner_connected(&self, record: &OwnerRecord) -> bool {
+        record.units.iter().flat_map(|unit| &unit.areas).any(|area| self.is_used_by_agent(area))
+    }
+
+    /// Drops the record of an owner that isn't connected, and gives the areas it had. Areas and connections stay
+    pub(in crate::feagi_genome) fn forget_disconnected_owner(&mut self, owner: &AgentUuidBytes) -> Result<Vec<CorticalIdentifier>, NotForgotten> {
+        let record = self.unit_owners.get(owner).ok_or(NotForgotten::Unknown)?;
+        if self.is_owner_connected(record) {
+            return Err(NotForgotten::Connected);
+        }
+        let areas = record.units.iter().flat_map(|unit| unit.areas.iter().copied()).collect();
+        self.forget_unit_owner(owner);
+        Ok(areas)
+    }
+
+    /// Sets the scope of the running brain. Gives the owners dropped for having been made in another one
+    pub(in crate::feagi_genome) fn enter_owner_scope(&mut self, scope: &str) -> Vec<AgentUuidBytes> {
+        change_scope(&mut self.unit_owners, &mut self.owner_scope, scope)
     }
 
     /// The owner's own unit of this kind that it asked for under this group, whichever group the unit is in

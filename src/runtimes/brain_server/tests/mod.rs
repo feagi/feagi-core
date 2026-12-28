@@ -38,6 +38,8 @@ fn replace(value: &mut serde_json::Value, names: &[(serde_json::Value, serde_jso
 }
 
 #[cfg(all(feature = "old-formats", feature = "runtime_feagi_design_server"))]
+mod agent_areas_over_rest;
+#[cfg(all(feature = "old-formats", feature = "runtime_feagi_design_server"))]
 mod area_edits_over_rest;
 #[cfg(feature = "runtime_feagi_design_server")]
 mod burst_numbers_over_rest;

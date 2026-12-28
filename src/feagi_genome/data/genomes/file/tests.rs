@@ -17,6 +17,8 @@ use crate::basis::neurons::{CorticalAreaNeuronLocalIndex, DimensionalCorticalAre
 use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
 use crate::basis::voxels::{CorticalAreaVoxelCoordinates, CorticalAreaVoxelLinearIndex};
 use std::collections::HashSet;
+use crate::feagi_genome::basis::cortical_unit::CorticalUnitSpawnRequest;
+use crate::feagi_genome::data::containers::GenomeObjectCoordinate3D;
 use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
 use core::num::NonZeroU16;
 use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::quant_bfloat_16::NMExclusivePowerQuantBFloat16;
@@ -1784,6 +1786,23 @@ fn owned_genome() -> (GenomeStorageLite<Fiq>, [CorticalIdentifier; 2]) {
     genome.unit_owners.insert(owner_uuid(1), motor_record());
     genome.owner_scope = Some("here".to_string());
     (genome, areas)
+}
+
+/// A file of a brain that the engine runs, with a sensor and a motor, each kept for an agent, in the scope `here`
+pub(crate) fn owned_file() -> Vec<u8> {
+    let mut builder = GenomeBuilder::<Fiq>::init_essentials_genome(TargetFrequency::new_from_frequency(100.0).unwrap());
+    let root = *builder.get_root_region_id();
+    let mut add = |unit: Unit, x: i64| {
+        let anchor = GenomeObjectCoordinate3D::new_from_array([x, 0, 0]);
+        let response = builder.add_cortical_unit(CorticalUnitSpawnRequest::new(unit), anchor, root).unwrap();
+        response.generated_cortical_identifiers().to_vec()
+    };
+    let (motor, sensor) = (add(OWNED_UNIT, 40), add(Unit::Sensor(SensorUnit::MiscInput), -40));
+    let mut genome = builder.export_as_storage_genome_lite();
+    genome.unit_owners.insert(owner_uuid(1), record(OWNED_UNIT, 0, &motor));
+    genome.unit_owners.insert(owner_uuid(2), record(Unit::Sensor(SensorUnit::MiscInput), 0, &sensor));
+    genome.owner_scope = Some("here".to_string());
+    bytes_of(genome)
 }
 
 /// What leads from where to where, which dropping owners must not change

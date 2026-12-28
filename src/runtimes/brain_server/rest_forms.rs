@@ -86,20 +86,27 @@ impl<Error: FeagiMessageError> WriteRefusal<Error> for CurrentForms {
 #[derive(Default, serde::Deserialize)]
 struct UploadQuery {
     file_name: Option<String>,
+    scope: Option<String>,
 }
 
 impl CurrentCalls for GenomeUploadRequestCategory {
     fn read(call: GenomeUploadPathMatch, sent: SentRequest<'_>) -> Result<GenomeUploadRequests, ReadError<GenomeUploadResponses>> {
         let file = || sent.body.unwrap_or_default().to_vec();
-        let file_name = || sent.query_as::<UploadQuery>().unwrap_or_default().file_name;
+        let query = || sent.query_as::<UploadQuery>().unwrap_or_default();
         Ok(match call {
             GenomeUploadPathMatch::CreateAmalgamationByPayload(_) => CreateAmalgamationByPayloadFeagiRequestMessage::new(file()).into(),
             GenomeUploadPathMatch::CreateAmalgamationByUpload(_) => CreateAmalgamationByUploadFeagiRequestMessage::new(file()).into(),
             call @ GenomeUploadPathMatch::CreateAmalgamationByFilename(_) => {
                 return Self::decode_request(call, sent).ok_or(ReadError::Unreadable)
             }
-            GenomeUploadPathMatch::CreateUpload(_) => CreateUploadFeagiRequestMessage::new(file(), file_name()).into(),
-            GenomeUploadPathMatch::CreateUploadFile(_) => CreateUploadFileFeagiRequestMessage::new(file(), file_name()).into(),
+            GenomeUploadPathMatch::CreateUpload(_) => {
+                let UploadQuery { file_name, scope } = query();
+                CreateUploadFeagiRequestMessage::new(file(), file_name, scope).into()
+            }
+            GenomeUploadPathMatch::CreateUploadFile(_) => {
+                let UploadQuery { file_name, scope } = query();
+                CreateUploadFileFeagiRequestMessage::new(file(), file_name, scope).into()
+            }
         })
     }
 

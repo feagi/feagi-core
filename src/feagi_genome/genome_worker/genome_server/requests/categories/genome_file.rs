@@ -134,6 +134,15 @@ define_request_message_category! {
             },
             error: GenomeFileError,
         },
+        "DownloadShared": {
+            path: "download_shared",
+            description: "Download the running brain to share it: without any agent and without a scope, with every connection",
+            alloc_only: true,
+            response: {
+                bytes: Vec<u8>, "The genome file",
+            },
+            error: GenomeFileError,
+        },
         "DownloadRegion": {
             path: "download_region",
             description: "Download one region of the running brain as a genome file",

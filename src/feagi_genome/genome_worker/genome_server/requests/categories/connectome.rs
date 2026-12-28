@@ -2,6 +2,7 @@
 //! areas of the running brain. Converted from the old `connectome` endpoints, for reference only
 
 use crate::basis::feagi_basis_proc_common::define_request_message_category;
+use crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError;
 use std::collections::HashMap;
 use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
 use super::cortical_area::{CorticalAreaInfo, MemoryItem};
@@ -108,11 +109,62 @@ impl NeuronStateField {
     ];
 }
 
+/// An agent the brain keeps areas for
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AgentAreasInfo {
+    /// With hyphens
+    pub agent_uuid: String,
+    /// What the agent calls itself, if anything
+    pub label: Option<String>,
+    pub connected: bool,
+    pub units: Vec<AgentUnitInfo>,
+}
+
+/// One unit of an agent
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AgentUnitInfo {
+    /// The kind of sensor or motor
+    pub kind: String,
+    /// The group the agent asked for
+    pub asked_group: u16,
+    /// The group the unit is in
+    pub group: u16,
+    pub cortical_area_ids: Vec<CorticalIdentifierBase64>,
+}
+
+/// Why an agent was not forgotten
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error, serde::Serialize, serde::Deserialize)]
+pub enum ForgetAgentError {
+    #[error("That is not a valid agent ID. Nothing was changed")]
+    NotAnAgentId,
+    #[error("The brain keeps no cortical areas for this agent ID. Nothing was changed")]
+    UnknownAgent,
+    #[error("This agent is connected. Disconnect it first. Nothing was changed")]
+    AgentConnected,
+    #[error("This isn't available yet")]
+    NotImplemented,
+}
+
+impl FeagiMessageError for ForgetAgentError {
+    const NOT_IMPLEMENTED: Self = Self::NotImplemented;
+}
+
 define_request_message_category! {
     category_name: "Connectome",
     base_path: "v1/connectome",
     category_description: "Inspection, statistics, export and import of the connectome (neurons, synapses and cortical areas)",
     read: {
+        "AgentAreas": {
+            path: "agent_areas",
+            description: "Get the agents the brain keeps sensor and motor areas for, and the areas that no agent has. Whoever can reach FEAGI can read these agent IDs and use them",
+            alloc_only: true,
+            response: {
+                agents: Vec<AgentAreasInfo>, "By agent ID",
+                unowned_sensor_area_ids: Vec<CorticalIdentifierBase64>,
+                unowned_motor_area_ids: Vec<CorticalIdentifierBase64>,
+                scope: Option<String>, "Where the brain's agents were registered, if that was said",
+            },
+        },
         "CorticalAreasListDetailed": {
             path: "cortical_areas/list/detailed",
             description: "Get every cortical area with all its properties",
@@ -285,6 +337,37 @@ define_request_message_category! {
             error: {
                 InvalidSnapshot: "The data is not a valid connectome snapshot",
             },
+        },
+    },
+    edit: {
+        "AgentAreasScope": {
+            path: "agent_areas/scope",
+            description: "Say where the running brain is. If its agents were registered somewhere else, they are forgotten. Areas and connections stay",
+            alloc_only: true,
+            payload: {
+                scope: String, "Any text that names the place, such as the ID of an experiment",
+            },
+            response: {
+                scope: String,
+                forgotten_agent_uuids: Vec<String>,
+            },
+            error: {
+                EmptyScope: "Give a scope that isn't empty. Nothing was changed",
+            },
+        },
+    },
+    delete: {
+        "AgentAreas": {
+            path: "agent_areas",
+            description: "Forget an agent. Its cortical areas and their connections stay, and the next agent that fits gets them",
+            alloc_only: true,
+            payload: {
+                agent_uuid: String, "With hyphens",
+            },
+            response: {
+                cortical_area_ids: Vec<CorticalIdentifierBase64>, "The areas the agent had",
+            },
+            error: ForgetAgentError,
         },
     },
 }
