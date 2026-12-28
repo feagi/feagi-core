@@ -21,6 +21,7 @@ use crate::basis::parallelism::feagi_worker::worker_internals::feagi_worker_comm
 use crate::basis::parallelism::feagi_worker::feagi_worker::FeagiWorker;
 use crate::basis::parallelism::feagi_worker::worker_internals::feagi_worker_command_router::FeagiWorkerCommandRouter;
 use crate::basis::parallelism::feagi_worker::worker_commands::{FeagiWorkerRequest, FeagiWorkerResponse};
+use crate::basis::{feagi_error, feagi_info};
 
 //region Local Configs
 
@@ -47,6 +48,9 @@ const DEFAULT_ACCEPT_POLL_INTERVAL: core::time::Duration = core::time::Duration:
 /// How long the server sleeps while a connection is open and none of them can go on. Sockets don't wake the
 /// worker, so this bounds how late bytes of a client are seen. It is that of the genome manager's idle poll
 const OPEN_CONNECTION_POLL_INTERVAL: core::time::Duration = core::time::Duration::from_millis(1);
+
+/// The target of the server's log lines
+const LOG_COMPONENT: &str = "feagi::rest";
 
 //endregion
 
@@ -183,7 +187,7 @@ where
             // Last, so it covers every route, including the ones added just above
             let router = router.layer(WebPageAccessLayer::new(web_page_access));
 
-            run_rest_server(listener, requests, accept_poll_interval, router)
+            run_rest_server(move || listener.accept(), requests, accept_poll_interval, router)
         })?;
         Ok((FeagiWorker::new(requester, handle), ()))
     }
@@ -214,7 +218,7 @@ impl FeagiWorkerCommandProcessor for RestServerCommandHandler {
 /// and serves it to its end. Sleeps when nothing could go on; a command or a reply of a category ends the sleep
 /// early. Exits after acknowledging `Stop` or once the worker handle is dropped, closing the open connections
 async fn run_rest_server<Router: picoserve::routing::PathRouter>(
-    listener: std::net::TcpListener,
+    next_connection: impl Fn() -> NextConnection,
     requests: FeagiResponderAlloc<FeagiWorkerRequest<()>, FeagiWorkerResponse<()>>,
     accept_poll_interval: core::time::Duration,
     router: picoserve::Router<Router>,
@@ -226,7 +230,7 @@ async fn run_rest_server<Router: picoserve::routing::PathRouter>(
     // for the bytes of its client. One at a time, a slow or silent client holds up every other request, the
     // health check included, for up to the read deadline. The slots are futures that this one worker polls, so
     // it needs no thread and no lock of its own
-    let slot = || serve_slot(&router, &CONFIG, StdThreadTimer, async || accept(&listener, &activity).await);
+    let slot = || serve_slot(&router, &CONFIG, StdThreadTimer, async || Some(accept(&next_connection, accept_poll_interval, &activity).await));
     let mut slots: [Pin<&mut _>; CONNECTION_SLOTS] = [pin!(slot()), pin!(slot()), pin!(slot()), pin!(slot())];
 
     poll_fn(|context| {
@@ -234,7 +238,7 @@ async fn run_rest_server<Router: picoserve::routing::PathRouter>(
         if commands.as_mut().poll(context).is_ready() {
             return Poll::Ready(());
         }
-        // A slot only ends when the listener is broken
+        // A slot doesn't end: `accept` waits out every error
         if slots.iter_mut().any(|slot| slot.as_mut().poll(context).is_ready()) {
             return Poll::Ready(());
         }
@@ -258,6 +262,8 @@ struct Activity {
     moved: Cell<bool>,
     /// Connections being served
     open: Cell<usize>,
+    /// The last try to take a connection that ended was an error
+    failing: Cell<bool>,
 }
 
 /// Does `operation` on a non-blocking socket, pending while it would block. Nothing wakes the task:
@@ -276,16 +282,41 @@ async fn when_ready<T>(activity: &Activity, mut operation: impl FnMut() -> std::
     .await
 }
 
-/// The next connection. `None` when the listener is broken
-async fn accept<'a>(listener: &std::net::TcpListener, activity: &'a Activity) -> Option<StdThreadSocket<'a>> {
+/// What one try of the listener gives
+type NextConnection = std::io::Result<(std::net::TcpStream, std::net::SocketAddr)>;
+
+/// The next connection. After an error it waits a poll interval, without holding the other slots up, and tries again
+async fn accept<'a>(next_connection: &impl Fn() -> NextConnection, retry_after: core::time::Duration, activity: &'a Activity) -> StdThreadSocket<'a> {
     loop {
-        let (stream, _peer) = when_ready(activity, || listener.accept()).await.ok()?;
-        // Accepted streams don't inherit non-blocking mode on every platform. One that can't be set is dropped
-        if stream.set_nonblocking(true).is_ok() {
-            activity.open.set(activity.open.get() + 1);
-            return Some(StdThreadSocket { stream, activity });
+        match when_ready(activity, next_connection).await {
+            Ok((stream, _peer)) => {
+                if activity.failing.replace(false) {
+                    feagi_info!(LOG_COMPONENT, "The REST server takes connections again");
+                }
+                // Accepted streams don't inherit non-blocking mode on every platform. One that can't be set is dropped
+                if stream.set_nonblocking(true).is_ok() {
+                    activity.open.set(activity.open.get() + 1);
+                    return StdThreadSocket { stream, activity };
+                }
+            }
+            Err(error) => {
+                if !activity.failing.replace(true) {
+                    feagi_error!(LOG_COMPONENT, "The REST server can't take new connections and goes on trying: {}", error);
+                }
+                wait(retry_after).await;
+            }
         }
     }
+}
+
+/// Pending at least once, also for no time, so that the worker's loop always gets to the commands
+async fn wait(duration: core::time::Duration) {
+    let start = std::time::Instant::now();
+    let mut polled = false;
+    poll_fn(|_| {
+        if core::mem::replace(&mut polled, true) && start.elapsed() >= duration { Poll::Ready(()) } else { Poll::Pending }
+    })
+    .await
 }
 //endregion
 
@@ -524,3 +555,102 @@ impl picoserve::io::Write for StdThreadHalf<'_> {
 //endregion
 
 //endregion
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::basis::parallelism::block_on_thread;
+    use picoserve::routing::get;
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+
+    fn listener() -> (TcpListener, core::net::SocketAddr) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        (listener, address)
+    }
+
+    fn request(address: core::net::SocketAddr) -> TcpStream {
+        let mut stream = TcpStream::connect(address).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        stream.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+        stream
+    }
+
+    fn answer(mut stream: TcpStream) -> std::string::String {
+        let mut answer = std::string::String::new();
+        let _ = stream.read_to_string(&mut answer);
+        answer
+    }
+
+    fn failure() -> NextConnection {
+        Err(std::io::Error::other("no more open files"))
+    }
+
+    #[test]
+    fn a_failing_accept_is_tried_again_after_a_wait() {
+        const FAILURES: usize = 12;
+        let (listener, address) = listener();
+        let tries = AtomicUsize::new(0);
+        let next = || if tries.fetch_add(1, Ordering::SeqCst) < FAILURES { failure() } else { listener.accept() };
+        let (requester, requests) = FeagiRequestResponseChannelsAllocBackend::create_channels(REQUEST_QUEUE_CAPACITY);
+        let router = picoserve::Router::new().route("/", get(|| async { "here" }));
+        std::thread::scope(|scope| {
+            // Dropped also when a check fails, which ends the server
+            let _requester = requester;
+            scope.spawn(|| block_on_thread(run_rest_server(next, requests, Duration::from_millis(50), router)));
+            let start = Instant::now();
+            let answer = answer(request(address));
+            assert!(answer.starts_with("HTTP/1.1 200 "), "{answer:?}");
+            // Each of the 4 slots waits out each of its failures, so 12 of them take 3 waits
+            assert!(start.elapsed() >= Duration::from_millis(150), "{:?}", start.elapsed());
+        });
+    }
+
+    #[test]
+    fn a_connection_is_served_while_the_other_slots_wait() {
+        let (listener, address) = listener();
+        let taken = AtomicUsize::new(0);
+        let next = || match taken.load(Ordering::SeqCst) {
+            0 => listener.accept().inspect(|_| taken.store(1, Ordering::SeqCst)),
+            _ => failure(),
+        };
+        let (requester, requests) = FeagiRequestResponseChannelsAllocBackend::create_channels(REQUEST_QUEUE_CAPACITY);
+        let router = picoserve::Router::new().route("/", get(|| async { "here" }));
+        std::thread::scope(|scope| {
+            let _requester = requester;
+            scope.spawn(|| block_on_thread(run_rest_server(next, requests, Duration::from_secs(2), router)));
+            let mut stream = TcpStream::connect(address).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            // The first try is made before the connection is there, the next one a poll interval later
+            std::thread::sleep(Duration::from_millis(2500));
+            let start = Instant::now();
+            stream.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+            let answer = answer(stream);
+            assert!(answer.starts_with("HTTP/1.1 200 "), "{answer:?}");
+            assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
+        });
+    }
+
+    #[test]
+    fn stop_and_a_dropped_handle_end_a_server_whose_accept_keeps_failing() {
+        for stop in [true, false] {
+            for interval in [Duration::ZERO, Duration::from_millis(20)] {
+                let (requester, requests) = FeagiRequestResponseChannelsAllocBackend::create_channels(REQUEST_QUEUE_CAPACITY);
+                let router = picoserve::Router::new().route("/", get(|| async { "here" }));
+                let handle = FeagiStdThreadSpawner.spawn_worker(move || run_rest_server(failure, requests, interval, router)).unwrap();
+                let mut server: StdRestServerWorker = FeagiWorker::new(requester, handle);
+                std::thread::sleep(Duration::from_millis(100));
+                let start = Instant::now();
+                if stop {
+                    block_on_thread(server.stop()).expect("acknowledges stopping");
+                }
+                server.join().unwrap();
+                assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
+            }
+        }
+    }
+}
