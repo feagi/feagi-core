@@ -1,4 +1,5 @@
 //! A minimal agent with a proximity sensor and a servo; needs a brain with both, such as `cargo run --example sensor_to_motor_brain --features runtime_feagi_design_server,old-formats`.
+//! Press Enter to let the brain move the simulated servo.
 //! `cargo run --example simple_agent --features zenoh -- [brain address] [agent name]`
 
 use core::net::AddrParseError;
@@ -55,16 +56,27 @@ fn main() -> Result<(), ExampleError> {
         .set_speed_limit(SERVO, 0, SpeedLimit::TopSpeed(0.25))
         .expect("0.25 is a top speed of this servo");
 
+    // A person allows motion with Enter, and again after every pause or loss of the brain
+    let (allow, allowed) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for _ in std::io::stdin().lines().map_while(Result::ok) {
+            if allow.send(()).is_err() {
+                break;
+            }
+        }
+    });
+
     let mut step = 0u32;
     loop {
-        match agent.next_event(Duration::from_secs(1)) {
+        let mut to_print = None;
+        match agent.next_event(Duration::from_millis(20)) {
             AgentEvent::Nothing => {}
-            AgentEvent::Connected => println!("Connected"),
+            AgentEvent::Connected => println!("Connected. Press Enter to let the brain move the servo"),
             AgentEvent::NotConnected(error) => println!("Not connected: {error}"),
             AgentEvent::Paused => println!("The brain is paused"),
             // `SafeStop::LeftToController`: the library only reports this. The controller of a real robot has to bring it to a
             // safe state here
-            AgentEvent::Lost(reason) => println!("Lost the brain: {reason:?}. The library moves no motor now, the controller has to act"),
+            AgentEvent::Lost(_) => println!("The connection to the brain is lost"),
             // Once per burst, so this is the pace of the brain
             AgentEvent::Burst(report) => {
                 if let Some((frame, error)) = report.refused {
@@ -76,12 +88,19 @@ fn main() -> Result<(), ExampleError> {
                 // A real controller reports what its servo says, and writes what `read_servo` gives
                 agent.report_position(SERVO, 0, 0.5).expect("0.5 is a position of this servo");
                 if step.is_multiple_of(30) {
-                    // None until the servo's position was given and the brain then commanded it. A target is then approached step by step
-                    let servo = agent.read_servo(SERVO, 0);
-                    println!("Burst {}: distance {distance:.2}, servo {servo:.2?}", report.burst);
+                    to_print = Some((report.burst, distance));
                 }
                 step += 1;
             }
+        }
+        if allowed.try_recv().is_ok() && !agent.allow_motion() {
+            println!("No brain is running yet. Press Enter again later");
+        }
+        // Read on every pass: a limited servo read fewer than 20 times a second moves slower. None until the servo's
+        // position was given and the brain then commanded it. A target is then approached step by step
+        let servo = agent.read_servo(SERVO, 0);
+        if let Some((burst, distance)) = to_print {
+            println!("Burst {burst}: distance {distance:.2}, servo {servo:.2?}");
         }
     }
 }
