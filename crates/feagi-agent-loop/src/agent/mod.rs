@@ -576,6 +576,8 @@ pub struct FeagiAgent {
     pending: Option<AgentEvent>,
     /// A body died, in a burst that was not given as it came with a pause: the next burst given says so
     death_unsaid: bool,
+    /// The same for a refusal
+    refused_unsaid: Option<(u32, FrameError)>,
     /// The frames that waited had filled their queue, so newer ones were dropped and the brain's time is behind
     stale_time: bool,
     /// When the newest sensor frame went
@@ -611,6 +613,7 @@ impl FeagiAgent {
             node: None,
             pending: None,
             death_unsaid: false,
+            refused_unsaid: None,
             stale_time: false,
             last_sent: None,
             description: Vec::new(),
@@ -838,20 +841,40 @@ impl FeagiAgent {
         }
     }
 
-    /// Adds an event to what waits to be given. A death is never lost on the way
+    /// Adds an event to what waits to be given. A pause loses no death and no refusal
     fn keep(&mut self, event: AgentEvent) {
         // What a lost brain commanded is stale, also when the same registration goes on after a silence
-        if matches!(event, AgentEvent::Lost(_)) {
+        let is_loss = matches!(event, AgentEvent::Lost(_));
+        if is_loss {
             self.state.units.iter_mut().for_each(UnitState::forget_commands);
         }
         let is_death = |event: &AgentEvent| matches!(event, AgentEvent::Burst(report) if report.is_dead);
         let has_death = self.pending.as_ref().is_some_and(is_death) || is_death(&event);
+        let refusal = |event: &AgentEvent| match event {
+            AgentEvent::Burst(report) => report.refused,
+            _ => None,
+        };
+        let (new_death, new_refusal) = (is_death(&event), refusal(&event));
+        let refused = new_refusal.or_else(|| self.pending.as_ref().and_then(refusal));
+        // FEAGI repeats a refusal for age by itself
+        let lasting = |refused: Option<(_, FrameError)>| refused.filter(|(_, error)| *error != FrameError::TooOld);
         let mut kept = merge(self.pending.take(), event);
         match &mut kept {
-            AgentEvent::Burst(report) => report.is_dead |= core::mem::take(&mut self.death_unsaid),
-            AgentEvent::Paused => self.death_unsaid |= has_death,
+            AgentEvent::Burst(report) => {
+                report.is_dead |= core::mem::take(&mut self.death_unsaid);
+                report.refused = report.refused.or(self.refused_unsaid.take());
+            }
+            AgentEvent::Paused => {
+                self.death_unsaid |= has_death;
+                self.refused_unsaid = lasting(refused).or(self.refused_unsaid);
+            }
+            // What comes after a loss that still waits is said with a later burst
+            AgentEvent::Lost(_) if !is_loss => {
+                self.death_unsaid |= new_death;
+                self.refused_unsaid = lasting(new_refusal).or(self.refused_unsaid);
+            }
             // What was before is of no use to the program any more
-            _ => self.death_unsaid = false,
+            _ => (self.death_unsaid, self.refused_unsaid) = (false, None),
         }
         self.pending = Some(kept);
     }
@@ -984,6 +1007,61 @@ mod tests {
         assert!(matches!(agent.pending.take(), Some(AgentEvent::Burst(report)) if report.is_dead));
         agent.keep(burst(false));
         assert!(matches!(agent.pending.take(), Some(AgentEvent::Burst(report)) if !report.is_dead));
+        // A death in a burst read after a loss that the program hasn't taken yet
+        agent.keep(AgentEvent::Lost(LostReason::Silence));
+        agent.keep(burst(true));
+        assert!(matches!(agent.pending.take(), Some(AgentEvent::Lost(_))));
+        agent.keep(burst(false));
+        assert!(matches!(agent.pending.take(), Some(AgentEvent::Burst(report)) if report.is_dead));
+    }
+
+    #[test]
+    fn a_pause_keeps_a_refusal_for_the_next_burst_and_a_loss_does_not() {
+        let mut network = ZenohConfigurationBuilder::new();
+        network.set_ws_client_target("127.0.0.1:1".parse().unwrap());
+        let network = network.build().unwrap();
+        let requests = [CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::MidiOutput))];
+        let mut agent = FeagiAgent::new(network, None::<FeagiAgentIdentifier>, &requests, SafeStop::LeftToController).unwrap();
+        let refused = Some((3, FrameError::WrongVersion));
+        let burst = |refused| {
+            AgentEvent::Burst(BurstReport {
+                burst: 1,
+                newest_sensor_frame: None,
+                refused,
+                is_dead: false,
+                burst_period_us: 10_000,
+            })
+        };
+        // The refusal before the pause, and after it in the same look
+        for (first, second) in [(burst(refused), AgentEvent::Paused), (AgentEvent::Paused, burst(refused))] {
+            agent.keep(first);
+            agent.keep(second);
+            assert!(matches!(agent.pending.take(), Some(AgentEvent::Paused)));
+            agent.keep(burst(None));
+            assert!(matches!(agent.pending.take(), Some(AgentEvent::Burst(report)) if report.refused == refused));
+        }
+        agent.keep(burst(Some((4, FrameError::TooOld))));
+        agent.keep(AgentEvent::Paused);
+        assert!(matches!(agent.pending.take(), Some(AgentEvent::Paused)));
+        agent.keep(burst(None));
+        assert!(matches!(agent.pending.take(), Some(AgentEvent::Burst(report)) if report.refused.is_none()));
+        agent.keep(burst(refused));
+        agent.keep(AgentEvent::Paused);
+        agent.keep(AgentEvent::Lost(LostReason::Silence));
+        assert!(matches!(agent.pending.take(), Some(AgentEvent::Lost(_))));
+        agent.keep(burst(None));
+        assert!(matches!(agent.pending.take(), Some(AgentEvent::Burst(report)) if report.refused.is_none()));
+        // A refusal of a burst read after a loss that the program hasn't taken yet
+        agent.keep(AgentEvent::Lost(LostReason::Silence));
+        agent.keep(burst(refused));
+        assert!(matches!(agent.pending.take(), Some(AgentEvent::Lost(_))));
+        agent.keep(burst(None));
+        assert!(matches!(agent.pending.take(), Some(AgentEvent::Burst(report)) if report.refused == refused));
+        agent.keep(AgentEvent::Lost(LostReason::Silence));
+        agent.keep(burst(Some((4, FrameError::TooOld))));
+        assert!(matches!(agent.pending.take(), Some(AgentEvent::Lost(_))));
+        agent.keep(burst(None));
+        assert!(matches!(agent.pending.take(), Some(AgentEvent::Burst(report)) if report.refused.is_none()));
     }
 
     /// [`FeagiAgent::next_event_async`] drops its wait for a frame when the sleep ends first

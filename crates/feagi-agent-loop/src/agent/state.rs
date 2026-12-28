@@ -305,6 +305,7 @@ impl AgentState {
             queue.interrupt(OrderedMotors::Lost(reason));
         }
         self.silence();
+        self.units.iter_mut().for_each(UnitState::release_pedal);
         AgentEvent::Lost(reason)
     }
 

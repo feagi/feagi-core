@@ -219,7 +219,8 @@ impl FeagiAgent {
 
     /// The next of what happened, oldest first, after reading what arrived. Never waits. None if nothing waits, or
     /// without [`Self::set_ordered_motors`]. [`Self::next_event`] has to be called as before: it connects, and gives
-    /// every death and refusal, also those of bursts that are dropped here
+    /// every death and refusal, also those of bursts that are dropped here or covered by a pause. A loss drops what was
+    /// before it
     pub fn next_ordered_motors(&mut self) -> Option<OrderedMotors> {
         self.state.ordered.as_ref()?;
         self.read_waiting();
@@ -660,9 +661,9 @@ mod tests {
         assert!(matches!(agent.pending.take(), Some(AgentEvent::Burst(report)) if report.is_dead && report.refused == refused));
     }
 
-    /// Frames without values read while a sensor value is sent
+    /// Frames without values read while a sensor value is sent, and a refusal that a pause covers
     #[test]
-    fn sending_keeps_the_count() {
+    fn sending_keeps_the_count_and_the_refusal() {
         let (frames, received) = FeagiChannelAllocBuilder::<ZenohItem<ZenohSample>>::create_channels(4);
         let mut agent = wired(received);
         // Only then do frames without values count
@@ -671,8 +672,9 @@ mod tests {
         register_instruments(&mut agent, &requests);
         let key = brain_key(&agent);
         let send = |payload| FeagiChannelTransmitter::try_send(&frames, sample(&key, payload)).expect("room");
+        let refused = Some((3, FrameError::WrongVersion));
         send(midi_payload(&agent, 100, &[]));
-        send(header_frame(BrainState::Running, 101, false, None));
+        send(header_frame(BrainState::Running, 101, false, refused));
         send(midi_payload(&agent, 102, &[]));
         set_sensor(&mut agent);
         assert!(agent.send().is_some());
@@ -680,6 +682,15 @@ mod tests {
             assert_eq!(take_notes(&mut agent).0, burst);
         }
         assert!(agent.next_ordered_motors().is_none());
+        assert!(matches!(agent.pending.take(), Some(AgentEvent::Burst(report)) if report.refused == refused));
+
+        send(header_frame(BrainState::Running, 103, true, refused));
+        send(header_frame(BrainState::Paused, 103, true, None));
+        assert!(matches!(take(&mut agent), OrderedMotors::Paused));
+        assert!(matches!(agent.pending.take(), Some(AgentEvent::Paused)));
+        send(midi_payload(&agent, 110, &[]));
+        assert_eq!(take_notes(&mut agent).0, 110);
+        assert!(matches!(agent.pending.take(), Some(AgentEvent::Burst(report)) if report.refused == refused));
     }
 
     #[test]

@@ -356,6 +356,7 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
         if header.state == BrainState::Running {
             motion.resume();
             if !is_burst {
+                link.keep_refusal(header.refused);
                 link.last_burst.get_or_insert(header.burst);
                 return None;
             }
@@ -367,6 +368,7 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
             link.was_busy = false;
             // No motor values: the motor rate left them out, or they may come of old input
             if !header.has_motor_values {
+                link.keep_refusal(header.refused);
                 return None;
             }
         }
@@ -391,8 +393,7 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
                 if is_held_back || link.motor_burst.is_some_and(|got| !is_newer(header.burst, got)) {
                     if link.motor_burst != Some(header.burst) {
                         link.late_death |= is_dead;
-                        // FEAGI repeats a refusal for age by itself
-                        link.late_refused = header.refused.filter(|(_, error)| *error != FrameError::TooOld).or(link.late_refused);
+                        link.keep_refusal(header.refused);
                     }
                     return None;
                 }
@@ -419,6 +420,7 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
             BrainState::AreasChanged => Some(self.lose(LostReason::AreasChanged, now, motion)),
             // Nothing to say: the brain goes on by itself, and is silent if it doesn't
             BrainState::Busy => {
+                link.keep_refusal(header.refused);
                 link.was_busy = true;
                 link.new_only = true;
                 if let SensorNote::Received(received) = header.sensor_note {
@@ -427,6 +429,7 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
                 None
             }
             BrainState::Paused | BrainState::Unknown => {
+                link.keep_refusal(header.refused);
                 // Somebody stopped the brain: that stops the body at once
                 motion.pause();
                 link.new_only = true;
@@ -486,6 +489,11 @@ impl<S: AsMut<[Slot]> + AsRef<[Slot]>> AgentLoop<S> {
 }
 
 impl Link {
+    /// For the next report. FEAGI repeats a refusal for age by itself
+    fn keep_refusal(&mut self, refused: Option<(u32, FrameError)>) {
+        self.late_refused = refused.filter(|(_, error)| *error != FrameError::TooOld).or(self.late_refused);
+    }
+
     /// When `after` has passed since the newest burst that was shown. Its age is what the brain's clock said at the newest
     /// frame read, and the time since then: a frame read late doesn't look new
     fn silent_at(&self, after: Duration) -> Duration {
@@ -896,5 +904,35 @@ mod tests {
         let replaced = agent.on_frame(frame(&mut buffer, BrainState::Replaced), START, START, &mut Motion::new());
         assert!(matches!(replaced, Some(LoopEvent::Lost(LostReason::Replaced))));
         assert_eq!(agent.wake_at(), None);
+    }
+
+    #[test]
+    fn a_refusal_in_a_frame_that_gives_no_burst_is_said_with_the_next_one() {
+        let refused = Some((3, FrameError::WrongVersion));
+        for (state, has_motor_values) in [(BrainState::Running, false), (BrainState::Busy, false), (BrainState::Paused, true)] {
+            let mut agent = registered();
+            let mut read = |state, burst, has_motor_values, refused| {
+                let mut buffer = [0; 64];
+                let header = BrainHeader {
+                    state,
+                    session: 7,
+                    burst,
+                    sensor_note: SensorNote::Nothing,
+                    refused,
+                    microseconds_between_bursts: 10_000,
+                    has_motor_values,
+                    time_ms: burst,
+                };
+                let bytes = FrameWriter::new_brain(&mut buffer, header).expect("the header fits").finish();
+                match agent.on_frame(bytes, START, START, &mut Motion::new()) {
+                    Some(LoopEvent::Burst(report, _)) => Some(report.refused),
+                    _ => None,
+                }
+            };
+            assert_eq!(read(BrainState::Running, 1, true, None), Some(None));
+            assert_eq!(read(state, 2, has_motor_values, refused), None, "{state:?}");
+            assert_eq!(read(BrainState::Running, 3, true, None), Some(refused), "{state:?}");
+            assert_eq!(read(BrainState::Running, 4, true, None), Some(None), "{state:?}");
+        }
     }
 }

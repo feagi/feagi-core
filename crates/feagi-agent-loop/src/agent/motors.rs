@@ -176,6 +176,13 @@ impl UnitState {
         }
     }
 
+    /// A held pedal keeps released notes sounding, so it goes up with them when the brain is lost
+    pub(super) fn release_pedal(&mut self) {
+        if let Self::Midi { controls, .. } = self {
+            controls.iter_mut().skip(MidiControl::Sustain as usize).step_by(MidiControl::COUNT).for_each(|level| *level = None);
+        }
+    }
+
     /// The brain said that it paused, so an instrument forgets its controls. Lost frames are no pause
     pub(super) fn reset_controls(&mut self) {
         if let Self::Midi { controls, .. } = self {
@@ -548,7 +555,7 @@ impl FeagiAgent {
     /// MIDI needs no permission to move: don't drive with it what can move or hurt someone. Notes are released when
     /// values are dropped. A motor rate leaves bursts out, and a short note with them, so set none for an instrument.
     /// [`Self::disconnect`] releases nothing: the program has to
-    /// A pause releases the notes and sets the controls to None. A lost brain releases the notes and keeps the controls
+    /// A pause releases the notes and sets the controls to None. A lost brain releases the notes and the sustain pedal, and keeps the other controls
     pub fn motor_midi(&self, unit: usize, channel: u16) -> Option<(&[f32], &MidiControls)> {
         let UnitState::Midi { layout, notes, controls, .. } = self.open_unit(unit)? else {
             return None;
@@ -1095,17 +1102,22 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_pause_resets_the_controls_and_a_loss_keeps_them_and_both_release_the_notes() {
+    fn a_pause_resets_all_controls_a_loss_only_the_pedal_and_both_release_the_notes() {
         let (mut agent, [first, _]) = instruments();
         let none = [None; MidiControl::COUNT];
         let all = [Some(1.0); MidiControl::COUNT];
-        let held = played(first, 0, 0, &[0.0, 1.0, 0.0, 0.0], &all);
+        let mut pedal_up = all;
+        pedal_up[MidiControl::Sustain as usize] = None;
+        let mut held = played(first, 0, 0, &[0.0, 1.0, 0.0, 0.0], &all);
+        held.extend(played(first, 0, 1, &[0.0; 4], &all));
         let silent = [0.0; 4];
 
         fire(&mut agent, 100, &held);
         let lost = agent.state.on_time(Instant::now() + Duration::from_secs(1)).expect("silent");
         agent.keep(lost);
-        assert_eq!(agent.motor_midi(0, 0), Some((silent.as_slice(), &all)));
+        for channel in [0, 1] {
+            assert_eq!(agent.motor_midi(0, channel), Some((silent.as_slice(), &pedal_up)), "channel {channel}");
+        }
 
         fire(&mut agent, 101, &held);
         let mut buffer = [0; 64];
