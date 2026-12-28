@@ -8,8 +8,13 @@ name: CI
 on:
   pull_request:
   workflow_dispatch:
+  # A pull request can read the caches of its base branch and of the default branch, not those of
+  # other pull requests. These runs leave the caches that a pull request starts with
+  push:
+    branches: [int-public-api, staging, main]
 
-# A newer push replaces the run of an older one on the same pull request or ref.
+# A newer push replaces the run of an older one on the same pull request or ref. Jobs that have ended
+# have saved their caches by then
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -20,15 +25,19 @@ permissions:
 env:
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: 0
+  # No debug info: it costs compile time, cache and upload, and no test reads it. A panic still names its line
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
   # Same version as rust-toolchain.toml and `rust-version` in Cargo.toml. Testing on a newer
   # one could let in code that does not build on the version the core is developed with.
   RUST_VERSION: "1.99"
 
 jobs:
-  test:
-    name: Build and test
+  # What needs no compiling
+  checks:
+    name: Checks
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -39,14 +48,12 @@ jobs:
           python3 -B scripts/test_check_walls.py
           python3 -B scripts/check_walls.py
           python3 -B scripts/test_require_tests.py
+          python3 -B scripts/test_ci_tests.py
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ env.RUST_VERSION }}
-
-      - name: Rust cache
-        uses: Swatinem/rust-cache@v2
 
       # Only the outer crate is published
       - name: Check that no inner crate can be published
@@ -61,21 +68,165 @@ jobs:
             | .[]')
           if [ -n "$wrong" ]; then echo "$wrong"; exit 1; fi
 
+      # A build without a log feature must not pull in a logging crate.
+      - name: No logging crate by default
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo tree -p feagi --no-default-features -e normal --locked > tree.log
+          if grep -E '(^|[^a-z_-])(tracing|defmt)( |$)' tree.log; then
+            echo "feagi pulls in a logging crate without a log feature"
+            exit 1
+          fi
+          echo "No tracing or defmt in feagi without a log feature"
+
+  build-tests:
+    name: Compile the tests
+    outputs:
+      packed: ${{ steps.pack.outputs.packed }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: tests
+          cache-on-failure: true
+
+      # With the features that make every library test compile. The programs run in the job `tests`
+      - name: Compile all tests
+        run: |
+          set -euo pipefail
+          cargo test --workspace --locked --no-run --message-format=json-render-diagnostics --features feagi/burst-esp32,feagi/embassy,feagi/legacy-genomes,feagi/zenoh_udp,feagi/runtime_feagi_design_server,feagi/old-formats > build.json
+          python3 -B scripts/ci_tests.py pack build.json test-programs
+
+      # The parts hold every test once. And what these paths name is still there and runs:
+      # the comparison with a recording of the old core, the converter, the UDP link, the Embassy channels
+      - name: Check the parts and the test paths
+        run: >-
+          python3 -B scripts/ci_tests.py check test-programs
+          feagi_migrator::tests::replay_recordings::
+          migrator_legacy_v7::
+          feagi_interop::
+          basis::tests::embassy_channels::
+
+      - name: Pack the test programs
+        id: pack
+        run: |
+          set -euo pipefail
+          tar -C test-programs -cf - . | zstd -T0 -3 -q -o test-programs.tar.zst
+          ls -lh test-programs.tar.zst
+          echo "packed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Keep the test programs
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-programs
+          path: test-programs.tar.zst
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+
+      # Here, as they use the library that was just compiled
+      - name: Run the doc tests
+        run: cargo test --workspace --locked --no-fail-fast --doc --features feagi/burst-esp32,feagi/embassy,feagi/legacy-genomes,feagi/zenoh_udp,feagi/runtime_feagi_design_server,feagi/old-formats
+
+  # The programs of `build-tests` on several machines, each part one process as with `cargo test`.
+  # The tests with a running brain have time limits, so they have machines of their own. They run here
+  # with all the features of the other tests, not only with those of a brain server
+  tests:
+    name: Tests (${{ matrix.name }})
+    needs: build-tests
+    # Also after a failed doc test, as long as there are programs to run
+    if: ${{ !cancelled() && needs.build-tests.outputs.packed == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "library 1 of 6", run: "part test-programs lib 1 6" }
+          - { name: "library 2 of 6", run: "part test-programs lib 2 6" }
+          - { name: "library 3 of 6", run: "part test-programs lib 3 6" }
+          - { name: "library 4 of 6", run: "part test-programs lib 4 6" }
+          - { name: "library 5 of 6", run: "part test-programs lib 5 6" }
+          - { name: "library 6 of 6", run: "part test-programs lib 6 6" }
+          - { name: "running brain 1 of 2", run: "part test-programs live 1 2" }
+          - { name: "running brain 2 of 2", run: "part test-programs live 2 2" }
+          - { name: "other programs", run: "rest test-programs" }
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # A test program of a macro crate loads the toolchain's standard library
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - name: Fetch the test programs
+        uses: actions/download-artifact@v4
+        with:
+          name: test-programs
+
+      - name: Unpack the test programs
+        run: |
+          set -euo pipefail
+          mkdir test-programs
+          zstd -dc test-programs.tar.zst | tar -C test-programs -xf -
+
+      - name: Run the tests
+        run: python3 -B scripts/ci_tests.py ${{ matrix.run }}
+
+  build:
+    name: Build the workspace
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: build
+          cache-on-failure: true
+
       - name: Build the workspace
         run: cargo build --workspace --locked --features feagi/runtime_feagi_design_server,feagi/old-formats
 
-      # With the features that make every library test compile. The tests with a running brain are skipped here
-      - name: Run all tests
-        run: 'cargo test --workspace --locked --no-fail-fast --features feagi/burst-esp32,feagi/embassy,feagi/legacy-genomes,feagi/zenoh_udp,feagi/runtime_feagi_design_server,feagi/old-formats -- --skip brain_server::tests::live_data::'
+  # Each step here has its own features, so its own build
+  other-features:
+    name: Tests with other features
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
 
-      # Real brains with time limits, which the other tests of the same program slow down too much
-      - name: Run the tests with a running brain
-        if: ${{ !cancelled() }}
-        run: 'python3 -B scripts/require_tests.py cargo test -p feagi --lib --features "runtime_feagi_design_server,old-formats" brain_server::tests::live_data:: --locked'
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
 
-      # Needs the old crates, to read the circuit's genome
-      - name: Compare firing with a recording of the old core
-        run: 'python3 -B scripts/require_tests.py cargo test --workspace --locked --lib --features feagi/burst-esp32,feagi/embassy,feagi/legacy-genomes,feagi/zenoh_udp,feagi/runtime_feagi_design_server,feagi/old-formats feagi_migrator::tests::replay_recordings::'
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: other-features
+          cache-on-failure: true
 
       # The old formats can be dropped: a brain still uploads without them
       - name: Upload a brain without the old formats
@@ -85,18 +236,32 @@ jobs:
       - name: Use the chip's names without std
         run: cargo test --locked --no-default-features --features feagi-io-units --test chip_exports
 
-      - name: Run the converter's tests
-        run: 'python3 -B scripts/require_tests.py cargo test --workspace --locked --lib --features feagi/burst-esp32,feagi/embassy,feagi/legacy-genomes,feagi/zenoh_udp,feagi/runtime_feagi_design_server,feagi/old-formats migrator_legacy_v7::'
+      # The tests of the workspace run the logging macros with tracing, which the brain server switches on
+      - name: Logging macros without a logger
+        run: 'python3 -B scripts/require_tests.py cargo test --locked --lib --no-default-features --features std basis::tests::log_macros::'
+
+  trainer-live:
+    name: Trainer against a live brain
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: trainer-live
+          cache-on-failure: true
 
       # The Trainer's connection to a live brain needs its feature
       - name: Run the Trainer against a live brain
         run: cargo test -p feagi-trainer --features remote-runtime --locked
-
-      - name: Run the tests of the UDP link
-        run: 'python3 -B scripts/require_tests.py cargo test --workspace --locked --lib --features feagi/burst-esp32,feagi/embassy,feagi/legacy-genomes,feagi/zenoh_udp,feagi/runtime_feagi_design_server,feagi/old-formats feagi_interop::'
-
-      - name: Run the tests of the Embassy channels
-        run: 'python3 -B scripts/require_tests.py cargo test --workspace --locked --lib --features feagi/burst-esp32,feagi/embassy,feagi/legacy-genomes,feagi/zenoh_udp,feagi/runtime_feagi_design_server,feagi/old-formats basis::tests::embassy_channels::'
 
   # Measures the wait between bursts on each system and writes the numbers into the run's summary. It never
   # fails on the numbers, as they depend on the machine. The full build and tests of the workspace on Windows
@@ -105,7 +270,7 @@ jobs:
   burst-wait-timing:
     name: Wait between bursts (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -121,14 +286,57 @@ jobs:
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
 
       - name: Measure the wait between bursts
         run: python -B scripts/require_tests.py cargo test --locked --lib --features "runtime_feagi_design_server,old-formats" burst_wait_timing_report -- --ignored --nocapture
 
   feature-sets:
-    name: Feature sets
+    name: Feature sets (${{ matrix.name }})
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: with std
+            sets: |
+              --no-default-features --features zenoh,rest_swagger_ui
+              --no-default-features --features std
+              --features runtime_feagi_design_server,old-formats,zenoh_udp
+              --no-default-features --features burst-cpu
+              --no-default-features --features burst-cpu,allow-reshape-edits
+              --no-default-features --features genome
+              --benches --no-default-features --features burst-cpu,allow-reshape-edits
+              --features runtime_feagi_design_server,old-formats --example designer_brain_server
+              --no-default-features --features zenoh
+              --features runtime_feagi_design_server,old-formats --example simple_agent
+              --features runtime_feagi_design_server,old-formats --example sensor_to_motor_brain
+              --no-default-features --features burst-cpu,burst-wasm,burst-wgpu,burst-cuda
+              --lib
+          - name: without std, chips and web
+            sets: |
+              --no-default-features
+              --no-default-features --features alloc
+              --no-default-features --features log-tracing
+              --no-default-features --features log-defmt
+              --no-default-features --features feagi-io-units
+              --no-default-features --features burst-esp32,alloc
+              --no-default-features --features burst-esp32
+              --no-default-features --features burst-esp32,feagi-io-units
+              --target thumbv7em-none-eabihf --no-default-features
+              --target thumbv7em-none-eabihf --no-default-features --features alloc
+              --target thumbv7em-none-eabihf --no-default-features --features log-defmt
+              --target thumbv7em-none-eabihf --no-default-features --features feagi-io-units
+              --target thumbv7em-none-eabihf --no-default-features --features burst-esp32
+              --target thumbv7em-none-eabihf --no-default-features --features burst-esp32,feagi-io-units
+              --target wasm32-unknown-unknown --no-default-features --features alloc
+              --target wasm32-unknown-unknown --no-default-features --features feagi-io-units
+              --target wasm32-unknown-unknown --no-default-features --features genome
+              --no-default-features --features burst-wasm
+              --no-default-features --features burst-wgpu
+              --no-default-features --features burst-cuda
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -142,6 +350,9 @@ jobs:
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: features-${{ strategy.job-index }}
+          cache-on-failure: true
 
       # `--lib` alone is the default: only the basics. Every set listed here builds today. Add a set once it builds, and it stays that way.
       # Not listed because they fail today:
@@ -149,6 +360,8 @@ jobs:
       # - for the web, anything with the feature `std`, as its random numbers need to be told where to come from
       - name: Check each feature set
         shell: bash
+        env:
+          SETS: ${{ matrix.sets }}
         run: |
           set -uo pipefail
           failed=()
@@ -158,67 +371,17 @@ jobs:
             # shellcheck disable=SC2086
             cargo check --locked $args < /dev/null || failed+=("$args")
             echo "::endgroup::"
-          done <<'SETS'
-          --no-default-features
-          --no-default-features --features alloc
-          --no-default-features --features log-tracing
-          --no-default-features --features log-defmt
-          --no-default-features --features feagi-io-units
-          --no-default-features --features zenoh,rest_swagger_ui
-          --no-default-features --features burst-esp32,alloc
-          --no-default-features --features std
-          --features runtime_feagi_design_server,old-formats,zenoh_udp
-          --no-default-features --features burst-esp32
-          --no-default-features --features burst-esp32,feagi-io-units
-          --no-default-features --features burst-cpu
-          --no-default-features --features burst-cpu,allow-reshape-edits
-          --no-default-features --features genome
-          --benches --no-default-features --features burst-cpu,allow-reshape-edits
-          --features runtime_feagi_design_server,old-formats --example designer_brain_server
-          --no-default-features --features zenoh
-          --features runtime_feagi_design_server,old-formats --example simple_agent
-          --features runtime_feagi_design_server,old-formats --example sensor_to_motor_brain
-          --target thumbv7em-none-eabihf --no-default-features
-          --target thumbv7em-none-eabihf --no-default-features --features alloc
-          --target thumbv7em-none-eabihf --no-default-features --features log-defmt
-          --target thumbv7em-none-eabihf --no-default-features --features feagi-io-units
-          --target thumbv7em-none-eabihf --no-default-features --features burst-esp32
-          --target thumbv7em-none-eabihf --no-default-features --features burst-esp32,feagi-io-units
-          --target wasm32-unknown-unknown --no-default-features --features alloc
-          --target wasm32-unknown-unknown --no-default-features --features feagi-io-units
-          --target wasm32-unknown-unknown --no-default-features --features genome
-          --no-default-features --features burst-wasm
-          --no-default-features --features burst-wgpu
-          --no-default-features --features burst-cuda
-          --no-default-features --features burst-cpu,burst-wasm,burst-wgpu,burst-cuda
-          --lib
-          SETS
+          done <<< "$SETS"
           if [ ${#failed[@]} -gt 0 ]; then
             printf 'FAILED: cargo check %s\n' "${failed[@]}"
             exit 1
           fi
           echo "All feature sets build"
 
-      # The tests of the workspace run the logging macros with tracing, which the brain server switches on
-      - name: Logging macros without a logger
-        run: 'python3 -B scripts/require_tests.py cargo test --locked --lib --no-default-features --features std basis::tests::log_macros::'
-
-      # A build without a log feature must not pull in a logging crate.
-      - name: No logging crate by default
-        shell: bash
-        run: |
-          set -euo pipefail
-          cargo tree -p feagi --no-default-features -e normal --locked > tree.log
-          if grep -E '(^|[^a-z_-])(tracing|defmt)( |$)' tree.log; then
-            echo "feagi pulls in a logging crate without a log feature"
-            exit 1
-          fi
-          echo "No tracing or defmt in feagi without a log feature"
-
   lint-report:
     name: Lint report
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -231,6 +394,8 @@ jobs:
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
 
       # Warnings are counted, not blocked. Clippy errors do fail the job.
       - name: Clippy
@@ -249,3 +414,18 @@ jobs:
           cargo fmt --all -- --check > fmt.log 2>&1 || true
           count=$(grep -E '^Diff in ' fmt.log | sed -E 's/^Diff in //; s/:[0-9]+:?$//' | sort -u | wc -l | tr -d ' ')
           echo "Files that need formatting: $count" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # One name for all of the above, to require on a branch
+  ci-passed:
+    name: CI passed
+    needs: [checks, build-tests, tests, build, other-features, trainer-live, burst-wait-timing, feature-sets, lint-report]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$NEEDS" | jq -e 'all(.[]; .result == "success")' > /dev/null
