@@ -5,3 +5,5 @@ pub const BURST: &str = "feagi::burst";
 
 /// Genome loading and conversion
 pub const GENOME: &str = "feagi::genome";
+/// Opening connections and listening for them
+pub const NETWORK: &str = "feagi::network";

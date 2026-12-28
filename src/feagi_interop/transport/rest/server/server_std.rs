@@ -11,6 +11,8 @@ use core::future::{poll_fn, Future};
 use core::marker::PhantomData;
 use core::pin::{pin, Pin};
 use core::task::Poll;
+use crate::basis::feagi_warn;
+use crate::basis::observability::component;
 use crate::basis::feagi_message::request::feagi_request_message_grouping::FeagiRequestCategoryGroup;
 use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::{FeagiRequestResponseChannelsAllocBackend, FeagiResponderAlloc};
 use crate::basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
@@ -148,7 +150,10 @@ where
         spawner: &FeagiStdThreadSpawner,
         inputs: Self::BuildInputs,
     ) -> Result<(StdRestServerWorker, Self::BuildOutputs), WorkerStartError<Self::WorkerStartError>> {
-        let listener = std::net::TcpListener::bind(self.socket_address).map_err(|_| WorkerStartError::WorkerError(FeagiRestServerError::FailedToBindToSocket))?;
+        let listener = std::net::TcpListener::bind(self.socket_address).map_err(|source| {
+            feagi_warn!(component::NETWORK, "Listening on {} failed: {}", self.socket_address, source);
+            WorkerStartError::WorkerError(FeagiRestServerError::FailedToBindToSocket { address: self.socket_address, source })
+        })?;
         listener
             .set_nonblocking(true)
             .map_err(|_| WorkerStartError::WorkerError(FeagiRestServerError::FailedToConfigureSocket))?;

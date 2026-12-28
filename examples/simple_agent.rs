@@ -2,6 +2,7 @@
 //! Press Enter to let the brain move the simulated servo.
 //! `cargo run --example simple_agent --features zenoh -- [brain address] [agent name]`
 
+use std::process::ExitCode;
 use core::net::AddrParseError;
 use core::time::Duration;
 use feagi_core::interop::transport::zenoh::zenoh_configuration::{ZenohConfigurationBuilder, ZenohConfigurationError};
@@ -33,7 +34,18 @@ enum ExampleError {
     Agent(#[from] FeagiAgentError),
 }
 
-fn main() -> Result<(), ExampleError> {
+// Returning the error from `main` would print its Rust form, not its text
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<(), ExampleError> {
     let mut args = std::env::args().skip(1);
     let brain_address = args.next().unwrap_or_else(|| DEFAULT_BRAIN_ADDRESS.to_string()).parse()?;
     let agent_name = args.next().unwrap_or_else(|| DEFAULT_AGENT_NAME.to_string());

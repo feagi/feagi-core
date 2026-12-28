@@ -138,12 +138,40 @@ pub enum ZenohWorkerResponse {
     Failed(zenoh::Error),
 }
 
+/// A network error's text without the source places it names, which are paths of the computer that built this
+pub(crate) fn without_places(error: &zenoh::Error) -> String {
+    cut_places(error.to_string())
+}
+
+/// Cuts every ` at <file>.rs:<line>.`
+fn cut_places(mut text: String) -> String {
+    while let Some(file_end) = text.find(".rs:") {
+        let Some(start) = text[..file_end].rfind(" at ") else { break };
+        let line = file_end + ".rs:".len();
+        let mut end = line + text[line..].bytes().take_while(u8::is_ascii_digit).count();
+        if text[end..].starts_with('.') {
+            end += 1;
+        }
+        text.replace_range(start..end, "");
+    }
+    text
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ZenohWorkerRequestError {
     #[error(transparent)]
     Channel(#[from] FeagiRequestResponseError),
-    #[error("Zenoh failed: {0}")]
+    #[error("Zenoh failed: {}", without_places(.0))]
     Zenoh(zenoh::Error),
     #[error("The zenoh worker replied with an unexpected response")]
     UnexpectedResponse,
+}
+
+#[cfg(test)]
+mod place_tests {
+    #[test]
+    fn every_source_place_is_cut() {
+        let text = "No link at /a b/src/x.rs:12. - Caused by refused at /c/y.rs:3.";
+        assert_eq!(super::cut_places(text.to_string()), "No link - Caused by refused");
+    }
 }
