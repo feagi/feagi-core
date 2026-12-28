@@ -155,7 +155,7 @@ pub(in crate::feagi_genome) fn check_runnable<FIQ: FeagiIndexQuantization>(genom
     let Some(name) = refused else {
         return Ok(());
     };
-    feagi_error!(component::GENOME, "The neural engine can't run cortical area {name}, so the genome isn't loaded");
+    feagi_error!(component::GENOME, "The neural engine can't run cortical area {name}, so the brain isn't loaded");
     Err(GenomeLoadError::NotImplemented)
 }
 
