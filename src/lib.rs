@@ -174,7 +174,7 @@ pub mod connectome {
 
     #[cfg(feature = "burst-esp32")]
     pub mod burst_esp32 {
-        pub use crate::burst_esp32::{esp_32, esp_32_s3};
+        pub use crate::burst_esp32::esp_32_s3;
     }
 
     /// What the genome manager asks whoever runs the brain
