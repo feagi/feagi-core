@@ -117,13 +117,13 @@ fn the_old_calls_answer_as_the_old_interface_did() {
     let moved = json!({"owner_agent_uuid": MOTOR_AGENT, "anchor": [0, 0, 0]});
     assert_eq!(
         call(address, "PUT", "/v1/connectome/io_plates/move", Some(moved)),
-        (501, refusal(501, "Moving an agent's areas together isn't available yet. Nothing was changed"))
+        (501, refusal(501, "Moving all areas of an agent together isn't possible yet. Move them one at a time"))
     );
     let unlock = |uuid: &str| call(address, "POST", "/v1/connectome/io_plates/unlock", Some(json!({"owner_agent_uuid": uuid})));
-    assert_eq!(unlock("not-an-id"), (400, refusal(400, "That is not a valid agent ID. Nothing was changed")));
+    assert_eq!(unlock("not-an-id"), (400, refusal(400, "This isn't a valid UUID. Check that it was copied in full")));
     assert_eq!(
         unlock("03030303-0303-0303-0303-030303030303"),
-        (404, refusal(404, "The brain keeps no cortical areas for this agent ID. Nothing was changed"))
+        (404, refusal(404, "FEAGI knows no agent with this UUID"))
     );
     assert_eq!(unlock(MOTOR_AGENT), (200, json!({"unlocked_area_ids": [motor_area], "removed_mapping_count": 0})));
     let (_, plates) = call(address, "GET", "/v1/connectome/io_plates", None);
@@ -147,37 +147,59 @@ fn forget_scope_and_the_file_to_share() {
     }
     assert_eq!(send(address, "GET", "/v1/genome/download_shared", "application/json", b"").1, shared);
 
-    // The same scope as the brain's own, then another one, on the running brain
-    let scope = |scope: &str| call(address, "PUT", "/v1/connectome/io_plate_scope", Some(json!({"scope": scope})));
-    assert_eq!(scope("here"), (200, json!({"scope": "here", "dropped_plate_ids": []})));
-    assert_eq!(scope("  "), (400, refusal(400, "scope must not be empty")));
     let (_, mappings) = call(address, "GET", "/v1/connectome/properties/mappings", None);
-    assert_eq!(scope("there"), (200, json!({"scope": "there", "dropped_plate_ids": [MOTOR_AGENT, SENSOR_AGENT]})));
-    assert_eq!(call(address, "GET", "/v1/connectome/properties/mappings", None).1, mappings);
-    let forget = json!({"agent_uuid": MOTOR_AGENT});
-    assert_eq!(
-        call(address, "DELETE", "/v1/connectome/agent_areas", Some(forget)),
-        (404, refusal(404, "The brain keeps no cortical areas for this agent ID. Nothing was changed"))
-    );
-
-    // Loads: no scope, the same, another one, and the shared copy, which has none to differ from
+    let kept = || call(address, "GET", "/v1/connectome/agent_areas", None).1["agents"].as_array().unwrap().len();
+    // The answer of a load, and the agents the loaded brain has
     let load = |file: &[u8], query: &str| {
         let (status, body) = send(address, "POST", &format!("/v1/genome/upload{query}"), "application/octet-stream", file);
         let body: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(status, 200, "{body}");
-        let (_, kept) = call(address, "GET", "/v1/connectome/agent_areas", None);
-        (body.get("agents_forgotten").cloned(), kept["agents"].as_array().unwrap().len())
+        (body.get("agents_forgotten").cloned(), kept())
     };
+    let scope = |scope: &str| call(address, "PUT", "/v1/connectome/io_plate_scope", Some(json!({"scope": scope})));
+    let told = |name: &str| (200, json!({"scope": name, "dropped_plate_ids": []}));
+    let forgotten_two = (Some(json!(2)), 0);
+
+    // No scope told and none given
     assert_eq!(load(&saved, ""), (None, 2));
+    assert_eq!(scope("  "), (400, refusal(400, "scope must not be empty")));
+    // Telling another scope leaves the running brain its agents, and the next load forgets them
+    assert_eq!(scope("there"), told("there"));
+    assert_eq!(kept(), 2);
+    assert_eq!(load(&saved, ""), forgotten_two);
+    assert_eq!(scope("here"), told("here"));
+    assert_eq!(load(&saved, ""), (None, 2));
+    // A scope given with a load replaces the told one
+    assert_eq!(load(&saved, "?scope=elsewhere"), forgotten_two);
+    assert_eq!(load(&saved, ""), forgotten_two);
     assert_eq!(load(&saved, "?scope=here"), (None, 2));
-    assert_eq!(load(&saved, "?scope=elsewhere"), (Some(json!(2)), 0));
+    assert_eq!(load(&saved, ""), (None, 2));
+    // A shared copy has no scope that could differ, and no agents
     assert_eq!(load(&shared, "?scope=elsewhere"), (None, 0));
     assert_eq!(call(address, "GET", "/v1/connectome/properties/mappings", None).1, mappings);
+    // Told without a brain
+    let (status, _) = send(address, "POST", "/v1/genome/reset", "application/json", b"");
+    assert_eq!(status, 200);
+    assert_eq!(scope("there"), told("there"));
+    assert_eq!(load(&saved, ""), forgotten_two);
 
-    assert_eq!(load(&saved, ""), (None, 2));
+    let forget = json!({"agent_uuid": MOTOR_AGENT});
+    assert_eq!(
+        call(address, "DELETE", "/v1/connectome/agent_areas", Some(forget)),
+        (404, refusal(404, "FEAGI knows no agent with this UUID"))
+    );
+    assert_eq!(load(&saved, "?scope=here"), (None, 2));
+    // Saving has to notice that an agent was forgotten
+    let areas_number = || call(address, "GET", "/v1/system/health_check", None).1["cortical_areas_hash"].clone();
+    let before = areas_number();
     let forget = json!({"agent_uuid": SENSOR_AGENT});
     let (status, forgotten) = call(address, "DELETE", "/v1/connectome/agent_areas", Some(forget));
     assert_eq!(status, 200, "{forgotten}");
     assert_eq!(forgotten["cortical_area_ids"].as_array().unwrap().len(), 1);
+    let started = Instant::now();
+    while areas_number() == before {
+        assert!(started.elapsed() < Duration::from_secs(5), "the change number stays {before}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     stop(brain);
 }

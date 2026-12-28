@@ -64,6 +64,10 @@ impl ChangeHashes {
             area.properties.associative_mappings = None;
             cortical_areas.add(&area);
         }
+        // Forgetting or adding an agent changes nothing else, and has to be saved too
+        for (agent, record) in genome.owner_records() {
+            cortical_areas.add(&(agent, &record.label, &record.units));
+        }
         for memory_input in &genome.memory_inputs {
             cortical_mappings.add(&memory_input);
         }

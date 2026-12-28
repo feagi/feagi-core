@@ -914,7 +914,7 @@ fn move_edited_groups<FIQ: FeagiIndexQuantization>(
         MoveGroupsError::ListedTwice(_) => Error::ListedTwice,
         MoveGroupsError::GroupTaken(_) => Error::GroupTaken,
         MoveGroupsError::AreaUsedByAgent(_) => Error::AreaUsedByAgent,
-        MoveGroupsError::AreaOwned(_) => Error::AreaOwned,
+        MoveGroupsError::AreaOwned(_) => Error::AreaOwnedGroup,
     })
 }
 

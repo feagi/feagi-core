@@ -425,7 +425,7 @@ fn edit_area_data(error: &EditCorticalAreaFeagiRequestMessageError) -> EditAreaD
 fn edit_area_status(error: &EditCorticalAreaFeagiRequestMessageError) -> u16 {
     use EditCorticalAreaFeagiRequestMessageError as E;
     match error {
-        E::AreaUsedByAgent | E::AreaOwned | E::GroupTaken | E::NotOfAUnit | E::ListedTwice => 409,
+        E::AreaUsedByAgent | E::AreaOwned | E::AreaOwnedGroup | E::GroupTaken | E::NotOfAUnit | E::ListedTwice => 409,
         E::ConnectomeEditFailed | E::ResizeTakenBack | E::EngineDamaged => 500,
         _ => 400,
     }

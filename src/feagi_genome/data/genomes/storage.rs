@@ -1,4 +1,4 @@
-use crate::feagi_genome::data::genomes::designer::{change_scope, OwnerRecords};
+use crate::feagi_genome::data::genomes::designer::OwnerRecords;
 use crate::feagi_genome::basis::brain_region::{BrainRegionID};
 use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::feagi_genome::data::containers::brain_region::{BrainRegionContainer, BrainRegionContainerUniversalMut, BrainRegionHierarchyContextInner, BrainRegionHierarchyContextRoot};
@@ -35,14 +35,6 @@ pub enum GenomeStorageLiteOrFull<FIQ: FeagiIndexQuantization> {
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeStorageLiteOrFull<FIQ> {
-    /// Takes the scope that comes with a load, as [`GenomeStorage::enter_scope`]
-    pub(in crate::feagi_genome) fn enter_scope(&mut self, scope: Option<&str>) -> usize {
-        match self {
-            Self::Lite(genome) => genome.enter_scope(scope),
-            Self::Full(genome) => genome.enter_scope(scope),
-        }
-    }
-
     /// Whether there is anything besides brain regions. A brain can't start from a genome without cortical areas
     pub fn has_cortical_areas(&self) -> bool {
         match self {
@@ -83,12 +75,6 @@ impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage
         self.unit_owners.clear();
         self.owner_scope = None;
         self
-    }
-
-    /// Takes the scope that comes with a load. Owners made in another one are dropped, their areas and connections stay.
-    /// Gives how many were dropped
-    pub(in crate::feagi_genome) fn enter_scope(&mut self, scope: Option<&str>) -> usize {
-        scope.map_or(0, |scope| change_scope(&mut self.unit_owners, &mut self.owner_scope, scope).len())
     }
 
     /// The refresh rate the genome asks for

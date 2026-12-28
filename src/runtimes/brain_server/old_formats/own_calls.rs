@@ -99,8 +99,11 @@ impl RestRefusals<RepeatedChangeRequestCategory> for BrainRefusals {
 }
 
 impl RestRefusals<AgentPlateRequestCategory> for BrainRefusals {
-    fn refuse(&self, method: FeagiMessageEnum, _request: &AgentPlateRequests) -> Option<(u16, &'static str)> {
-        self.without_brain(method)
+    fn refuse(&self, method: FeagiMessageEnum, request: &AgentPlateRequests) -> Option<(u16, &'static str)> {
+        match request {
+            AgentPlateRequests::EditIoPlateScope(_) => self.without_brain_but_for_a_scope(method),
+            _ => self.without_brain(method),
+        }
     }
 }
 

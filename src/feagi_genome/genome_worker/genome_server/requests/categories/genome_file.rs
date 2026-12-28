@@ -2,6 +2,7 @@
 //! `Download` of that category is declared to carry the genome as a JSON value
 
 use crate::basis::feagi_basis_proc_common::define_request_message_category;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifierBase64;
 use crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError;
 
 /// Why a file request wasn't carried out. In all cases but `EngineGone` and `EngineDamaged` the brain is as it was
@@ -72,6 +73,21 @@ pub enum GenomePart {
     Brain,
 }
 
+/// What is wrong with what a brain file says about its agents
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error, serde::Serialize, serde::Deserialize)]
+pub enum OwnerDamage {
+    #[error("it gives an agent a cortical area that it doesn't contain (cortical area {0})")]
+    AreaMissing(CorticalIdentifierBase64),
+    #[error("it gives one cortical area to several agents (cortical area {0})")]
+    AreaShared(CorticalIdentifierBase64),
+    #[error("it lists the same agent or unit twice")]
+    ListedTwice,
+    #[error("it gives an agent a unit without a cortical area")]
+    UnitWithoutAreas,
+    #[error("what it says about an agent's cortical area doesn't match that area (cortical area {0})")]
+    AreaDiffers(CorticalIdentifierBase64),
+}
+
 /// Why a genome was not loaded
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error, serde::Serialize, serde::Deserialize)]
 pub enum GenomeLoadError {
@@ -79,6 +95,8 @@ pub enum GenomeLoadError {
     NotAGenome,
     #[error("The file is damaged. The brain is unchanged. Download or copy it again. If you converted it from an older file, convert that file again")]
     FileDamaged,
+    #[error("This brain file is damaged: {0}. Choose another file")]
+    AgentsDamaged(OwnerDamage),
     #[error(
         "{}",
         if .found > .expected {

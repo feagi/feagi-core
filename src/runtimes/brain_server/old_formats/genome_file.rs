@@ -135,7 +135,7 @@ impl WriteRefusal<GenomeLoadError> for OldFormats {
             E::GenomeLoading => (409, "GenomeLoading"),
             E::AmalgamationAlreadyPending => (400, "AmalgamationAlreadyPending"),
             E::NotAGenome => (400, "NotAGenome"),
-            E::FileDamaged => (400, "FileDamaged"),
+            E::FileDamaged | E::AgentsDamaged(_) => (400, "FileDamaged"),
             E::UnsupportedVersion { .. } => (400, "UnsupportedVersion"),
             E::WrongIndexSize { .. } => (400, "WrongIndexSize"),
             E::IsAGenomePlus => (400, "IsAGenomePlus"),

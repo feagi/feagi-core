@@ -135,11 +135,11 @@ pub struct AgentUnitInfo {
 /// Why an agent was not forgotten
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error, serde::Serialize, serde::Deserialize)]
 pub enum ForgetAgentError {
-    #[error("That is not a valid agent ID. Nothing was changed")]
+    #[error("This isn't a valid UUID. Check that it was copied in full")]
     NotAnAgentId,
-    #[error("The brain keeps no cortical areas for this agent ID. Nothing was changed")]
+    #[error("FEAGI knows no agent with this UUID")]
     UnknownAgent,
-    #[error("This agent is connected. Disconnect it first. Nothing was changed")]
+    #[error("This agent is connected. Stop its program first, then forget it")]
     AgentConnected,
     #[error("This isn't available yet")]
     NotImplemented,
@@ -342,14 +342,13 @@ define_request_message_category! {
     edit: {
         "AgentAreasScope": {
             path: "agent_areas/scope",
-            description: "Say where the running brain is. If its agents were registered somewhere else, they are forgotten. Areas and connections stay",
+            description: "Say where the brains are that are loaded from now on. A loaded brain forgets agents registered somewhere else. The running brain keeps its agents",
             alloc_only: true,
             payload: {
                 scope: String, "Any text that names the place, such as the ID of an experiment",
             },
             response: {
                 scope: String,
-                forgotten_agent_uuids: Vec<String>,
             },
             error: {
                 EmptyScope: "Give a scope that isn't empty. Nothing was changed",

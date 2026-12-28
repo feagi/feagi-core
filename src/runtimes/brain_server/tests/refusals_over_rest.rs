@@ -207,6 +207,7 @@ fn every_refusal() -> Vec<Refused> {
     add("t09", "cortical_area::EditCorticalAreaFeagiRequestMessageError::ChannelsUnknown", RefusalsResponses::ReadT09(Err(cortical_area::EditCorticalAreaFeagiRequestMessageError::ChannelsUnknown)));
     add("t09", "cortical_area::EditCorticalAreaFeagiRequestMessageError::AreaUsedByAgent", RefusalsResponses::ReadT09(Err(cortical_area::EditCorticalAreaFeagiRequestMessageError::AreaUsedByAgent)));
     add("t09", "cortical_area::EditCorticalAreaFeagiRequestMessageError::AreaOwned", RefusalsResponses::ReadT09(Err(cortical_area::EditCorticalAreaFeagiRequestMessageError::AreaOwned)));
+    add("t09", "cortical_area::EditCorticalAreaFeagiRequestMessageError::AreaOwnedGroup", RefusalsResponses::ReadT09(Err(cortical_area::EditCorticalAreaFeagiRequestMessageError::AreaOwnedGroup)));
     add("t09", "cortical_area::EditCorticalAreaFeagiRequestMessageError::DensityNotSupported", RefusalsResponses::ReadT09(Err(cortical_area::EditCorticalAreaFeagiRequestMessageError::DensityNotSupported)));
     add("t09", "cortical_area::EditCorticalAreaFeagiRequestMessageError::TooManySynapses", RefusalsResponses::ReadT09(Err(cortical_area::EditCorticalAreaFeagiRequestMessageError::TooManySynapses)));
     add("t09", "cortical_area::EditCorticalAreaFeagiRequestMessageError::EngineDamaged", RefusalsResponses::ReadT09(Err(cortical_area::EditCorticalAreaFeagiRequestMessageError::EngineDamaged)));

@@ -18,7 +18,7 @@ use crate::feagi_genome::genome_worker::genome_server::response_processing::agen
 use crate::feagi_genome::genome_worker::genome_server::response_processing::amalgamation::Amalgamations;
 use crate::feagi_genome::genome_worker::genome_server::response_processing::burst_engine::burst_engine_response;
 use crate::feagi_genome::genome_worker::genome_server::response_processing::fire_history::FireSubscriptions;
-use crate::feagi_genome::genome_worker::genome_server::response_processing::connectome::connectome_response;
+use crate::feagi_genome::genome_worker::genome_server::response_processing::connectome::{connectome_response, connectome_without_brain};
 use crate::feagi_genome::genome_worker::genome_server::response_processing::cortical_area::cortical_area_response;
 use crate::feagi_genome::genome_worker::genome_server::response_processing::cortical_mapping::cortical_mapping_response;
 use crate::feagi_genome::genome_worker::genome_server::response_processing::genome::genome_response;
@@ -82,6 +82,10 @@ struct GenomeManager<FIQ: FeagiIndexQuantization> {
     amalgamations: Amalgamations<FIQ>,
     /// How many brains have run
     genome_num: u32,
+    /// The scope that programs told last, with a load or without. Not saved, so a restart forgets it
+    told_scope: Option<String>,
+    /// That of the load which is under way
+    given_scope: Option<String>,
     /// Pauses the engine before a brain is replaced, and is cloned for what looks at a new brain
     connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>,
     /// The old brain waits to be dropped, until whoever connects bodies heard that its areas are gone
@@ -110,7 +114,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeManager<FIQ> {
     }
 
     /// Takes a step of a load for the file worker, which builds the new brain itself
-    async fn load_step(&mut self, step: &mut LoadStep<FIQ>) -> Result<(), GenomeLoadError> {
+    async fn load_step(&mut self, step: &mut LoadStep<FIQ>) -> Result<u32, GenomeLoadError> {
+        let mut agents_forgotten = 0;
         match core::mem::replace(step, LoadStep::Nothing) {
             LoadStep::Nothing => {}
             LoadStep::Queue(..) if self.state == BrainAccess::NoBrain => return Err(GenomeLoadError::NoGenome),
@@ -122,6 +127,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeManager<FIQ> {
                     self.set_state(BrainAccess::Checking);
                 }
             }
+            LoadStep::Scope(given) => self.given_scope = given,
             LoadStep::Refused => self.set_state(if self.brain.is_some() { BrainAccess::Running } else { BrainAccess::NoBrain }),
             LoadStep::Replace => {
                 // From here on the old brain can't come back
@@ -151,6 +157,14 @@ impl<FIQ: FeagiIndexQuantization> GenomeManager<FIQ> {
                     self.no_brain();
                     return Err(GenomeLoadError::BuildFailed { part: GenomePart::Start });
                 }
+                // The scope of the load, or the one told before it
+                if let Some(given) = self.given_scope.take() {
+                    self.told_scope = Some(given);
+                }
+                if let Some(scope) = &self.told_scope {
+                    // Far below what u32 holds, as an agent has an area
+                    agents_forgotten = u32::try_from(designer.enter_owner_scope(scope).len()).unwrap_or(u32::MAX);
+                }
                 self.genome_num = self.genome_num.saturating_add(1);
                 // A block that waits belongs to the brain before
                 self.amalgamations.drop_waiting();
@@ -163,7 +177,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeManager<FIQ> {
                 }
             }
         }
-        Ok(())
+        Ok(agents_forgotten)
     }
 
     /// The first brain of a process replaces nothing
@@ -254,7 +268,7 @@ pub(in crate::feagi_genome) async fn run_genome_manager<FIQ: FeagiIndexQuantizat
 )
 {
     let GenomeManagerStart { initial_genome, connectome, unit_areas, brain_summary, genome_copies, state_signal, file_state_signal, mut saving_signal, load_steps } = start;
-    let mut manager = GenomeManager { brain: None, unit_areas, state: BrainAccess::Replacing, state_signal, file_state_signal, is_saving: false, genome_num: 0, connectome: connectome.clone(), replacing: None, was_reset: false, amalgamations: Amalgamations::new(), changes: ChangeLog::default() };
+    let mut manager = GenomeManager { brain: None, unit_areas, state: BrainAccess::Replacing, state_signal, file_state_signal, is_saving: false, genome_num: 0, told_scope: None, given_scope: None, connectome: connectome.clone(), replacing: None, was_reset: false, amalgamations: Amalgamations::new(), changes: ChangeLog::default() };
     manager.set_state(BrainAccess::Replacing);
     // Its own clone, used for nothing else. Made before the genome loads, which the first look comes after
     let burst_metrics = BurstMetricsAsker::new(connectome.clone());
@@ -297,7 +311,7 @@ pub(in crate::feagi_genome) async fn run_genome_manager<FIQ: FeagiIndexQuantizat
         }
 
         if is_open {
-            let GenomeManager { brain, unit_areas, amalgamations, changes, .. } = &mut manager;
+            let GenomeManager { brain, unit_areas, amalgamations, changes, told_scope, .. } = &mut manager;
             let Some(Brain { designer, burst_metrics, learned_counts, learned_mapping_log, fire_subscriptions, .. }) = brain else { continue };
             // Looking is not work, or the loop would never sleep
             burst_metrics.look(std::time::Instant::now(), designer.get_target_frequency().duration_between_ticks());
@@ -311,7 +325,7 @@ pub(in crate::feagi_genome) async fn run_genome_manager<FIQ: FeagiIndexQuantizat
                 busy |= burst_engine_response(&burst_engine, designer, burst_metrics, changes, unit_areas.as_ref(), fire_subscriptions).await;
             }
             busy |= agent_response(&agent, designer, unit_areas.as_ref()).await;
-            busy |= connectome_response(&connectome, designer).await;
+            busy |= connectome_response(&connectome, designer, told_scope).await;
             busy |= cortical_area_response(&cortical_area, designer, changes).await;
             busy |= cortical_mapping_response(&cortical_mapping, designer, changes).await;
             busy |= genome_response(&genome, designer, changes, amalgamations).await;
@@ -326,7 +340,7 @@ pub(in crate::feagi_genome) async fn run_genome_manager<FIQ: FeagiIndexQuantizat
         } else {
             busy |= without_brain::<BurstEngineRequestCategory>(&burst_engine).await;
             busy |= without_brain::<AgentRequestCategory>(&agent).await;
-            busy |= without_brain::<ConnectomeRequestCategory>(&connectome).await;
+            busy |= connectome_without_brain(&connectome, &mut manager.told_scope).await;
             busy |= without_brain::<CorticalAreaRequestCategory>(&cortical_area).await;
             busy |= without_brain::<CorticalMappingRequestCategory>(&cortical_mapping).await;
             busy |= without_brain::<GenomeRequestCategory>(&genome).await;

@@ -53,7 +53,7 @@ pub(in crate::feagi_genome) struct OwnerRecord {
 
 /// Takes a new scope. Owners made in another one are dropped, their areas and connections stay. A brain that has no scope yet keeps
 /// its owners. Gives those dropped
-pub(in crate::feagi_genome) fn change_scope(owners: &mut OwnerRecords, saved: &mut Option<String>, scope: &str) -> Vec<AgentUuidBytes> {
+fn change_scope(owners: &mut OwnerRecords, saved: &mut Option<String>, scope: &str) -> Vec<AgentUuidBytes> {
     let mut dropped = Vec::new();
     if saved.as_deref().is_some_and(|saved| saved != scope) {
         dropped = owners.keys().copied().collect();
@@ -228,7 +228,14 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         Ok(areas)
     }
 
-    /// Sets the scope of the running brain. Gives the owners dropped for having been made in another one
+    /// Sets the scope of a brain that has none. One that has a scope keeps it, and nothing is dropped
+    pub(in crate::feagi_genome) fn adopt_owner_scope(&mut self, scope: &str) {
+        if self.owner_scope.is_none() {
+            self.owner_scope = Some(scope.to_string());
+        }
+    }
+
+    /// Enters the scope a brain is loaded in. Gives the owners dropped for having been made in another one
     pub(in crate::feagi_genome) fn enter_owner_scope(&mut self, scope: &str) -> Vec<AgentUuidBytes> {
         change_scope(&mut self.unit_owners, &mut self.owner_scope, scope)
     }

@@ -1112,7 +1112,9 @@ pub enum EditCorticalAreaFeagiRequestMessageError {
     ListedTwice,
     #[error("One of the groups is already used by another cortical area of the same kind")]
     GroupTaken,
-    #[error("This cortical area belongs to an agent. Forget the agent first")]
+    #[error("This cortical area belongs to an agent. Its group comes from the agent's program, so change it there")]
+    AreaOwnedGroup,
+    #[error("This cortical area belongs to an agent. Its size comes from the agent's program, so change it there")]
     AreaOwned,
 }
 
@@ -1201,7 +1203,7 @@ pub enum DeleteCorticalAreaFeagiRequestMessageError {
     ConnectomeEditFailed,
     #[error("This isn't available yet")]
     NotImplemented,
-    #[error("This cortical area belongs to an agent. Forget the agent first")]
+    #[error("This cortical area belongs to an agent. To delete, stop the agent's program and forget the agent first")]
     AreaOwned,
 }
 
@@ -1232,7 +1234,7 @@ pub enum DeleteMultiCorticalAreaFeagiRequestMessageError {
     ConnectomeEditFailed,
     #[error("This isn't available yet")]
     NotImplemented,
-    #[error("One of the cortical areas belongs to an agent. Forget the agent first")]
+    #[error("Some of these cortical areas belong to an agent. To delete, stop the agent's program and forget the agent first")]
     AreaOwned,
 }
 
@@ -1257,7 +1259,7 @@ pub enum CreateMoveGroupsFeagiRequestMessageError {
     AreaUsedByAgent,
     #[error("This isn't available yet")]
     NotImplemented,
-    #[error("One of the cortical areas belongs to an agent. Forget the agent first")]
+    #[error("This cortical area belongs to an agent. Its group comes from the agent's program, so change it there")]
     AreaOwned,
 }
 

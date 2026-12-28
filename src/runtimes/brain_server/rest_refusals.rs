@@ -14,6 +14,7 @@ use crate::feagi_genome::genome_worker::genome_server::requests::categories::gen
 use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_file::{GenomeFileRequestCategory, GenomeFileRequests};
 use crate::feagi_genome::genome_worker::genome_server::requests::categories::neuroplasticity::NeuroplasticityRequestCategory;
 use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::connectome::ConnectomeRequests;
 use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_upload::{GenomeUploadRequestCategory, GenomeUploadRequests};
 use crate::feagi_interop::transport::rest::server::server_basis::RestRefusals;
 
@@ -29,6 +30,11 @@ pub(crate) struct BrainRefusals {
 impl BrainRefusals {
     pub(crate) fn new(changes: FeagiSignalListenerStd<BrainAccess>) -> Self {
         Self { changes: RefCell::new(changes), access: Cell::new(BrainAccess::Replacing) }
+    }
+
+    /// As [`Self::without_brain`] for the call that says where brains are loaded, which is also taken without one
+    pub(crate) fn without_brain_but_for_a_scope(&self, method: FeagiMessageEnum) -> Option<(u16, &'static str)> {
+        self.without_brain(method).filter(|_| self.access.get() != BrainAccess::NoBrain)
     }
 
     /// What refuses a request that needs the brain
@@ -92,6 +98,15 @@ impl RestRefusals<GenomeUploadRequestCategory> for BrainRefusals {
     }
 }
 
+impl RestRefusals<ConnectomeRequestCategory> for BrainRefusals {
+    fn refuse(&self, method: FeagiMessageEnum, request: &ConnectomeRequests) -> Option<(u16, &'static str)> {
+        match request {
+            ConnectomeRequests::EditAgentAreasScope(_) => self.without_brain_but_for_a_scope(method),
+            _ => self.without_brain(method),
+        }
+    }
+}
+
 /// For categories whose every request the genome manager answers with its brain
 macro_rules! refuses_without_brain {
     ($($category:ty),+) => {
@@ -106,7 +121,6 @@ macro_rules! refuses_without_brain {
 refuses_without_brain!(
     AgentRequestCategory,
     BurstEngineRequestCategory,
-    ConnectomeRequestCategory,
     CorticalAreaRequestCategory,
     CorticalMappingRequestCategory,
     GenomeRequestCategory,

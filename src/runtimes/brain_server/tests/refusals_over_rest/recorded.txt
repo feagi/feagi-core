@@ -51,7 +51,8 @@ cortical_area::EditCorticalAreaFeagiRequestMessageError::AreaHasNoChannels 400 {
 cortical_area::EditCorticalAreaFeagiRequestMessageError::InvalidDeviceCount 400 {"code":400,"message":"dev_count has to be 1 to 65535"}
 cortical_area::EditCorticalAreaFeagiRequestMessageError::ChannelsUnknown 400 {"code":400,"message":"The number of channels of the area is not known. Give dev_count and cortical_dimensions_per_device"}
 cortical_area::EditCorticalAreaFeagiRequestMessageError::AreaUsedByAgent 409 {"code":409,"message":"An agent is using this cortical area. Disconnect the agent first"}
-cortical_area::EditCorticalAreaFeagiRequestMessageError::AreaOwned 409 {"code":409,"message":"This cortical area belongs to an agent. Forget the agent first"}
+cortical_area::EditCorticalAreaFeagiRequestMessageError::AreaOwned 409 {"code":409,"message":"This cortical area belongs to an agent. Its size comes from the agent's program, so change it there"}
+cortical_area::EditCorticalAreaFeagiRequestMessageError::AreaOwnedGroup 409 {"code":409,"message":"This cortical area belongs to an agent. Its group comes from the agent's program, so change it there"}
 cortical_area::EditCorticalAreaFeagiRequestMessageError::DensityNotSupported 400 {"code":400,"message":"Only one neuron per voxel is supported"}
 cortical_area::EditCorticalAreaFeagiRequestMessageError::TooManySynapses 400 {"code":400,"message":"The new size needs more synapses than FEAGI can hold"}
 cortical_area::EditCorticalAreaFeagiRequestMessageError::EngineDamaged 500 {"code":500,"message":"An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again"}
@@ -102,7 +103,7 @@ cortical_area::CreateCorticalAreaFeagiRequestMessageError::SubunitTooLarge 400 {
 cortical_area::CreateCorticalAreaFeagiRequestMessageError::ResizeRefused 400 {"code":400,"message":"Cortical area X19fcG93ZXI= of this unit already exists and could not be resized: A width of 7 can't be shared evenly by 2 channels","error_data":{"ResizeRefused":{"cortical_id":"X19fcG93ZXI=","reason":{"ChannelsDontDivideWidth":{"channels":2,"width":7}}}}}
 cortical_area::CreateCorticalAreaFeagiRequestMessageError::ResizeRefused 500 {"code":500,"message":"Cortical area X19fcG93ZXI= of this unit already exists and could not be resized: An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again","error_data":{"ResizeRefused":{"cortical_id":"X19fcG93ZXI=","reason":"EngineDamaged"}}}
 cortical_area::CreateCorticalAreaFeagiRequestMessageError::ResizeRefused 409 {"code":409,"message":"Cortical area X19fcG93ZXI= of this unit already exists and could not be resized: An agent is using this cortical area. Disconnect the agent first","error_data":{"ResizeRefused":{"cortical_id":"X19fcG93ZXI=","reason":"AreaUsedByAgent"}}}
-cortical_area::CreateCorticalAreaFeagiRequestMessageError::ResizeRefused 409 {"code":409,"message":"Cortical area X19fcG93ZXI= of this unit already exists and could not be resized: This cortical area belongs to an agent. Forget the agent first","error_data":{"ResizeRefused":{"cortical_id":"X19fcG93ZXI=","reason":"AreaOwned"}}}
+cortical_area::CreateCorticalAreaFeagiRequestMessageError::ResizeRefused 409 {"code":409,"message":"Cortical area X19fcG93ZXI= of this unit already exists and could not be resized: This cortical area belongs to an agent. Its size comes from the agent's program, so change it there","error_data":{"ResizeRefused":{"cortical_id":"X19fcG93ZXI=","reason":"AreaOwned"}}}
 cortical_area::CreateCorticalAreaFeagiRequestMessageError::ResizeRefused 400 {"code":400,"message":"Cortical area X19fcG93ZXI= of this unit already exists and could not be resized: These settings can't be changed here, or don't exist: a\/b, \"c\"","error_data":{"ResizeRefused":{"cortical_id":"X19fcG93ZXI=","reason":{"FieldsNotSupported":"a\/b, \"c\""}}}}
 cortical_area::CreateCorticalAreaFeagiRequestMessageError::ResizeRefused 400 {"code":400,"message":"Cortical area X19fcG93ZXI= of this unit already exists and could not be resized: Changing the size would erase all memories in 5 memory areas. The brain is unchanged. To erase them, send the request again with forget_memories","error_data":{"ResizeRefused":{"cortical_id":"X19fcG93ZXI=","reason":{"ResizeForgetsMemories":{"memory_areas":[{"cortical_id":"X19fcG93ZXI=","learned_directly":true,"memories":5,"twin":"X19fZGVhdGg="},{"cortical_id":"X19fZGVhdGg=","learned_directly":false,"memories":0,"twin":null}],"not_listed":3}}}}}
 cortical_area::CreateCorticalAreaFeagiRequestMessageError::ResizeRefused 400 {"code":400,"message":"Cortical area X19fcG93ZXI= of this unit already exists and could not be resized: The unit of the area can't have this size: area 1: 2 channels need more voxels than fit in 32 bits","error_data":{"ResizeRefused":{"cortical_id":"X19fcG93ZXI=","reason":{"UnitRefused":{"TooManyVoxels":{"area":1,"channels":2,"size":[3,4,5]}}}}}}
@@ -113,7 +114,7 @@ cortical_area::DeleteCorticalAreaFeagiRequestMessageError::CoreAreaNotDeletable 
 cortical_area::DeleteCorticalAreaFeagiRequestMessageError::TwinBelongsToMemory 500 {"code":500,"message":"This cortical area is the replay twin of a memory area. Delete the memory area instead"}
 cortical_area::DeleteCorticalAreaFeagiRequestMessageError::AreaBelongsToModulator 500 {"code":500,"message":"This cortical area belongs to a modulator. Delete the modulator instead"}
 cortical_area::DeleteCorticalAreaFeagiRequestMessageError::AreaUsedByAgent 409 {"code":409,"message":"An agent is using this cortical area. Disconnect the agent first"}
-cortical_area::DeleteCorticalAreaFeagiRequestMessageError::AreaOwned 409 {"code":409,"message":"This cortical area belongs to an agent. Forget the agent first"}
+cortical_area::DeleteCorticalAreaFeagiRequestMessageError::AreaOwned 409 {"code":409,"message":"This cortical area belongs to an agent. To delete, stop the agent's program and forget the agent first"}
 cortical_area::DeleteCorticalAreaFeagiRequestMessageError::EngineRefusedRemoval 500 {"code":500,"message":"The cortical area can't be deleted"}
 cortical_area::DeleteCorticalAreaFeagiRequestMessageError::EngineDamaged 500 {"code":500,"message":"An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again"}
 cortical_area::DeleteCorticalAreaFeagiRequestMessageError::ConnectomeEditFailed 500 {"code":500,"message":"Deleting the cortical area failed. Look at the brain to see whether anything changed. If it doesn't run, load it again"}
@@ -124,7 +125,7 @@ cortical_area::DeleteMultiCorticalAreaFeagiRequestMessageError::CoreAreaNotDelet
 cortical_area::DeleteMultiCorticalAreaFeagiRequestMessageError::TwinBelongsToMemory 500 {"code":500,"message":"One of the cortical areas is the replay twin of a memory area. Add that memory area to the list too"}
 cortical_area::DeleteMultiCorticalAreaFeagiRequestMessageError::AreaBelongsToModulator 500 {"code":500,"message":"One of the cortical areas belongs to a modulator. Delete the modulator instead"}
 cortical_area::DeleteMultiCorticalAreaFeagiRequestMessageError::AreaUsedByAgent 409 {"code":409,"message":"An agent is using one of the cortical areas. Disconnect the agent first"}
-cortical_area::DeleteMultiCorticalAreaFeagiRequestMessageError::AreaOwned 409 {"code":409,"message":"One of the cortical areas belongs to an agent. Forget the agent first"}
+cortical_area::DeleteMultiCorticalAreaFeagiRequestMessageError::AreaOwned 409 {"code":409,"message":"Some of these cortical areas belong to an agent. To delete, stop the agent's program and forget the agent first"}
 cortical_area::DeleteMultiCorticalAreaFeagiRequestMessageError::EngineRefusedRemoval 500 {"code":500,"message":"One of the cortical areas can't be deleted"}
 cortical_area::DeleteMultiCorticalAreaFeagiRequestMessageError::EngineDamaged 500 {"code":500,"message":"An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again"}
 cortical_area::DeleteMultiCorticalAreaFeagiRequestMessageError::ConnectomeEditFailed 500 {"code":500,"message":"Deleting the cortical areas failed. Some may be gone already. Look at the brain to see what changed. If it doesn't run, load it again"}
@@ -135,7 +136,7 @@ cortical_area::CreateMoveGroupsFeagiRequestMessageError::NotOfAUnit 409 {"code":
 cortical_area::CreateMoveGroupsFeagiRequestMessageError::ListedTwice 409 {"code":409,"message":"One of the areas is listed more than once"}
 cortical_area::CreateMoveGroupsFeagiRequestMessageError::GroupTaken 409 {"code":409,"message":"One of the groups is already used by another cortical area of the same kind"}
 cortical_area::CreateMoveGroupsFeagiRequestMessageError::AreaUsedByAgent 409 {"code":409,"message":"An agent is using one of the cortical areas. Disconnect the agent first"}
-cortical_area::CreateMoveGroupsFeagiRequestMessageError::AreaOwned 409 {"code":409,"message":"One of the cortical areas belongs to an agent. Forget the agent first"}
+cortical_area::CreateMoveGroupsFeagiRequestMessageError::AreaOwned 409 {"code":409,"message":"This cortical area belongs to an agent. Its group comes from the agent's program, so change it there"}
 cortical_area::CreateMoveGroupsFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This isn't available yet"}
 cortical_area::EditResetWeightsFeagiRequestMessageError::CorticalAreaNotFound 400 {"code":400,"message":"One of the cortical areas doesn't exist. Nothing was reset"}
 cortical_area::EditResetWeightsFeagiRequestMessageError::EmptyAreaList 400 {"code":400,"message":"area_list is empty"}
@@ -315,7 +316,7 @@ region::EditRegionError::EmptyRequest 400 {"code":400,"message":"The request is 
 region::EditRegionError::NothingToChange 400 {"code":400,"message":"An entry has none of parent_region_id, coordinate_2d and coordinate_3d"}
 region::EditRegionError::TwinBelongsToMemory 400 {"code":400,"message":"A cortical area of this circuit is the replay twin of a memory area outside of it. Delete that memory area first"}
 region::EditRegionError::AreaUsedByAgent 409 {"code":409,"message":"An agent is using a cortical area of this circuit. Disconnect the agent first"}
-region::EditRegionError::AreaOwned 409 {"code":409,"message":"A cortical area of this circuit belongs to an agent. Forget the agent first"}
+region::EditRegionError::AreaOwned 409 {"code":409,"message":"This circuit has cortical areas that belong to an agent. To delete, stop the agent's program and forget the agent first"}
 region::EditRegionError::EngineRefusedRemoval 400 {"code":400,"message":"A cortical area of this circuit can't be deleted"}
 region::EditRegionError::EngineDamaged 500 {"code":500,"message":"An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again"}
 region::EditRegionError::ConnectomeEditFailed 500 {"code":500,"message":"Deleting the circuit failed. Some of its cortical areas may be gone already. Look at the brain to see what changed. If it doesn't run, load it again"}
@@ -345,17 +346,17 @@ genome::ApplyChangeError::FieldsNotSupported 409 {"code":409,"message":"These ca
 genome::ApplyChangeError::NothingToChange 409 {"code":409,"message":"This change history entry changes nothing in this brain. The brain is unchanged"}
 genome::ApplyChangeError::PartlyMade 500 {"code":500,"message":"This change history entry was only partly repeated. Look at the brain to see what changed. If it doesn't run, load it again"}
 genome::ApplyChangeError::EngineFailed 500 {"code":500,"message":"This change history entry could not be repeated. Look at the brain to see whether anything changed. If it doesn't run, load it again"}
-connectome::ForgetAgentError::NotAnAgentId 400 {"code":400,"message":"That is not a valid agent ID. Nothing was changed"}
-connectome::ForgetAgentError::UnknownAgent 404 {"code":404,"message":"The brain keeps no cortical areas for this agent ID. Nothing was changed"}
-connectome::ForgetAgentError::AgentConnected 409 {"code":409,"message":"This agent is connected. Disconnect it first. Nothing was changed"}
+connectome::ForgetAgentError::NotAnAgentId 400 {"code":400,"message":"This isn't a valid UUID. Check that it was copied in full"}
+connectome::ForgetAgentError::UnknownAgent 404 {"code":404,"message":"FEAGI knows no agent with this UUID"}
+connectome::ForgetAgentError::AgentConnected 409 {"code":409,"message":"This agent is connected. Stop its program first, then forget it"}
 connectome::ForgetAgentError::NotImplemented 400 {"code":400,"message":"This isn't available yet"}
 connectome::EditAgentAreasScopeFeagiRequestMessageError::EmptyScope 400 {"code":400,"message":"Give a scope that isn't empty. Nothing was changed"}
 connectome::EditAgentAreasScopeFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
-UnlockPlateError::Forget 400 {"code":400,"message":"That is not a valid agent ID. Nothing was changed"}
-UnlockPlateError::Forget 404 {"code":404,"message":"The brain keeps no cortical areas for this agent ID. Nothing was changed"}
-UnlockPlateError::Forget 409 {"code":409,"message":"This agent is connected. Disconnect it first. Nothing was changed"}
+UnlockPlateError::Forget 400 {"code":400,"message":"This isn't a valid UUID. Check that it was copied in full"}
+UnlockPlateError::Forget 404 {"code":404,"message":"FEAGI knows no agent with this UUID"}
+UnlockPlateError::Forget 409 {"code":409,"message":"This agent is connected. Stop its program first, then forget it"}
 UnlockPlateError::NotImplemented 400 {"code":400,"message":"This isn't available yet"}
-EditIoPlatesMoveFeagiRequestMessageError::NotAvailable 501 {"code":501,"message":"Moving an agent's areas together isn't available yet. Nothing was changed"}
+EditIoPlatesMoveFeagiRequestMessageError::NotAvailable 501 {"code":501,"message":"Moving all areas of an agent together isn't possible yet. Move them one at a time"}
 EditIoPlatesMoveFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}
 EditIoPlateScopeFeagiRequestMessageError::EmptyScope 400 {"code":400,"message":"scope must not be empty"}
 EditIoPlateScopeFeagiRequestMessageError::NotImplemented 400 {"code":400,"message":"This function is not implemented!"}

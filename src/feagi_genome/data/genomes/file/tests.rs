@@ -1841,24 +1841,6 @@ fn owners_and_their_scope_survive_save_and_load() {
 }
 
 #[test]
-fn only_a_load_with_another_scope_drops_the_owners_and_never_a_connection() {
-    let enter = |saved: Option<&str>, given: Option<&str>| {
-        let (mut genome, _) = owned_genome();
-        genome.owner_scope = saved.map(str::to_string);
-        let expected = connections(&genome);
-        let dropped = genome.enter_scope(given);
-        assert_eq!(connections(&genome), expected);
-        (dropped, genome.unit_owners.len(), genome.owner_scope)
-    };
-    let text = |scope: &str| Some(scope.to_string());
-    assert_eq!(enter(Some("here"), None), (0, 2, text("here")));
-    assert_eq!(enter(None, Some("there")), (0, 2, text("there")));
-    assert_eq!(enter(Some("here"), Some("here")), (0, 2, text("here")));
-    assert_eq!(enter(Some("here"), Some("there")), (2, 0, text("there")));
-    assert_eq!(enter(None, None), (0, 2, None));
-}
-
-#[test]
 fn a_copy_to_share_and_an_exported_circuit_have_no_owners_and_every_connection() {
     let (genome, _) = owned_genome();
     let expected = connections(&genome);

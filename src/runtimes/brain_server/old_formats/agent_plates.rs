@@ -96,19 +96,19 @@ define_request_message_category! {
                 owner_agent_uuid: String,
             },
             error: {
-                NotAvailable: "Moving an agent's areas together isn't available yet. Nothing was changed",
+                NotAvailable: "Moving all areas of an agent together isn't possible yet. Move them one at a time",
             },
         },
         "IoPlateScope": {
             path: "io_plate_scope",
-            description: "Say where the running brain is. Agents registered somewhere else are forgotten",
+            description: "Say where the brains are that are loaded from now on. The running brain keeps its agents",
             alloc_only: true,
             payload: {
                 scope: String,
             },
             response: {
                 scope: String,
-                dropped_plate_ids: Vec<String>, "The IDs of the agents forgotten",
+                dropped_plate_ids: Vec<String>, "Always empty, as the running brain keeps its agents",
             },
             error: {
                 EmptyScope: "scope must not be empty",
@@ -143,7 +143,7 @@ pub(super) async fn answer_plates(genome: &mut Connectome, request: AgentPlateRe
             AgentPlateResponses::EditIoPlateScope(match reply {
                 Ok(reply) => Ok(EditIoPlateScopeFeagiRequestMessageResponse {
                     scope: reply.scope,
-                    dropped_plate_ids: reply.forgotten_agent_uuids,
+                    dropped_plate_ids: Vec::new(),
                 }),
                 // The only refusal of the genome
                 Err(_) => Err(EditIoPlateScopeFeagiRequestMessageError::EmptyScope),

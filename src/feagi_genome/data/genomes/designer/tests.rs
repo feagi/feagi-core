@@ -4894,6 +4894,7 @@ fn a_large_unit_swapped_for_another_needs_room_for_both_on_the_way() {
 use super::registration_apply::{AppliedRegistration, FailedStep, RegistrationFailed};
 use super::resize::resized_neurogenesis;
 use super::units::area_size;
+use crate::feagi_genome::genome_worker::genome_server::change_hashes::ChangeHashes;
 
 type Applied = Result<AppliedRegistration, RegistrationFailed<F>>;
 
@@ -5314,15 +5315,31 @@ fn a_connected_agent_is_not_forgotten_and_a_forgotten_unit_goes_to_the_next_with
 }
 
 #[test]
-fn another_scope_of_the_running_brain_drops_every_owner_and_no_connection() {
+fn telling_a_scope_never_drops_an_agent_and_entering_another_one_keeps_every_connection() {
     let (mut brain, ids, areas) = brain_with(&[vision(8)]);
-    // A brain that had no scope takes the first one and keeps its owners
-    assert!(brain.designer.enter_owner_scope("here").is_empty());
+    brain.designer.note_areas_used_by_agent(7, areas[0].clone());
+    // A brain without a scope takes the one told, one that has a scope keeps it
+    brain.designer.adopt_owner_scope("here");
+    brain.designer.adopt_owner_scope("there");
+    assert_eq!(brain.designer.owner_scope(), Some("here"));
+    assert_eq!(brain.record_of(1).len(), 1);
     assert!(brain.designer.enter_owner_scope("here").is_empty());
     assert_eq!(brain.designer.enter_owner_scope("there"), [owner(1)]);
     assert!(brain.designer.unit_owners.is_empty());
-    assert_eq!(brain.designer.owner_scope(), Some("there"));
     assert!(brain.designer.cortical_areas[&areas[0][0]].1.incoming_mappings.contains(&ids.a));
+    brain.stop();
+}
+
+#[test]
+fn a_new_record_and_a_forgotten_one_change_the_number_that_saving_looks_at() {
+    let (mut brain, _) = brain_and_ids();
+    let areas = brain.make_unit(vision(8));
+    let number = |brain: &TestBrain| ChangeHashes::of(&brain.designer).cortical_areas;
+    let without = number(&brain);
+    brain.record(1, vision(8).unit(), 0, 0, &areas);
+    assert_ne!(number(&brain), without);
+    brain.designer.forget_unit_owner(&owner(1));
+    assert_eq!(number(&brain), without);
     brain.stop();
 }
 

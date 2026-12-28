@@ -459,17 +459,15 @@ impl<FIQ: FeagiIndexQuantization> GenomeFiles<FIQ> {
                 return Err(refused);
             }
         };
-        let mut genome = checked.genome;
-        let scope = scope.as_deref().map(str::trim).filter(|scope| !scope.is_empty());
-        // Far below what u32 holds, as an agent has an area
-        let agents_forgotten = u32::try_from(genome.enter_scope(scope)).unwrap_or(u32::MAX);
+        let scope = scope.map(|scope| scope.trim().to_string()).filter(|scope| !scope.is_empty());
+        self.step(LoadStep::Scope(scope)).await.map_err(NotLoaded::Load)?;
+        let agents_forgotten = self.replace_brain(checked.genome).await.map_err(NotLoaded::Load)?;
         let loaded = Loaded { cortical_area_count: checked.cortical_areas, brain_region_count: checked.brain_regions, agents_forgotten };
-        self.replace_brain(genome).await.map_err(NotLoaded::Load)?;
         self.file_name = file_name;
         Ok((loaded, report))
     }
 
-    async fn replace_brain(&mut self, genome: GenomeStorageLiteOrFull<FIQ>) -> Result<(), GenomeLoadError> {
+    async fn replace_brain(&mut self, genome: GenomeStorageLiteOrFull<FIQ>) -> Result<u32, GenomeLoadError> {
         self.drop_brain().await?;
         match build(genome, self.loading.connectome.clone()).await {
             Ok(designer) => self.step(LoadStep::Built(Some(designer))).await,
@@ -518,7 +516,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeFiles<FIQ> {
         Ok(amalgamation_id)
     }
 
-    async fn step(&mut self, step: LoadStep<FIQ>) -> Result<(), GenomeLoadError> {
+    async fn step(&mut self, step: LoadStep<FIQ>) -> Result<u32, GenomeLoadError> {
         self.loading
             .steps
             .make_request_in_place(|slot| *slot = step, |done| done.0)

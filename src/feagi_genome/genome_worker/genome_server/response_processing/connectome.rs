@@ -23,6 +23,7 @@ use std::collections::HashMap;
 pub(in crate::feagi_genome) async fn connectome_response<FIQ: FeagiIndexQuantization>(
     responder: &FeagiCategoryResponder<ConnectomeRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
     graph: &mut GenomeDesigner<FIQ>,
+    told_scope: &mut Option<String>,
 ) -> bool {
     responder
         .try_process_next(async |request: ConnectomeRequests| match &request {
@@ -38,7 +39,9 @@ pub(in crate::feagi_genome) async fn connectome_response<FIQ: FeagiIndexQuantiza
             }
             ConnectomeRequests::ReadAgentAreas(_) => ConnectomeResponses::ReadAgentAreas(Ok(agent_areas(graph))),
             ConnectomeRequests::DeleteAgentAreas(request) => ConnectomeResponses::DeleteAgentAreas(forget_agent(graph, &request.agent_uuid)),
-            ConnectomeRequests::EditAgentAreasScope(request) => ConnectomeResponses::EditAgentAreasScope(set_scope(graph, &request.scope)),
+            ConnectomeRequests::EditAgentAreasScope(request) => ConnectomeResponses::EditAgentAreasScope(tell_scope(told_scope, &request.scope).inspect(|told| {
+                graph.adopt_owner_scope(&told.scope);
+            })),
             ConnectomeRequests::ReadCorticalAreaListTypes(_) => {
                 ConnectomeResponses::ReadCorticalAreaListTypes(Ok(ReadCorticalAreaListTypesFeagiRequestMessageResponse {
                     types: areas_by_unit(graph),
@@ -140,20 +143,31 @@ fn forget_agent<FIQ: FeagiIndexQuantization>(
     Ok(DeleteAgentAreasFeagiRequestMessageResponse { cortical_area_ids: areas.iter().map(|id| id.to_base_64()).collect() })
 }
 
-fn set_scope<FIQ: FeagiIndexQuantization>(
-    graph: &mut GenomeDesigner<FIQ>,
+/// Remembers the scope for the loads to come. It never drops an agent of the running brain, which may be saved next
+fn tell_scope(
+    told_scope: &mut Option<String>,
     scope: &str,
 ) -> Result<EditAgentAreasScopeFeagiRequestMessageResponse, EditAgentAreasScopeFeagiRequestMessageError> {
     let scope = scope.trim();
     if scope.is_empty() {
         return Err(EditAgentAreasScopeFeagiRequestMessageError::EmptyScope);
     }
-    let mut dropped = graph.enter_owner_scope(scope);
-    dropped.sort_by_key(|uuid| *uuid.get_id_bytes());
-    Ok(EditAgentAreasScopeFeagiRequestMessageResponse {
-        scope: scope.to_string(),
-        forgotten_agent_uuids: dropped.into_iter().map(uuid_text).collect(),
-    })
+    *told_scope = Some(scope.to_string());
+    Ok(EditAgentAreasScopeFeagiRequestMessageResponse { scope: scope.to_string() })
+}
+
+/// Without a brain only the scope is taken, as it is for the brain that is loaded next
+pub(in crate::feagi_genome) async fn connectome_without_brain(
+    responder: &FeagiCategoryResponder<ConnectomeRequestCategory, FeagiRequestResponseChannelsAllocBackend>,
+    told_scope: &mut Option<String>,
+) -> bool {
+    responder
+        .try_process_next(async |request: ConnectomeRequests| match &request {
+            ConnectomeRequests::EditAgentAreasScope(request) => ConnectomeResponses::EditAgentAreasScope(tell_scope(told_scope, &request.scope)),
+            _ => ConnectomeRequestCategory::not_implemented_response(&request),
+        })
+        .await
+        .is_ok()
 }
 
 /// The sensor and motor areas by kind of unit. The key is that of the unit without the letter that says if it is a sensor or a motor, as

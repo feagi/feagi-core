@@ -9,7 +9,7 @@ use crate::feagi_genome::data::genomes::designer::{GenomeConnectomeEditError, Ge
 use crate::feagi_genome::data::genomes::file::GenomeFileLoadError;
 use crate::feagi_genome::basis::brain_region::BrainRegionID;
 use crate::feagi_genome::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
-use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_file::{GenomeLoadError, GenomePart};
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_file::{GenomeLoadError, OwnerDamage, GenomePart};
 use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantKind;
 use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind};
 use crate::basis::feagi_error;
@@ -50,6 +50,8 @@ pub enum LoadStep<FIQ: FeagiIndexQuantization> {
     Replace,
     /// The new brain, or none as the build failed
     Built(Option<GenomeDesigner<FIQ>>),
+    /// The scope that came with the load that is built next
+    Scope(Option<String>),
     /// A reset: the engine holds nothing any more, and no brain follows
     Reset,
     /// A block that passed the checks waits to be added to the running brain. This isn't a step of a load
@@ -62,12 +64,12 @@ impl<FIQ: FeagiIndexQuantization> Recyclable for LoadStep<FIQ> {
     }
 }
 
-/// Whether the manager could do the step
-pub struct LoadStepDone(pub Result<(), GenomeLoadError>);
+/// Whether the manager could do the step. For a new brain, how many agents it forgot for its scope
+pub struct LoadStepDone(pub Result<u32, GenomeLoadError>);
 
 impl Recyclable for LoadStepDone {
     fn new_for_recycler() -> Self {
-        Self(Ok(()))
+        Self(Ok(0))
     }
 }
 
@@ -168,6 +170,11 @@ fn read_file<FIQ: FeagiIndexQuantization>(bytes: &[u8]) -> Result<GenomeStorageL
             GenomeFileLoadError::IndexSizeLevelMismatch { found, expected } => GenomeLoadError::WrongIndexSize { found, expected },
             GenomeFileLoadError::IsAGenomePlus => GenomeLoadError::IsAGenomePlus,
             GenomeFileLoadError::IsAConnectome => GenomeLoadError::IsAConnectome,
+            GenomeFileLoadError::OwnedAreaMissing(id) => GenomeLoadError::AgentsDamaged(OwnerDamage::AreaMissing(id.to_base_64())),
+            GenomeFileLoadError::AreaOwnedTwice(id) => GenomeLoadError::AgentsDamaged(OwnerDamage::AreaShared(id.to_base_64())),
+            GenomeFileLoadError::OwnerListedTwice => GenomeLoadError::AgentsDamaged(OwnerDamage::ListedTwice),
+            GenomeFileLoadError::OwnedUnitWithoutAreas => GenomeLoadError::AgentsDamaged(OwnerDamage::UnitWithoutAreas),
+            GenomeFileLoadError::OwnedAreaDiffers(id) => GenomeLoadError::AgentsDamaged(OwnerDamage::AreaDiffers(id.to_base_64())),
             _ => GenomeLoadError::FileDamaged,
         }
     })
