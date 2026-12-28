@@ -2,6 +2,7 @@
 //! Press Enter to let the brain move the simulated servo.
 //! `cargo run --example simple_agent --features zenoh -- [brain address] [agent name]`
 
+use std::process::ExitCode;
 use core::net::AddrParseError;
 use core::time::Duration;
 use feagi_core::interop::transport::zenoh::zenoh_configuration::{ZenohConfigurationBuilder, ZenohConfigurationError};
@@ -33,7 +34,18 @@ enum ExampleError {
     Agent(#[from] FeagiAgentError),
 }
 
-fn main() -> Result<(), ExampleError> {
+// Returning the error from `main` would print its Rust form, not its text
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<(), ExampleError> {
     let mut args = std::env::args().skip(1);
     let brain_address = args.next().unwrap_or_else(|| DEFAULT_BRAIN_ADDRESS.to_string()).parse()?;
     let agent_name = args.next().unwrap_or_else(|| DEFAULT_AGENT_NAME.to_string());
@@ -70,8 +82,11 @@ fn main() -> Result<(), ExampleError> {
 
     let mut step = 0u32;
     let mut said_not_connected = false;
+    let mut said_reading_refused = false;
     // The simulated servo is where it was last told to go, so that it isn't taken for a stuck one
     let mut position = 0.5;
+    // Ctrl+C or a crash ends the program at once and runs nothing more. This servo is only a number, but a real
+    // one keeps its last command, so its controller has to stop it then too
     loop {
         let mut to_print = None;
         let mut just_lost = false;
@@ -108,7 +123,13 @@ fn main() -> Result<(), ExampleError> {
                     Err(error) => println!("Sensor value not used: {error}"),
                 }
                 // A real controller reports what its servo says, and writes what `read_servo` gives
-                agent.report_position(SERVO, 0, position).expect("a position of this servo");
+                // A refused reading is left out, and said once: ending here could leave a motor moving
+                if let Err(error) = agent.report_position(SERVO, 0, position) {
+                    if !said_reading_refused {
+                        said_reading_refused = true;
+                        println!("Servo position not used: {error}");
+                    }
+                }
                 if step.is_multiple_of(30) {
                     to_print = Some((report.burst, distance));
                 }

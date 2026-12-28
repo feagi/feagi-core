@@ -27,8 +27,8 @@ Copyright (NOTICE from the 5.9.0 package):
 Full license text: https://www.apache.org/licenses/LICENSE-2.0
 Package license field: Apache-2.0
 
-This file is a version/license/path reference only.
-Proper redistribution notices (LICENSE, NOTICE, attribution) are still to be implemented.
+This file is a version/license/path reference only. The redistribution notices are in NOTICE at the root
+of the package and, for the software inside the bundle, in swagger-ui-bundle.js.LICENSE.txt beside this file.
 
 Expected local HTTP paths (all files hosted by this server)
 -----------------------------------------------------------

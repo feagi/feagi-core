@@ -1,3 +1,8 @@
+use core::net::SocketAddr;
+use crate::basis::{feagi_debug, feagi_warn};
+use crate::basis::observability::component;
+use crate::feagi_interop::transport::start_errors::cant_listen;
+use crate::feagi_interop::transport::zenoh::zenoh_worker_requests::without_places;
 use crate::feagi_interop::node::feagi_node_flags::FeagiNodeFlags;
 use crate::feagi_interop::node::feagi_node_id::{Base64EncodedFeagiNodeID, FeagiNodeID};
 use crate::feagi_interop::transport::zenoh::zenoh_configuration::{ZenohConfiguration, ZenohConfigurationBackend};
@@ -77,10 +82,15 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for ZenohWorkerBuilder {
     /// liveliness token (and publisher, if given a stream), all on the calling thread so failures are
     /// returned here. Then starts the worker thread, which holds them
     fn build_worker(self, spawner: &FeagiStdThreadSpawner, stream: Self::BuildInputs) -> Result<(ZenohStdWorker, Self::BuildOutputs), WorkerStartError<Self::WorkerStartError>> {
+        let tcp = self.zenoh_config.ws_server_bind();
+        #[cfg(feature = "zenoh_udp")]
+        let udp = self.zenoh_config.udp_server_bind();
+        #[cfg(not(feature = "zenoh_udp"))]
+        let udp = None;
         let zenoh_config = ZenohStdConfigurationBackend::build_zenoh_config(self.zenoh_config)
             .map_err(|error| WorkerStartError::WorkerError(error.into()))?;
         // The sync API runs on zenoh's own runtime, so it works on threads without one
-        let session = zenoh::open(zenoh_config).wait().map_err(|error| WorkerStartError::WorkerError(FeagiBuildZenohWorkerError::FailedToOpenSession(error)))?;
+        let session = zenoh::open(zenoh_config).wait().map_err(|error| WorkerStartError::WorkerError(open_failure(error, tcp, udp)))?;
 
         let liveliness_configurables = FeagiNodeLivelinessPathConfigurables::new(self.feagi_node_id);
         let replies = session
@@ -324,19 +334,38 @@ impl ZenohWorkerRequests for ZenohStdWorker {
 }
 
 
+/// Why the session didn't open. A node that listens tries each address once more, to learn which can't be had and why
+fn open_failure(error: zenoh::Error, tcp: Option<SocketAddr>, udp: Option<SocketAddr>) -> FeagiBuildZenohWorkerError {
+    let Some(first) = tcp.map(|address| (address, "bodies")).or(udp.map(|address| (address, "small boards"))) else {
+        feagi_debug!(component::NETWORK, "Opening the network session failed: {}", without_places(&error));
+        return FeagiBuildZenohWorkerError::FailedToOpenSession(error);
+    };
+    let refused = tcp
+        .and_then(|address| std::net::TcpListener::bind(address).err().map(|cause| (address, "bodies", cause)))
+        .or_else(|| udp.and_then(|address| std::net::UdpSocket::bind(address).err().map(|cause| (address, "small boards", cause))));
+    let (address, port_for, source) = match refused {
+        Some((address, port_for, cause)) => (address, port_for, Some(cause)),
+        None => (first.0, first.1, None),
+    };
+    feagi_warn!(component::NETWORK, "Listening on {} failed: {}", address, without_places(&error));
+    FeagiBuildZenohWorkerError::CantListen { address, port_for, source }
+}
+
 #[derive(thiserror::Error, Debug)]
 pub enum FeagiBuildZenohWorkerError {
+    #[error("{}", cant_listen(*.address, .port_for, .source.as_ref().map(std::io::Error::kind)))]
+    CantListen { address: SocketAddr, port_for: &'static str, source: Option<std::io::Error> },
     #[error("Zenoh configuration is invalid: {0}")]
     InvalidConfiguration(#[from] ZenohConfigBuildError),
-    #[error("Zenoh session failed to open: {0}")]
+    #[error("Zenoh session failed to open: {}", without_places(.0))]
     FailedToOpenSession(zenoh::Error),
-    #[error("Failed to check whether the node ID is taken: {0}")]
+    #[error("Failed to check whether the node ID is taken: {}", without_places(.0))]
     FailedToCheckNodeID(zenoh::Error),
     #[error("Another node already has the node ID {}", Base64EncodedFeagiNodeID::from(.0))]
     NodeIDTaken(FeagiNodeID),
-    #[error("Failed to declare the liveliness token: {0}")]
+    #[error("Failed to declare the liveliness token: {}", without_places(.0))]
     FailedToDeclareLivelinessToken(zenoh::Error),
-    #[error("Failed to declare the publisher of a stream: {0}")]
+    #[error("Failed to declare the publisher of a stream: {}", without_places(.0))]
     FailedToDeclarePublisher(zenoh::Error),
     #[error("Zenoh worker failed to start: {0}")]
     FailedToStartWorker(#[from] FeagiWorkerSpawnError),

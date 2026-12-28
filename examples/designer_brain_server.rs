@@ -5,6 +5,7 @@
 //! Run with:
 //! `cargo run --example designer_brain_server --features runtime_feagi_design_server,old-formats`
 
+use std::process::ExitCode;
 use std::net::SocketAddr;
 
 use feagi_core::feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
@@ -29,7 +30,7 @@ const GENOME_BURST_FREQUENCY_HZ: f64 = 30.0;
 /// Decides everything left to chance, so every start runs the same
 const RUN_SEED: u64 = 0;
 
-fn main() {
+fn main() -> ExitCode {
     let address: SocketAddr = REST_SERVER_ADDRESS.parse().expect("REST server address is a socket address");
     let zenoh_address: SocketAddr = ZENOH_WS_SERVER_ADDRESS.parse().expect("zenoh websocket address is a socket address");
 
@@ -48,9 +49,13 @@ fn main() {
 
     let builder = DesignerBrainServerWorkerBuilder { advertised_addresses, rest_server_socket: address, rest_web_page_access: WebPageAccess::default(), zenoh_configuration, initial_genome, run_seed: RUN_SEED, auto_create_missing_cortical_areas: true, data_folder: None, built_in_genomes: Default::default() };
     // Kept so the brain server keeps running. It is never stopped, Ctrl+C ends the process
-    let (_brain_server, ()) = builder
-        .build_worker(&FeagiStdThreadSpawner, ())
-        .expect("designer brain server failed to start");
+    let _brain_server = match builder.build_worker(&FeagiStdThreadSpawner, ()) {
+        Ok(brain_server) => brain_server,
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::FAILURE;
+        }
+    };
 
     println!("FEAGI designer brain server running");
     println!("  REST server:      http://{address}");

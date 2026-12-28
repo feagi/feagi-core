@@ -1,0 +1,10 @@
+This notice is for the Swagger UI files that this package includes in src/feagi_interop/resources_swagger/
+(swagger-ui-bundle.js and swagger-ui.css): swagger-ui-dist 5.9.0, licensed under the Apache License, Version 2.0
+(the text is in LICENSE). Upstream: https://github.com/swagger-api/swagger-ui
+The notices of the software inside swagger-ui-bundle.js are in
+src/feagi_interop/resources_swagger/swagger-ui-bundle.js.LICENSE.txt
+
+The notice of swagger-ui-dist, unchanged:
+
+swagger-ui
+Copyright 2020-2021 SmartBear Software Inc.

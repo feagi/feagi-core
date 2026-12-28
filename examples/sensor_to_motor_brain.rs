@@ -3,6 +3,7 @@
 //!
 //! cargo run --example sensor_to_motor_brain --features runtime_feagi_design_server,old-formats -- [genome file]
 
+use std::process::ExitCode;
 use core::net::AddrParseError;
 use feagi_core::connectome::quantization_levels::FeagiIndexQuantizationLegacy;
 use feagi_core::feagi_basis::parallelism::feagi_worker::feagi_worker_builder::{FeagiWorkerBuilder, WorkerStartError};
@@ -33,7 +34,18 @@ enum ExampleError {
     BrainServer(#[from] WorkerStartError<DesignerBrainServerLaunchError>),
 }
 
-fn main() -> Result<(), ExampleError> {
+// Returning the error from `main` would print its Rust form, not its text
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<(), ExampleError> {
     let genome = GenomeStorageLiteOrFull::<FeagiIndexQuantizationLegacy>::from_file_bytes(GENOME)?;
     if let Some(file) = std::env::args().nth(1) {
         std::fs::write(&file, genome.to_file_bytes()?)?;

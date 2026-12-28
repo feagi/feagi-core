@@ -295,20 +295,33 @@ async fn find_first_brain(worker: &mut ZenohStdWorker, own_node_id: FeagiNodeID)
     Err(ConnectionError::NoBrainFound)
 }
 
+const CANT_BE_REACHED: &str = "FEAGI can't be reached. Check that it is running and that the address and port are right. If it runs on another computer, it must accept connections from other devices, and its firewall must let them in.";
+pub(crate) const NO_BRAIN_FOUND: &str = "No FEAGI that accepts bodies was found. Check that the address and port are those for bodies, and that the brain server has finished starting.";
+pub(crate) const NO_REPLY: &str = "FEAGI was found, but did not answer this body. Try again in a moment. If that doesn't help, restart FEAGI.";
+const SET_UP_FAILED: &str = "The connection to FEAGI can't be set up on this device. Try again. If that doesn't help, restart the program.";
+
+/// Only a session that didn't open says that FEAGI is out of reach
+fn network_text(error: &WorkerStartError<FeagiBuildZenohWorkerError>) -> &'static str {
+    match error {
+        WorkerStartError::WorkerError(FeagiBuildZenohWorkerError::FailedToOpenSession(_)) => CANT_BE_REACHED,
+        _ => SET_UP_FAILED,
+    }
+}
+
 #[allow(clippy::large_enum_variant)] // Only made when a connection fails
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectionError {
-    #[error("The network can't be reached. Check the address and the network connection. {0}")]
+    #[error("{}", network_text(.0))]
     Network(#[from] WorkerStartError<FeagiBuildZenohWorkerError>),
-    #[error(transparent)]
+    #[error("{SET_UP_FAILED}")]
     Worker(#[from] ZenohWorkerRequestError),
-    #[error(transparent)]
+    #[error("{SET_UP_FAILED}")]
     Channel(#[from] FeagiRequestResponseError),
-    #[error("A message between the agent and FEAGI can't be written or read: {0}. Check that the versions of the agent library and FEAGI belong together")]
+    #[error("A message between the agent and FEAGI can't be written or read. Check that the versions of the agent library and FEAGI belong together")]
     Encoding(#[from] postcard::Error),
-    #[error("No FEAGI that accepts agents was found. Check that it is running, that this device is on the same network, and that the address is right")]
+    #[error("{NO_BRAIN_FOUND}")]
     NoBrainFound,
-    #[error("FEAGI was found, but did not answer the agent. Try again in a moment. If that doesn't help, look at the FEAGI log")]
+    #[error("{NO_REPLY}")]
     NoReply,
     #[error("The brain refused the registration: {0}")]
     Refused(RegistrationRefusal),
@@ -342,6 +355,23 @@ mod tests {
             }
             count
         })
+    }
+
+    #[test]
+    fn each_failure_to_connect_has_its_own_words() {
+        let mut configuration = ZenohConfigurationBuilder::new();
+        configuration.set_ws_client_target(free_address());
+        let failed = block_on_thread(Node::open(configuration.build().unwrap())).err().expect("nothing listens there");
+        assert_eq!(failed.to_string(), CANT_BE_REACHED);
+        // The detail stays with the error, without paths of the computer that built it
+        let detail = core::error::Error::source(&failed).expect("a detail").to_string();
+        assert!(!detail.contains(".rs:"), "{detail}");
+
+        let set_up = "The connection to FEAGI can't be set up on this device. Try again. If that doesn't help, restart the program.";
+        assert_eq!(ConnectionError::Network(WorkerStartError::WorkerError(FeagiBuildZenohWorkerError::NodeIDTaken(FeagiNodeID::new_random()))).to_string(), set_up);
+        assert_eq!(ConnectionError::Worker(ZenohWorkerRequestError::UnexpectedResponse).to_string(), set_up);
+        assert_eq!(ConnectionError::NoBrainFound.to_string(), "No FEAGI that accepts bodies was found. Check that the address and port are those for bodies, and that the brain server has finished starting.");
+        assert_eq!(ConnectionError::NoReply.to_string(), "FEAGI was found, but did not answer this body. Try again in a moment. If that doesn't help, restart FEAGI.");
     }
 
     #[test]

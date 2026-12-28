@@ -1,3 +1,5 @@
+use core::net::SocketAddr;
+use crate::feagi_interop::transport::start_errors::{same_address, SERVER_SET_UP_FAILED};
 use crate::basis::parallelism::feagi_signal::implementations::std_signal::FeagiSignalStdBackend;
 use crate::feagi_genome::genome_worker::genome_server::brain_access::BrainAccess;
 use crate::runtimes::brain_server::agent_numbers::create_agent_numbers_channels;
@@ -172,6 +174,10 @@ impl FeagiWorkerBuilder<FeagiStdThreadSpawner> for DesignerBrainServerWorkerBuil
     type WorkerStartError = DesignerBrainServerLaunchError;
 
     fn build_worker(self, spawner: &FeagiStdThreadSpawner, _inputs: Self::BuildInputs) -> Result<(DesignerBrainServerWorker, Self::BuildOutputs), WorkerStartError<Self::WorkerStartError>> {
+        // Both are TCP ports. Port 0 takes a free one, so two of those never meet
+        if self.rest_server_socket.port() != 0 && self.zenoh_configuration.ws_server_bind() == Some(self.rest_server_socket) {
+            return Err(WorkerStartError::WorkerError(DesignerBrainServerLaunchError::SameAddress(self.rest_server_socket)));
+        }
         let started_at = std::time::SystemTime::now();
         // The genome manager gets the requester of its connectome channel, and the zenoh worker the
         // receiver of its visualization
@@ -483,23 +489,40 @@ async fn server_runtime(
 
 //endregion
 
+/// A server part that can't listen says why itself. What else goes wrong there has no words for people
+fn rest_text(error: &WorkerStartError<FeagiRestServerError>) -> String {
+    match error {
+        WorkerStartError::WorkerError(cause @ FeagiRestServerError::FailedToBindToSocket { .. }) => cause.to_string(),
+        _ => SERVER_SET_UP_FAILED.to_string(),
+    }
+}
+
+fn zenoh_text(error: &WorkerStartError<FeagiBuildZenohWorkerError>) -> String {
+    match error {
+        WorkerStartError::WorkerError(cause @ FeagiBuildZenohWorkerError::CantListen { .. }) => cause.to_string(),
+        _ => SERVER_SET_UP_FAILED.to_string(),
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum DesignerBrainServerLaunchError {
-    #[error("Genome manager failed to start: {0}")]
+    #[error("{}", same_address(.0))]
+    SameAddress(SocketAddr),
+    #[error(transparent)]
     GenomeManager(#[from] WorkerStartError<GenomeManagerWorkerBuilderError>),
-    #[error("Genome file worker failed to start: {0}")]
+    #[error("{SERVER_SET_UP_FAILED}")]
     GenomeFiles(#[from] WorkerStartError<FeagiWorkerSpawnError>),
-    #[error("Neural processor failed to start: {0}")]
+    #[error("{SERVER_SET_UP_FAILED}")]
     NeuralProcessor(#[from] WorkerStartError<NeuronProcessorSingleEngineWorkerBuilderError<CPURayonBurstEngineInitError>>),
-    #[error("REST server failed to start: {0}")]
+    #[error("{}", rest_text(.0))]
     RestServer(#[from] WorkerStartError<FeagiRestServerError>),
-    #[error("Zenoh worker failed to start: {0}")]
+    #[error("{}", zenoh_text(.0))]
     Zenoh(#[from] WorkerStartError<FeagiBuildZenohWorkerError>),
-    #[error("The worker for connected bodies failed to start: {0}")]
+    #[error("{SERVER_SET_UP_FAILED}")]
     Peripherals(#[from] PeripheralWorkerStartError),
-    #[error("Brain server worker failed to start: {0}")]
+    #[error("{SERVER_SET_UP_FAILED}")]
     Spawn(#[from] FeagiWorkerSpawnError),
-    #[error("Neural processor rate is invalid: {0}")]
+    #[error("{SERVER_SET_UP_FAILED}")]
     InvalidFrequency(#[from] TargetFrequencyError),
 }
 
@@ -773,5 +796,90 @@ mod one_declaration_per_path {
             }
             category = current.next;
         }
+    }
+}
+
+#[cfg(test)]
+mod start_error_tests {
+    use super::*;
+    use crate::feagi_genome::data::genomes::genome_builder::GenomeBuilder;
+    use crate::feagi_interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
+    use crate::test_ports::free_address;
+
+    /// What a start says that can't have these addresses, with the detail it keeps
+    fn refused(rest: SocketAddr, configure: impl FnOnce(&mut ZenohConfigurationBuilder)) -> (String, Option<String>) {
+        let mut zenoh_configuration = ZenohConfigurationBuilder::new();
+        configure(&mut zenoh_configuration);
+        let frequency = TargetFrequency::new_from_frequency(INITIAL_BURST_FREQUENCY_HZ).unwrap();
+        let builder = DesignerBrainServerWorkerBuilder {
+            advertised_addresses: AdvertisedAddresses { rest_api: None, zenoh: None },
+            rest_server_socket: rest,
+            rest_web_page_access: WebPageAccess::default(),
+            zenoh_configuration: zenoh_configuration.build().unwrap(),
+            initial_genome: GenomeStorageLiteOrFull::Lite(GenomeBuilder::init_essentials_genome(frequency).export_as_storage_genome_lite()),
+            run_seed: 0,
+            auto_create_missing_cortical_areas: true,
+            data_folder: None,
+            built_in_genomes: Default::default(),
+        };
+        let error = builder.build_worker(&FeagiStdThreadSpawner, ()).err().expect("the start is refused");
+        let mut details = String::new();
+        let mut source = core::error::Error::source(&error);
+        while let Some(detail) = source {
+            details.push_str(&detail.to_string());
+            source = detail.source();
+        }
+        assert!(!details.contains(".rs:"), "{details}");
+        println!("{error}");
+        (error.to_string(), Some(details))
+    }
+
+    fn in_use(address: SocketAddr, port_for: &str) -> String {
+        format!("The brain server can't start, because another program already uses {address}, its address for {port_for}. Often that is another FEAGI, perhaps in the background. Close it, or choose another port.")
+    }
+
+    #[test]
+    fn a_taken_port_is_named() {
+        let (taken, free) = (free_address(), free_address());
+        let _holder = std::net::TcpListener::bind(taken).unwrap();
+        assert_eq!(refused(taken, |zenoh| zenoh.set_ws_server_bind(free)).0, in_use(taken, "apps"));
+        assert_eq!(refused(free, |zenoh| zenoh.set_ws_server_bind(taken)).0, in_use(taken, "bodies"));
+    }
+
+    #[cfg(feature = "zenoh_udp")]
+    #[test]
+    fn a_taken_port_for_small_boards_is_named() {
+        let (rest, bodies, boards) = (free_address(), free_address(), free_address());
+        let _holder = std::net::UdpSocket::bind(boards).unwrap();
+        let said = refused(rest, |zenoh| {
+            zenoh.set_ws_server_bind(bodies);
+            zenoh.set_udp_server_bind(boards);
+        });
+        assert_eq!(said.0, in_use(boards, "small boards"));
+    }
+
+    /// macOS refuses a port below 1024 on one address, though not on all of them
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_port_that_is_not_allowed_is_named() {
+        let low: SocketAddr = "127.0.0.1:80".parse().unwrap();
+        let expected = |port_for| format!("The brain server can't start, because this computer doesn't allow it to use 127.0.0.1:80, its address for {port_for}. Choose another port above 1023.");
+        assert_eq!(refused(low, |zenoh| zenoh.set_ws_server_bind(free_address())).0, expected("apps"));
+        assert_eq!(refused(free_address(), |zenoh| zenoh.set_ws_server_bind(low)).0, expected("bodies"));
+    }
+
+    #[test]
+    fn an_address_of_another_computer_is_named() {
+        let foreign: SocketAddr = "192.0.2.1:8000".parse().unwrap();
+        let expected = |port_for| format!("The brain server can't start, because 192.0.2.1, its address for {port_for}, isn't an address of this computer. Use 127.0.0.1 for this computer only, or 0.0.0.0 to let other devices on a network you trust connect too.");
+        assert_eq!(refused(foreign, |zenoh| zenoh.set_ws_server_bind(free_address())).0, expected("apps"));
+        assert_eq!(refused(free_address(), |zenoh| zenoh.set_ws_server_bind(foreign)).0, expected("bodies"));
+    }
+
+    #[test]
+    fn bodies_and_apps_need_two_addresses() {
+        let address = free_address();
+        let said = refused(address, |zenoh| zenoh.set_ws_server_bind(address)).0;
+        assert_eq!(said, format!("The brain server can't start, because bodies and apps have the same address, {address}. Give one of them another port."));
     }
 }

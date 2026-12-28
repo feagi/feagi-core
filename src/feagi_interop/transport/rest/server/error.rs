@@ -1,11 +1,14 @@
 use crate::basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
 use crate::basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::FeagiWorkerSpawnError;
 use thiserror::Error;
+#[cfg(feature = "std")]
+use crate::feagi_interop::transport::start_errors::cant_listen;
 
 #[derive(Error, Debug)]
 pub enum FeagiRestServerError {
-    #[error("Server failed to bind to socket!")] // TODO socket?
-    FailedToBindToSocket,
+    #[cfg(feature = "std")]
+    #[error("{}", cant_listen(*.address, "apps", Some(.source.kind())))]
+    FailedToBindToSocket { address: core::net::SocketAddr, source: std::io::Error },
     #[error("Server failed to configure its socket!")]
     FailedToConfigureSocket,
     #[error("Server failed to parse data!")]
