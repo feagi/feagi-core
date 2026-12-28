@@ -14,6 +14,7 @@ use crate::basis::target_frequency::TargetFrequency;
 use crate::feagi_connectome::connectome_basis::neuron_layout::voxel::NeuronLayoutVoxel;
 use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
 use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::quant_standard_32_bit::NMFeagiSimpleQuantStandard32Bit;
 use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
 use crate::feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
 use crate::feagi_genome::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM};
@@ -733,6 +734,29 @@ fn a_build_that_fails_over_a_running_brain_leaves_none_until_the_next_upload() {
 
     let (status, reply) = upload(address, &essentials().to_file_bytes().unwrap());
     assert_eq!(status, 200, "{reply}");
+    assert_eq!(areas_of_the_running_brain(address), areas);
+    brain.stop();
+}
+
+/// An area the engine can't run is told before the running brain is touched
+#[test]
+fn an_upload_with_an_area_the_engine_cant_run_keeps_the_running_brain() {
+    let brain = Brain::started();
+    let address = brain.address;
+    let areas = areas_of_the_running_brain(address);
+    let mut builder = GenomeBuilder::<FIQ>::init_essentials_genome(TargetFrequency::new_from_frequency(30.0).unwrap());
+    let root = *builder.get_root_region_id();
+    let inner = GenomeObjectMetadata::new("Inner".to_string(), String::new());
+    let region = builder.add_brain_region(inner, Default::default(), root, BrainRegionIDBuilder::default()).unwrap();
+    let request = CSTProcessingInterconnect::new_default_spawning_request_for::<FIQ, NMFeagiSimpleQuantStandard32Bit>(());
+    builder
+        .add_cortical_area_with_spawning_request(GenomeObjectMetadata::new("Simple".to_string(), String::new()), Default::default(), region, request)
+        .unwrap();
+    let genome = GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite());
+
+    let (status, reply) = upload(address, &genome.to_file_bytes().unwrap());
+    assert_eq!((status, reply["error"].as_str()), (501, Some("NotImplemented")), "{reply}");
+    assert_eq!(health(address)["genome_state"], json!("loaded"));
     assert_eq!(areas_of_the_running_brain(address), areas);
     brain.stop();
 }

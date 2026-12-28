@@ -31,10 +31,9 @@ use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
 use crate::feagi_connectome::connectome_basis::modulation::ModulatorKind;
 use crate::feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
 use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
-use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum;
-use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::NMEnum;
 use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisGeneratorTag;
+use crate::feagi_genome::genome_worker::genome_load::engine_runs;
 use crate::feagi_io_units::UnitArea;
 use std::collections::{HashMap, HashSet};
 
@@ -494,12 +493,7 @@ fn plan_areas<FIQ: FeagiIndexQuantization>(
         }
 
         let properties = area.neurogenesis.copy_editable_cortical_properties();
-        let is_runnable = match properties {
-            NMEnum::ExclusivePower(quantized) => matches!(quantized, NMExclusivePowerQuantEnum::Float32(_)),
-            NMEnum::ExclusiveDeath(_) => false,
-            _ => true,
-        };
-        if !is_runnable {
+        if !engine_runs(properties.kind()) {
             return Err(AdditionError::AreaNotRunnable(area.metadata.name.clone()));
         }
         let id = if CSTProcessingInterconnect::owns_cortical_identifier(block_id) {

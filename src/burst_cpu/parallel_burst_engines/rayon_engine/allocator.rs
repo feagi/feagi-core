@@ -466,6 +466,7 @@ mod reshaping {
     };
     use crate::burst_cpu::parallel_burst_engines::rayon_engine::connectome::RayonVisualizedAreaKind;
     use crate::connectome_basis::visualization::NeuronVisualizationVoxelByteIndex;
+    use crate::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantKind;
     use crate::connectome_basis::neuron_models::neuron_models::NMKind;
     use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
     use crate::basis::collections::quant_indexed::quant_indexed::QuantIndexedVector;
@@ -488,6 +489,15 @@ mod reshaping {
         }
     }
 
+    /// Whether the neurons of a model run in this engine. The others panic it on the next burst, or take charge and never fire
+    fn runs(kind: NMKind) -> bool {
+        match kind {
+            NMKind::ExclusivePower(power) => matches!(power, NMExclusivePowerQuantKind::Float32(_)),
+            NMKind::FeagiLegacy(_) | NMKind::FeagiLegacyMemory(_) => true,
+            NMKind::ExclusiveDeath(_) | NMKind::FeagiSimple(_) | NMKind::FeagiAdvanced(_) => false,
+        }
+    }
+
     //region Add Cortical Area
     /// Add Cortical Area
     impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeReshapeStepCorticalAreaAdd<FIQ>, RayonConnectome<FIQ>>
@@ -499,6 +509,10 @@ mod reshaping {
             data: &mut RayonConnectome<FIQ>,
         ) -> Result<<ConnectomeReshapeStepCorticalAreaAdd<FIQ> as ConnectomeReshapeStep<FIQ>>::Resultant, ConnectomeReshapeError<FIQ>> {
             let kind = step.cortical_area_neurogenesis.kind();
+            // Before the first change
+            if !runs(kind) {
+                return Err(ConnectomeReshapeError::NeuronModelNotRunnable);
+            }
             let model = with_neurogenesis!(step.cortical_area_neurogenesis, n, NM => self.add_model_data::<NM>(n, kind, None, data))?;
 
             // Starting over with the first area of a genome makes its first burst the same one for what is left

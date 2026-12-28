@@ -540,6 +540,8 @@ pub struct ConnectomeReshapeResultantLearnedMappingSettingsReplace;
 pub enum ConnectomeReshapeError<FIQ: FeagiIndexQuantization> {
     #[error("Unknown Failure. Connectome Corruption assumed")]
     UnknownFailure,
+    #[error("The neural engine can't run this kind of area. Nothing was changed")]
+    NeuronModelNotRunnable,
     #[error("Cortical area index {0} is invalid and cannot be selected for this operation")]
     InvalidCorticalAreaIndex(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
     #[error("Cortical area index {0} is not a memory area, so it holds no memories to forget")]

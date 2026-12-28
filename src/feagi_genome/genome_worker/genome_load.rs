@@ -10,6 +10,8 @@ use crate::feagi_genome::data::genomes::file::GenomeFileLoadError;
 use crate::feagi_genome::basis::brain_region::BrainRegionID;
 use crate::feagi_genome::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
 use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_file::{GenomeLoadError, GenomePart};
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantKind;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind};
 use crate::basis::feagi_error;
 use crate::basis::observability::component;
 use crate::basis::parallelism::feagi_channel::recycling::Recyclable;
@@ -125,6 +127,36 @@ pub(in crate::feagi_genome) fn check<FIQ: FeagiIndexQuantization>(
     // u32 holds the area count of every index level, and regions have no quantization type
     let count = |number: usize| u32::try_from(number).map_err(|_| GenomeLoadError::FileTooLarge);
     Ok(Checked { genome, cortical_areas: count(cortical_areas)?, brain_regions: count(brain_regions)? })
+}
+
+/// What the neural engine runs. It refuses the others itself, but in a load the old brain is gone by then
+pub(in crate::feagi_genome) fn engine_runs(kind: NMKind) -> bool {
+    match kind {
+        NMKind::ExclusivePower(power) => matches!(power, NMExclusivePowerQuantKind::Float32(_)),
+        NMKind::FeagiLegacy(_) | NMKind::FeagiLegacyMemory(_) => true,
+        NMKind::ExclusiveDeath(_) | NMKind::FeagiSimple(_) | NMKind::FeagiAdvanced(_) => false,
+    }
+}
+
+/// Refuses a genome with an area that the engine can't run. Must be asked while the old brain runs
+pub(in crate::feagi_genome) fn check_runnable<FIQ: FeagiIndexQuantization>(genome: &GenomeStorageLiteOrFull<FIQ>) -> Result<(), GenomeLoadError> {
+    let refused = match genome {
+        GenomeStorageLiteOrFull::Lite(genome) => genome
+            .get_cortical_areas()
+            .values()
+            .find(|area| !engine_runs(NMEnum::from(area.neurogenesis.copy_neurogenesis_as_generator::<FIQ>()).kind()))
+            .map(|area| area.metadata.name.as_str()),
+        GenomeStorageLiteOrFull::Full(genome) => genome
+            .get_cortical_areas()
+            .values()
+            .find(|area| !engine_runs(NMEnum::from(area.neurogenesis.copy_neurogenesis_as_generator::<FIQ>()).kind()))
+            .map(|area| area.metadata.name.as_str()),
+    };
+    let Some(name) = refused else {
+        return Ok(());
+    };
+    feagi_error!(component::GENOME, "The neural engine can't run cortical area {name}, so the genome isn't loaded");
+    Err(GenomeLoadError::NotImplemented)
 }
 
 fn read_file<FIQ: FeagiIndexQuantization>(bytes: &[u8]) -> Result<GenomeStorageLiteOrFull<FIQ>, GenomeLoadError> {

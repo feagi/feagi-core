@@ -14,7 +14,7 @@ use crate::feagi_genome::data::containers::brain_region::BrainRegionContainerUni
 use crate::feagi_genome::basis::brain_region::BrainRegionID;
 use crate::feagi_genome::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
 use crate::feagi_genome::genome_worker::genome_server::brain_access::BrainAccess;
-use crate::feagi_genome::genome_worker::genome_load::{build, check, clear, BuiltInGenomes, GenomeSource, LoadStep, LoadStepRequester};
+use crate::feagi_genome::genome_worker::genome_load::{build, check, check_runnable, clear, BuiltInGenomes, GenomeSource, LoadStep, LoadStepRequester};
 use crate::feagi_genome::genome_worker::genome_server::genome_copy::{GenomeCopyQuestion, GenomeCopyRequester};
 use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_file::{
     CreateResetFeagiRequestMessageError, CreateResetFeagiRequestMessageResponse,
@@ -408,6 +408,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeFiles<FIQ> {
         self.step(LoadStep::Start).await.map_err(NotLoaded::Load)?;
         let checked = read().map_err(NotLoaded::Upload).and_then(|(source, report)| {
             let checked = check::<FIQ>(source, &self.loading.built_in_genomes).map_err(NotLoaded::Load)?;
+            check_runnable(&checked.genome).map_err(NotLoaded::Load)?;
             Ok((checked, report))
         });
         let (checked, report) = match checked {

@@ -8,6 +8,7 @@ pub(super) mod burst_status_requests;
 pub(super) mod connectivity_rule_identifiers;
 pub(super) mod connectome_requests;
 pub(super) mod core_signal_areas;
+mod engine_neuron_model_support;
 pub(super) mod cortical_area_clone_requests;
 pub(super) mod cortical_area_delete_resize_requests;
 pub(super) mod cortical_area_properties_requests;

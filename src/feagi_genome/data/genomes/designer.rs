@@ -540,10 +540,6 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     // TODO the connectome reports every failure to add an area as corruption, even ones that changed
     //  nothing such as an invalid layout. It must tell these apart before we can know if it is safe
     //  to resume after a failure
-    // TODO missing neuron model support. Exclusive Power in any quantization but Float32, and all of
-    //  Exclusive Death, are added without error but panic the burst engine on its next burst. They
-    //  should be rejected here or by the engine until supported. Memory is already rejected by the
-    //  engine
     /// Adds a cortical area to the connectome, then to the genome along with the index the connectome
     /// gave it. The connectome gets the neurogenesis as is (so including any stored neuron data),
     /// while the genome only keeps it as a generator

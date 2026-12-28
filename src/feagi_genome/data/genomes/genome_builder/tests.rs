@@ -420,7 +420,7 @@ fn every_refusal_of_the_engine_about_memory_has_a_builder_error_that_comes_first
     fn builder_error_before(error: &ConnectomeReshapeError<Fiq>) -> Option<&'static str> {
         use ConnectomeReshapeError as Error;
         match error {
-            Error::UnknownFailure | Error::InvalidCorticalAreaIndex(_) | Error::ExceedsIndexQuantization | Error::InvalidSynaptogenesis | Error::TooManySynapses => None,
+            Error::UnknownFailure | Error::NeuronModelNotRunnable | Error::InvalidCorticalAreaIndex(_) | Error::ExceedsIndexQuantization | Error::InvalidSynaptogenesis | Error::TooManySynapses => None,
             // Genomes hold no modulators yet
             Error::ModulationListUnknownModulator(_)
             | Error::ModulationUnknownMapping(_)
