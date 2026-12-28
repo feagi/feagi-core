@@ -1,4 +1,3 @@
-use crate::feagi_interop::transport::start_errors::SERVER_SET_UP_FAILED;
 use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome::FeagiGenomeRequestCategory;
 use crate::feagi_genome::genome_worker::genome_server::requests::categories::neuroplasticity::NeuroplasticityRequestCategory;
 use crate::feagi_genome::genome_worker::genome_server::brain_summary::BrainSummaryResponder;
@@ -206,11 +205,11 @@ impl<FIQ: FeagiIndexQuantization> FeagiWorkerBuilder<FeagiStdThreadSpawner> for 
 #[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum GenomeManagerWorkerBuilderError {
-    #[error("{SERVER_SET_UP_FAILED}")]
+    #[error("The brain server can't start. Try again. If that doesn't help, restart the computer.")]
     ThreadError(#[source] std::io::Error),
     #[error("The genome has no cortical areas, only brain regions. A brain needs at least one area")]
     GenomeWithoutCorticalAreas,
-    #[error("{SERVER_SET_UP_FAILED}")]
+    #[error("The brain server can't start. Try again. If that doesn't help, restart the computer.")]
     UnknownError
 }
 

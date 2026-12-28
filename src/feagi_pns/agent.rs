@@ -1,4 +1,3 @@
-use crate::feagi_agent_loop::connection::{NO_BRAIN_FOUND, NO_REPLY};
 use crate::feagi_pns::registration::{registration_key, AgentRegistrationReply, AgentRegistrationRequest, AgentRegistrationResponse, CorticalAreaStreamKey, FeagiAgentIdentifier};
 use core::time::Duration;
 use crate::basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelReceiver;
@@ -122,9 +121,9 @@ pub enum FeagiAgentError {
     Channel(#[from] FeagiRequestResponseError),
     #[error("Failed to encode or decode a registration message: {0}")]
     Encoding(#[from] serde_json::Error),
-    #[error("{NO_BRAIN_FOUND}")]
+    #[error("No FEAGI that accepts bodies was found. Check that the address and port are those for bodies, and that the brain server has finished starting.")]
     NoBrainFound,
-    #[error("{NO_REPLY}")]
+    #[error("FEAGI was found, but did not answer this body. Try again in a moment. If that doesn't help, restart FEAGI.")]
     NoReply,
     #[error("The brain rejected the registration: {0}")]
     Rejected(String),

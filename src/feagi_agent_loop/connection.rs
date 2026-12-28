@@ -302,8 +302,8 @@ async fn find_first_brain(worker: &mut ZenohStdWorker, own_node_id: FeagiNodeID)
 }
 
 const CANT_BE_REACHED: &str = "FEAGI can't be reached. Check that it is running and that the address and port are right. If it runs on another computer, it must accept connections from other devices, and its firewall must let them in.";
-pub(crate) const NO_BRAIN_FOUND: &str = "No FEAGI that accepts bodies was found. Check that the address and port are those for bodies, and that the brain server has finished starting.";
-pub(crate) const NO_REPLY: &str = "FEAGI was found, but did not answer this body. Try again in a moment. If that doesn't help, restart FEAGI.";
+const NO_BRAIN_FOUND: &str = "No FEAGI that accepts bodies was found. Check that the address and port are those for bodies, and that the brain server has finished starting.";
+const NO_REPLY: &str = "FEAGI was found, but did not answer this body. Try again in a moment. If that doesn't help, restart FEAGI.";
 const SET_UP_FAILED: &str = "The connection to FEAGI can't be set up on this device. Try again. If that doesn't help, restart the program.";
 
 /// Only a session that didn't open says that FEAGI is out of reach
