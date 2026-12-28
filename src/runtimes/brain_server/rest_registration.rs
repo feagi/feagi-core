@@ -24,7 +24,7 @@ use crate::feagi_agent_loop::registration::{
     check_units, is_motor_rate, RegistrationRefusal, AskedUnit, UnitsError, MAX_AREAS_OF_AGENT, MAX_VOXELS_OF_AGENT,
 };
 use crate::feagi_io_units::GivenName;
-use crate::feagi_interop::node::agent_uuid::AgentUuidBytes;
+use crate::feagi_io_units::agent_uuid::AgentUuidBytes;
 
 pub(super) struct RestRegistration<FIQ: FeagiIndexQuantization> {
     pub(super) calls: FeagiCategoryResponder<AgentRegistrationRequestCategory, FeagiRequestResponseChannelsAllocBackend>,

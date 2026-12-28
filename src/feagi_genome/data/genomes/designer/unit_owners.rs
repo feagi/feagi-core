@@ -11,7 +11,7 @@ use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIde
 use crate::feagi_genome::basis::cortical_unit::{NewArea, Unit, UnitArea, MAX_AREAS};
 use crate::feagi_genome::data::containers::cortical_area::CorticalAreaContainer;
 use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
-use crate::feagi_interop::node::agent_uuid::{AgentUuidBytes, AGENT_UUID_TEXT_LENGTH};
+use crate::feagi_io_units::agent_uuid::{AgentUuidBytes, AGENT_UUID_TEXT_LENGTH};
 use crate::feagi_io_units::CheckedUnit;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};

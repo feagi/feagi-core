@@ -4,7 +4,7 @@
 
 use core::num::{NonZeroU16, NonZeroU32, NonZeroU8};
 use crate::basis::feagi_id::feagi_id::FeagiID;
-use crate::feagi_interop::node::agent_uuid::AgentUuidBytes;
+use crate::feagi_io_units::agent_uuid::AgentUuidBytes;
 use crate::feagi_interop::node::feagi_node_id::FeagiNodeID;
 use crate::feagi_io_units::{CorticalUnitSpawnRequest, MotorUnit, PoseSchema, SensorUnit, Unit};
 use crate::feagi_agent_loop::description::Description;

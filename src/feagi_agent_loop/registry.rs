@@ -4,7 +4,7 @@ use crate::feagi_agent_loop::frames::{claimed_sequence, is_newer, is_too_old, re
 use crate::feagi_agent_loop::registration::{FeagiAgentIdentifier, MAX_AREAS_OF_AGENT, MAX_STIMULATED_AREAS_OF_AGENT};
 use alloc::vec::Vec;
 use core::num::NonZeroU32;
-use crate::feagi_interop::node::agent_uuid::AgentUuidBytes;
+use crate::feagi_io_units::agent_uuid::AgentUuidBytes;
 use crate::feagi_interop::node::feagi_node_id::FeagiNodeID;
 
 pub const MAX_AGENTS: usize = 64;

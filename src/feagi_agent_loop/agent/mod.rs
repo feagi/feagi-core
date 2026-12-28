@@ -20,7 +20,7 @@ use crate::feagi_agent_loop::frames::{FrameError, SENSOR_HEADER_BYTES};
 use crate::feagi_agent_loop::motor_gate::MotorGate;
 use crate::feagi_agent_loop::motor_units::{is_in_steps, moves};
 use crate::feagi_agent_loop::registration::{check_units, ChangesConfirmed, FeagiAgentIdentifier, StimulatedAreas, UnitSet, UnitsError, MAX_UNITS_OF_AGENT};
-use crate::feagi_interop::node::agent_uuid::AgentUuidBytes;
+use crate::feagi_io_units::agent_uuid::AgentUuidBytes;
 use crate::feagi_agent_loop::safe_stop::SafeStop;
 use core::future::{poll_fn, Future};
 use core::pin::pin;

@@ -3,7 +3,7 @@
 
 use crate::basis::feagi_id::feagi_id::FeagiID;
 use crate::feagi_genome::data::genomes::designer::{check_owner_record, OwnedUnit, OwnerLabel, OwnerRecord, WrongOwnerRecord};
-use crate::feagi_interop::node::agent_uuid::AgentUuidBytes;
+use crate::feagi_io_units::agent_uuid::AgentUuidBytes;
 use crate::feagi_genome::basis::brain_region::{BrainRegionAncestryID, BrainRegionID};
 use crate::feagi_genome::basis::brain_region_ports::RegionPorts;
 use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;

@@ -2,7 +2,7 @@
 
 use crate::feagi_genome::basis::cortical_unit::CorticalUnitSpawnRequest;
 use crate::feagi_genome::genome_worker::genome_server::change_hashes::PartHash;
-use crate::feagi_interop::node::agent_uuid::{AgentUuidBytes, AGENT_UUID_TEXT_LENGTH};
+use crate::feagi_io_units::agent_uuid::{AgentUuidBytes, AGENT_UUID_TEXT_LENGTH};
 
 /// More than can be registered at once, so there is always one that left to give up
 const MAX_STORED_AGENTS: usize = 256;

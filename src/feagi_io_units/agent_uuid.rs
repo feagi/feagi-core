@@ -42,6 +42,13 @@ impl AgentUuidBytes {
 }
 
 #[cfg(test)]
+pub(crate) fn test_uuid(name: &str) -> AgentUuidBytes {
+    let mut bytes = [1; 16];
+    bytes.iter_mut().zip(name.bytes()).for_each(|(byte, letter)| *byte = letter);
+    AgentUuidBytes::try_from_id_bytes(bytes).expect("not zeros")
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

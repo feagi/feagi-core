@@ -42,7 +42,7 @@ mod feagi_genome;
 #[cfg(any(feature = "alloc", feature = "rest_server"))]
 #[allow(dead_code, unused_imports)]
 mod feagi_interop;
-#[cfg(any(feature = "feagi-io-units", feature = "genome"))]
+#[cfg(any(feature = "feagi-io-units", feature = "genome", feature = "alloc"))]
 #[allow(dead_code, unused_imports)]
 mod feagi_io_units;
 #[cfg(feature = "genome")]
@@ -237,7 +237,8 @@ pub mod genome {
 #[cfg(feature = "alloc")]
 pub mod interop {
     pub mod node {
-        pub use crate::feagi_interop::node::{agent_uuid, feagi_node_flags, feagi_node_id, feagi_role};
+        pub use crate::feagi_interop::node::{feagi_node_flags, feagi_node_id, feagi_role};
+        pub use crate::feagi_io_units::agent_uuid;
     }
 
     pub mod transport {
@@ -307,7 +308,7 @@ pub mod pns {
             UnitSet, MAX_STIMULATED_AREAS_OF_AGENT, MAX_UNITS_OF_AGENT,
         };
         /// Every agent has one, required to register
-        pub use crate::feagi_interop::node::agent_uuid::{AgentUuidBytes, NotAnAgentUuid, AGENT_UUID_TEXT_LENGTH};
+        pub use crate::feagi_io_units::agent_uuid::{AgentUuidBytes, NotAnAgentUuid, AGENT_UUID_TEXT_LENGTH};
     }
 
     pub mod safe_stop {

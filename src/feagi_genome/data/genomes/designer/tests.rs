@@ -3808,7 +3808,7 @@ fn keeps_learned_forms_an_edit_and_a_registration_sent_during_a_copy_are_answere
         units: vec![CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::Infrared))],
         unit_names: Vec::new(),
         stimulated_areas: Vec::new(),
-        agent: Some(AskingAgent { uuid: crate::feagi_agent_loop::registration::test_uuid("saver"), name: None, changes: Some(Changes { is_ready: true, ..Changes::default() }) }),
+        agent: Some(AskingAgent { uuid: crate::feagi_io_units::agent_uuid::test_uuid("saver"), name: None, changes: Some(Changes { is_ready: true, ..Changes::default() }) }),
     };
     brain.unit_areas.questions.try_send(registration).unwrap();
     assert!(keeps_learned_forms_polled(&mut copy).is_none(), "the copy is held in the engine");
@@ -4041,7 +4041,7 @@ fn keeps_learned_forms_a_clone_of_a_loaded_memory_area_starts_fresh() {
 //region Owners of units
 
 use super::unit_owners::{owner_label, OwnedUnit, OwnerRecord, UnitFound, UnitMatch, WrongOwnerRecord, OWNER_LABEL_BYTES};
-use crate::feagi_interop::node::agent_uuid::AgentUuidBytes;
+use crate::feagi_io_units::agent_uuid::AgentUuidBytes;
 use crate::basis::feagi_id::feagi_id::FeagiID;
 use crate::feagi_genome::basis::cortical_unit::{Frames, MotorUnit, Placement, UnitArea};
 use crate::feagi_genome::data::containers::{GenomeObjectCoordinate2D, GenomeObjectCoordinate3D};

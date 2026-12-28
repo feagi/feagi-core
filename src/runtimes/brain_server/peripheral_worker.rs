@@ -68,7 +68,7 @@ use crate::feagi_interop::transport::zenoh::zenoh_worker_requests::{
 use crate::feagi_io_units::GivenName;
 use crate::feagi_agent_loop::description::{Description, DescriptionRecord, ReadDescriptionError, UnitDescription, UnreadablePart};
 use std::collections::{HashMap, VecDeque};
-use crate::feagi_interop::node::agent_uuid::AgentUuidBytes;
+use crate::feagi_io_units::agent_uuid::AgentUuidBytes;
 use std::time::{Instant, SystemTime};
 
 /// Of every voxel that fired in an area that only cares if one did
@@ -792,7 +792,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 units: request.units.to_vec(),
                 unit_names,
                 stimulated_areas: request.stimulated_areas.to_vec(),
-                agent: Some(AskingAgent { uuid: request.agent_uuid, name: request.agent_id.clone(), changes }),
+                agent: Some(AskingAgent { uuid: request.agent_uuid, name: request.agent_id.as_ref().map(|id| id.as_str().to_owned()), changes }),
             };
             if self.unit_areas.questions.try_send(question.clone()).is_err() {
                 reply(&query, &AgentRegistrationReply::Refused(RegistrationRefusal::BrainNotReady));

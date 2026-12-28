@@ -2,7 +2,7 @@
 //! category, as the answer is only of use next to the burst engine
 
 use core::cell::Cell;
-use crate::feagi_agent_loop::registration::UnitSet;
+use crate::feagi_io_units::unit_set::UnitSet;
 use crate::feagi_io_units::RequestError;
 use crate::feagi_genome::basis::cortical_area::cortical_identifiers::inner::CorticalIdentifierInner;
 use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
@@ -17,8 +17,7 @@ use crate::feagi_genome::data::genomes::designer::{
 };
 use crate::basis::feagi_info;
 use crate::basis::observability::component;
-use crate::feagi_interop::node::agent_uuid::{AgentUuidBytes, AGENT_UUID_TEXT_LENGTH};
-use crate::feagi_agent_loop::registration::FeagiAgentIdentifier;
+use crate::feagi_io_units::agent_uuid::{AgentUuidBytes, AGENT_UUID_TEXT_LENGTH};
 use std::collections::HashMap;
 use crate::basis::neurons::CorticalAreaNeuronLocalIndex;
 use crate::basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelBuilder;
@@ -83,7 +82,7 @@ pub struct UnitAreasQuestion {
 pub struct AskingAgent {
     pub uuid: AgentUuidBytes,
     /// None: the name the brain knows it by stays
-    pub name: Option<FeagiAgentIdentifier>,
+    pub name: Option<String>,
     /// None if nothing may be made, resized, taken or deleted for it
     pub changes: Option<Changes>,
 }

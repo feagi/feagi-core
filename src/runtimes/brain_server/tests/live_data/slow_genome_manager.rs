@@ -5,7 +5,7 @@ use super::*;
 use crate::feagi_agent_loop::frames::{FrameWriter, SensorHeader};
 use crate::basis::feagi_message::request::feagi_request_message_category::FeagiCategoryRequester;
 use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
-use crate::feagi_interop::node::agent_uuid::AGENT_UUID_TEXT_LENGTH;
+use crate::feagi_io_units::agent_uuid::AGENT_UUID_TEXT_LENGTH;
 use crate::runtimes::brain_server::request_agents::{ReadListFeagiRequestMessage, RegisteredAgentsRequestCategory};
 use crate::basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use crate::basis::neurons::DimensionalCorticalAreaDimensions;

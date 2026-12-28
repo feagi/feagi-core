@@ -14,7 +14,7 @@ use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIde
 use crate::feagi_genome::basis::cortical_unit::{CorticalUnitSpawnRequest, NewArea, RequestError, Unit, UnitArea};
 use crate::feagi_genome::basis::modulator::ModulatorID;
 use crate::feagi_genome::data::containers::GenomeObjectCoordinate3D;
-use crate::feagi_interop::node::agent_uuid::AgentUuidBytes;
+use crate::feagi_io_units::agent_uuid::AgentUuidBytes;
 use crate::feagi_io_units::{CheckedUnit, GivenName};
 use core::num::NonZeroU16;
 use std::collections::HashSet;

@@ -9,7 +9,7 @@ use crate::basis::parallelism::block_on_thread;
 use crate::feagi_genome::genome_worker::genome_server::unit_areas::{
     create_unit_areas_channels, AskingAgent, Changes, UnitAreasAnswer, UnitAreasAsker, UnitAreasError, UnitAreasQuestion, UnitAreasQuestionKind,
 };
-use crate::feagi_agent_loop::registration::test_uuid;
+use crate::feagi_io_units::agent_uuid::test_uuid;
 use crate::feagi_io_units::{CorticalUnitSpawnRequest, Frames, MotorUnit, PoseSchema, Unit};
 use std::num::NonZeroU16;
 

@@ -4,6 +4,8 @@
 pub mod coders;
 pub mod coding;
 pub mod definition;
+pub mod agent_uuid;
+pub mod unit_set;
 mod given_name;
 pub mod inspect;
 pub mod motors;

@@ -16,7 +16,7 @@ use crate::basis::parallelism::feagi_channel::base_channels::base_errors::FeagiC
 use crate::basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
 use crate::basis::parallelism::feagi_worker::feagi_worker_builder::{FeagiWorkerBuilder, WorkerStartError};
 use crate::basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
-use crate::feagi_interop::node::agent_uuid::AgentUuidBytes;
+use crate::feagi_io_units::agent_uuid::AgentUuidBytes;
 use crate::feagi_interop::node::feagi_node_flags::FeagiNodeFlags;
 use crate::feagi_interop::node::feagi_node_id::FeagiNodeID;
 use crate::feagi_interop::node::feagi_role::{FeagiRole, FeagiRoles};

@@ -131,7 +131,7 @@ pub(in crate::feagi_genome) use registration_plan::{Registration, RegistrationRe
 pub(in crate::feagi_genome) use unit_owners::{owner_label, check_owner_record, NotForgotten, OwnedUnit, OwnerLabel, OwnerRecord, OwnerRecords, WrongOwnerRecord};
 pub(in crate::feagi_genome) use units::{CreateCorticalUnitError, NewUnitPlace, UnitAreasMade};
 
-use crate::feagi_interop::node::agent_uuid::AgentUuidBytes;
+use crate::feagi_io_units::agent_uuid::AgentUuidBytes;
 
 pub(in crate::feagi_genome) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {
     connectome: ConnectomeRequester<FIQ, SingleEngineIndexing>,

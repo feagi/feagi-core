@@ -7,7 +7,7 @@ use super::memory_inspection::memory_neuron;
 use super::neuron_state::read_neuron_state;
 use crate::feagi_genome::data::genomes::designer::{GenomeDesigner, NotForgotten};
 use crate::feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
-use crate::feagi_interop::node::agent_uuid::{AgentUuidBytes, AGENT_UUID_TEXT_LENGTH};
+use crate::feagi_io_units::agent_uuid::{AgentUuidBytes, AGENT_UUID_TEXT_LENGTH};
 use crate::basis::feagi_id::feagi_id::FeagiID;
 use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
 use crate::feagi_genome::genome_worker::genome_server::requests::unit_codes;

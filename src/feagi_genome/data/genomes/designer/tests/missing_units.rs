@@ -3,7 +3,7 @@
 use super::*;
 use super::super::{owner_label, Registration};
 use crate::feagi_genome::basis::cortical_unit::{CorticalUnitSpawnRequest, MotorUnit, SensorUnit, Unit};
-use crate::feagi_agent_loop::registration::test_uuid;
+use crate::feagi_io_units::agent_uuid::test_uuid;
 
 /// Two units of one area each
 fn units() -> [CorticalUnitSpawnRequest; 2] {
