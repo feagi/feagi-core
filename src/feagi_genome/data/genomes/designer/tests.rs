@@ -3456,7 +3456,9 @@ fn keeps_learned_forms_read_outs_lose_no_burst() {
             .unwrap();
     }
     let mut brain = TestBrain::new(builder.export_as_storage_genome_lite());
-    block_on_thread(brain.designer.set_target_frequency(TargetFrequency::new_from_frequency(30.0).unwrap())).unwrap();
+    // A rate that the computer holds also while other tests run: a debug build doesn't reach 30 then, and the two rates compare nothing
+    let frequency = if cfg!(debug_assertions) { 5.0 } else { 30.0 };
+    block_on_thread(brain.designer.set_target_frequency(TargetFrequency::new_from_frequency(frequency).unwrap())).unwrap();
     assert!(brain.is_bursting());
 
     let (before, started) = (brain.bursts(), Instant::now());
