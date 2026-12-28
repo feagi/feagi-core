@@ -601,8 +601,9 @@ mod tests {
         std::thread::scope(|scope| {
             // Dropped also when a check fails, which ends the server
             let _requester = requester;
-            scope.spawn(|| block_on_thread(run_rest_server(next, requests, Duration::from_millis(50), router)));
+            // Before the server's first try
             let start = Instant::now();
+            scope.spawn(|| block_on_thread(run_rest_server(next, requests, Duration::from_millis(50), router)));
             let answer = answer(request(address));
             assert!(answer.starts_with("HTTP/1.1 200 "), "{answer:?}");
             // Each of the 4 slots waits out each of its failures, so 12 of them take 3 waits

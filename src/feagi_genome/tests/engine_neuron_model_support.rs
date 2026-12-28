@@ -35,6 +35,7 @@ use crate::feagi_connectome::connectome_burst::burst_cpu::parallel_burst_engines
 use crate::feagi_genome::basis::cortical_area::foundation::power::CSTFoundationPower;
 use crate::feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
 use crate::feagi_genome::basis::cortical_area::CorticalSubType;
+use crate::feagi_genome::genome_worker::genome_load::engine_runs;
 use crate::basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use crate::basis::neurons::DimensionalCorticalAreaDimensions;
 
@@ -95,7 +96,12 @@ fn an_area_the_engine_cant_run_is_refused_and_the_brain_goes_on() {
         ("simple", spawned!(CSTProcessingInterconnect, NMFeagiSimpleQuantStandard32Bit)),
         ("advanced", spawned!(CSTProcessingInterconnect, NMFeagiAdvancedQuantStandard32Bit)),
     ];
+    // A load asks this before it drops the old brain, so both have to say the same
+    let runs = |neurogenesis: &Neurogenesis| engine_runs(neurogenesis.kind());
+    assert!(runs(&spawned!(CSTFoundationPower, NMExclusivePowerQuantFloat32)));
+    assert!(runs(&spawned!(CSTProcessingInterconnect, NMFeagiLegacyQuantStandard32Bit)));
     for (name, neurogenesis) in cases {
+        assert!(!runs(&neurogenesis), "{name}");
         let mut engine = engine();
         add(&mut engine, spawned!(CSTFoundationPower, NMExclusivePowerQuantFloat32)).unwrap();
         add(&mut engine, spawned!(CSTProcessingInterconnect, NMFeagiLegacyQuantStandard32Bit)).unwrap();
