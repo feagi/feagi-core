@@ -1,6 +1,9 @@
 //! The binary genome file: marker, schema, index size level, kind, checksum, then the saved form in `postcard`.
 //! Mappers and pairs are rebuilt on load through [`GenomeBuilder`], so all data is checked.
 
+use crate::basis::feagi_id::feagi_id::FeagiID;
+use crate::feagi_genome::data::genomes::designer::{check_owner_record, OwnedUnit, OwnerLabel, OwnerRecord, WrongOwnerRecord};
+use crate::feagi_interop::node::agent_uuid::AgentUuidBytes;
 use crate::feagi_genome::basis::brain_region::{BrainRegionAncestryID, BrainRegionID};
 use crate::feagi_genome::basis::brain_region_ports::RegionPorts;
 use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
@@ -35,7 +38,7 @@ use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::i
 use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisPropertiesTag;
 use core::num::NonZeroU32;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 //region File Constants
 
@@ -44,7 +47,7 @@ pub const GENOME_FILE_MARKER: [u8; 8] = *b"FEAGIGEN";
 
 /// The schema of the saved form. Released ones stay readable (0.1.2 releases 11): a change of the format takes a
 /// new number and keeps the reader of the old ones
-pub const GENOME_FILE_SCHEMA: u16 = 11;
+pub const GENOME_FILE_SCHEMA: u16 = 12;
 
 /// Which form of a brain a genome file holds, told by its kind byte
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -183,6 +186,16 @@ pub enum GenomeFileLoadError {
     UnknownKind(u8),
     #[error("The checksum of the file is {computed:#010x}, but it says {stored:#010x}, so the file is damaged")]
     ChecksumMismatch { stored: u32, computed: u32 },
+    #[error("The file gives an agent cortical area {0}, which it doesn't have, so it is damaged. Choose another file")]
+    OwnedAreaMissing(CorticalIdentifier),
+    #[error("The file gives cortical area {0} to more than one agent, so it is damaged. Choose another file")]
+    AreaOwnedTwice(CorticalIdentifier),
+    #[error("The file lists the same agent or unit twice, so it is damaged. Choose another file")]
+    OwnerListedTwice,
+    #[error("The file gives an agent a unit without a cortical area, so it is damaged. Choose another file")]
+    OwnedUnitWithoutAreas,
+    #[error("The file gives an agent cortical area {0}, which is not what it says of it, so it is damaged. Choose another file")]
+    OwnedAreaDiffers(CorticalIdentifier),
     #[error("The content of the file cannot be decoded: {0}")]
     Decode(postcard::Error),
     #[error("{0} bytes are left over after the end of the genome")]
@@ -383,6 +396,57 @@ struct GenomeStorageSaved<FIQ: FeagiIndexQuantization, Density: GenesisDensity =
     memory_inputs: Vec<SavedMemoryInput>,
     learned_mappings: Vec<SavedLearnedMapping>,
     modulators: Vec<SavedModulator<FIQ, Density>>,
+}
+
+/// Schema 12 is schema 11, [`GenomeStorageSaved`], with this behind it
+#[derive(Default, Serialize, Deserialize)]
+struct SavedOwnership {
+    scope: Option<String>,
+    /// Sorted by their UUIDs
+    owners: Vec<SavedOwner>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedOwner {
+    uuid: AgentUuidBytes,
+    label: OwnerLabel,
+    units: Vec<OwnedUnit>,
+}
+
+impl SavedOwnership {
+    fn of<FIQ: FeagiIndexQuantization, Density: GenesisDensity>(genome: &GenomeStorage<FIQ, Density>) -> Self {
+        let mut owners: Vec<SavedOwner> = genome
+            .unit_owners
+            .iter()
+            .map(|(uuid, record)| SavedOwner { uuid: *uuid, label: record.label.clone(), units: record.units.clone() })
+            .collect();
+        owners.sort_by_key(|owner| *owner.uuid.get_id_bytes());
+        Self { scope: genome.owner_scope.clone(), owners }
+    }
+
+    /// Gives the genome its owners. Every record is checked as the ones set while it runs are
+    fn put_into<FIQ: FeagiIndexQuantization, Density: GenesisDensity>(self, genome: &mut GenomeStorage<FIQ, Density>) -> Result<(), GenomeFileLoadError> {
+        let mut owned = HashSet::new();
+        for owner in self.owners {
+            let record = OwnerRecord { label: owner.label, units: owner.units };
+            check_owner_record(&record, |id| genome.cortical_areas.get(id).map(|area| area.unit_area), |id| owned.contains(id))
+                .map_err(|wrong| match wrong {
+                    WrongOwnerRecord::NoAreas => GenomeFileLoadError::OwnedUnitWithoutAreas,
+                    WrongOwnerRecord::AreaMissing(id) => GenomeFileLoadError::OwnedAreaMissing(id),
+                    WrongOwnerRecord::AreaOwnedTwice(id) => GenomeFileLoadError::AreaOwnedTwice(id),
+                    WrongOwnerRecord::UnitListedTwice => GenomeFileLoadError::OwnerListedTwice,
+                    WrongOwnerRecord::NotOfAUnit(id) | WrongOwnerRecord::OtherKind(id) | WrongOwnerRecord::OtherGroup(id) => {
+                        GenomeFileLoadError::OwnedAreaDiffers(id)
+                    }
+                })?;
+            owned.extend(record.units.iter().flat_map(|unit| unit.areas.iter().copied()));
+            if genome.unit_owners.insert(owner.uuid, record).is_some() {
+                return Err(GenomeFileLoadError::OwnerListedTwice);
+            }
+        }
+        genome.owner_scope = self.scope;
+        Ok(())
+    }
 }
 
 //endregion
@@ -782,6 +846,7 @@ impl<FIQ: FeagiIndexQuantization, Density: GenesisDensity> GenomeStorageSaved<FI
     }
 }
 
+/// The brain without its header, and without owners, which only a file holds
 impl<FIQ: FeagiIndexQuantization> Serialize for GenomeStorageLite<FIQ> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         GenomeStorageSaved::from_storage(self)
@@ -814,7 +879,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageLiteOrFull<FIQ> {
 
     /// Reads bytes of [`Self::to_file_bytes`], checking header, checksum and contents through [`GenomeBuilder`]. Never panics.
     pub fn from_file_bytes(bytes: &[u8]) -> Result<Self, GenomeFileLoadError> {
-        Ok(GenomeStorageLiteOrFull::Lite(decode(file_content::<FIQ>(bytes, GenomeFileKind::Genome)?)?))
+        let (schema, content) = file_content::<FIQ>(bytes, GenomeFileKind::Genome)?;
+        Ok(GenomeStorageLiteOrFull::Lite(decode(schema, content)?))
     }
 }
 
@@ -832,18 +898,19 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageFull<FIQ> {
     /// Reads a file of the `expected` learned form, refusing the other kinds by name. Never panics
     #[cfg_attr(not(test), allow(dead_code))]
     pub(in crate::feagi_genome) fn from_learned_file_bytes(bytes: &[u8], expected: GenomeFileKind) -> Result<Self, GenomeFileLoadError> {
-        let content = file_content::<FIQ>(bytes, expected)?;
+        let (schema, content) = file_content::<FIQ>(bytes, expected)?;
         match expected {
             GenomeFileKind::Genome => Err(GenomeFileLoadError::IsAGenome),
-            GenomeFileKind::GenomePlus | GenomeFileKind::Connectome => decode(content),
+            GenomeFileKind::GenomePlus | GenomeFileKind::Connectome => decode(schema, content),
         }
     }
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeStorageSaved<FIQ> {
-    /// The saved form of a genome file. Its objects are not checked against each other
-    fn read(bytes: &[u8]) -> Result<Self, GenomeFileLoadError> {
-        saved_form(file_content::<FIQ>(bytes, GenomeFileKind::Genome)?)
+    /// The saved form of a genome file and its schema. Its objects are not checked against each other
+    fn read(bytes: &[u8]) -> Result<(u16, Self), GenomeFileLoadError> {
+        let (schema, content) = file_content::<FIQ>(bytes, GenomeFileKind::Genome)?;
+        Ok((schema, saved_form(schema, content)?.0))
     }
 }
 
@@ -855,7 +922,8 @@ fn file_bytes<FIQ: FeagiIndexQuantization, Density: GenesisDensity>(
 where
     GenomeStorageSaved<FIQ, Density>: Serialize,
 {
-    let content = postcard::to_allocvec(&GenomeStorageSaved::from_storage(genome)?).map_err(GenomeFileSaveError::Encode)?;
+    let saved = (GenomeStorageSaved::from_storage(genome)?, SavedOwnership::of(genome));
+    let content = postcard::to_allocvec(&saved).map_err(GenomeFileSaveError::Encode)?;
     let mut bytes = Vec::with_capacity(GENOME_FILE_HEADER_LENGTH + content.len());
     bytes.extend_from_slice(&GENOME_FILE_MARKER);
     bytes.extend_from_slice(&GENOME_FILE_SCHEMA.to_le_bytes());
@@ -866,8 +934,8 @@ where
     Ok(bytes)
 }
 
-/// The content of a file of the `expected` kind, after checking its header and checksum
-fn file_content<FIQ: FeagiIndexQuantization>(bytes: &[u8], expected: GenomeFileKind) -> Result<&[u8], GenomeFileLoadError> {
+/// The schema and content of a file of the `expected` kind, after checking its header and checksum
+fn file_content<FIQ: FeagiIndexQuantization>(bytes: &[u8], expected: GenomeFileKind) -> Result<(u16, &[u8]), GenomeFileLoadError> {
     if bytes.len() < GENOME_FILE_HEADER_LENGTH {
         return Err(GenomeFileLoadError::TooShort { length: bytes.len() });
     }
@@ -875,7 +943,7 @@ fn file_content<FIQ: FeagiIndexQuantization>(bytes: &[u8], expected: GenomeFileK
         return Err(GenomeFileLoadError::WrongMarker);
     }
     let found_schema = u16::from_le_bytes([bytes[MARKER_LENGTH], bytes[MARKER_LENGTH + 1]]);
-    if found_schema != GENOME_FILE_SCHEMA {
+    if !description::supported_genome_schemas().contains(&found_schema) {
         return Err(GenomeFileLoadError::UnsupportedSchema { found: found_schema, expected: GENOME_FILE_SCHEMA });
     }
     let expected_level = FIQ::LEVEL as u8;
@@ -897,32 +965,43 @@ fn file_content<FIQ: FeagiIndexQuantization>(bytes: &[u8], expected: GenomeFileK
     if stored != computed {
         return Err(GenomeFileLoadError::ChecksumMismatch { stored, computed });
     }
-    Ok(content)
+    Ok((found_schema, content))
 }
 
 /// Decodes the saved form of a genome and builds it, checking every object
-fn decode<FIQ: FeagiIndexQuantization, Density: GenesisDensity>(content: &[u8]) -> Result<GenomeStorage<FIQ, Density>, GenomeFileLoadError>
+fn decode<FIQ: FeagiIndexQuantization, Density: GenesisDensity>(schema: u16, content: &[u8]) -> Result<GenomeStorage<FIQ, Density>, GenomeFileLoadError>
 where
     GenomeStorageSaved<FIQ, Density>: serde::de::DeserializeOwned,
 {
-    saved_form::<FIQ, Density>(content)?.into_storage()
+    let (saved, ownership) = saved_form::<FIQ, Density>(schema, content)?;
+    let mut genome = saved.into_storage()?;
+    ownership.put_into(&mut genome)?;
+    Ok(genome)
 }
 
 /// The saved form as decoded, with nothing left over
-fn saved_form<FIQ: FeagiIndexQuantization, Density: GenesisDensity>(content: &[u8]) -> Result<GenomeStorageSaved<FIQ, Density>, GenomeFileLoadError>
+fn saved_form<FIQ: FeagiIndexQuantization, Density: GenesisDensity>(
+    schema: u16,
+    content: &[u8],
+) -> Result<(GenomeStorageSaved<FIQ, Density>, SavedOwnership), GenomeFileLoadError>
 where
     GenomeStorageSaved<FIQ, Density>: serde::de::DeserializeOwned,
 {
     let (saved, left_over) = postcard::take_from_bytes::<GenomeStorageSaved<FIQ, Density>>(content).map_err(GenomeFileLoadError::Decode)?;
+    let (ownership, left_over) = match schema {
+        schema_11::SCHEMA => (SavedOwnership::default(), left_over),
+        _ => postcard::take_from_bytes(left_over).map_err(GenomeFileLoadError::Decode)?,
+    };
     if !left_over.is_empty() {
         return Err(GenomeFileLoadError::TrailingBytes(left_over.len()));
     }
-    Ok(saved)
+    Ok((saved, ownership))
 }
 
 //endregion
 
 pub mod description;
+mod schema_11;
 
 #[cfg(test)]
 mod tests;

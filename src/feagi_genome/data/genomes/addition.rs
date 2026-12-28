@@ -180,6 +180,8 @@ pub(in crate::feagi_genome) fn prepare_addition<FIQ: FeagiIndexQuantization>(
         memory_inputs,
         learned_mappings,
         modulators,
+        unit_owners: _,
+        owner_scope: _,
     } = block;
     let block_root = *root_brain_region.get_root_id();
 

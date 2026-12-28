@@ -34,8 +34,9 @@ pub enum RegionExportError {
 impl<FIQ: FeagiIndexQuantization> GenomeStorageLite<FIQ> {
     /// The genome of one region: it and all below it under a new root, with what they need. The root's ID gives the whole genome.
     pub fn into_region(self, region: &BrainRegionID) -> Result<Self, RegionExportError> {
+        // An export has no owners
         if region == self.get_root_brain_region_id() {
-            return Ok(self);
+            return Ok(self.without_owners());
         }
         // Taken apart, so that a new part of a genome doesn't compile until it is cut here
         let GenomeStorage {
@@ -48,6 +49,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageLite<FIQ> {
             mut memory_inputs,
             mut learned_mappings,
             mut modulators,
+            unit_owners: _,
+            owner_scope: _,
         } = self;
 
         let (root_id, ancestor_id) = BrainRegionIDBuilder::default().into_ids();
@@ -99,6 +102,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageLite<FIQ> {
             memory_inputs,
             learned_mappings,
             modulators,
+            unit_owners: Default::default(),
+            owner_scope: None,
         })
     }
 }

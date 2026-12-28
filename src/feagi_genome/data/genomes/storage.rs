@@ -1,3 +1,4 @@
+use crate::feagi_genome::data::genomes::designer::OwnerRecords;
 use crate::feagi_genome::basis::brain_region::{BrainRegionID};
 use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::feagi_genome::data::containers::brain_region::{BrainRegionContainer, BrainRegionContainerUniversalMut, BrainRegionHierarchyContextInner, BrainRegionHierarchyContextRoot};
@@ -57,12 +58,38 @@ pub struct GenomeStorage<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDe
     pub(super) memory_inputs: HashMap<CorticalMappingMemoryInputIdentifier, CorticalMappingMemoryInput>,
     pub(super) learned_mappings: HashMap<CorticalMappingLearnedMappingIdentifier, CorticalMappingLearnedMapping>,
     pub(super) modulators: HashMap<ModulatorID, ModulatorContainer>,
+    /// Which connecting program owns which areas. A copy that is shared or added to another brain has none
+    pub(super) unit_owners: OwnerRecords,
+    /// Where the owners were made
+    pub(super) owner_scope: Option<String>,
 }
 
 impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage<FIQ, Density> {
     /// Names the genome, which is the name of its root region
     pub(in crate::feagi_genome) fn set_title(&mut self, title: String) {
         self.root_brain_region.get_metadata_mut().name = title;
+    }
+
+    /// The copy to share: without owners, so its areas are free, with every connection
+    pub(in crate::feagi_genome) fn without_owners(mut self) -> Self {
+        self.unit_owners.clear();
+        self.owner_scope = None;
+        self
+    }
+
+    /// Takes the scope that comes with a load. Owners made in another one are dropped, their areas and connections stay.
+    /// Gives how many were dropped
+    // No load gives a scope yet
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(in crate::feagi_genome) fn enter_scope(&mut self, scope: Option<&str>) -> usize {
+        let Some(scope) = scope else { return 0 };
+        let mut dropped = 0;
+        if self.owner_scope.as_deref().is_some_and(|saved| saved != scope) {
+            dropped = self.unit_owners.len();
+            self.unit_owners.clear();
+        }
+        self.owner_scope = Some(scope.to_string());
+        dropped
     }
 
     /// The refresh rate the genome asks for

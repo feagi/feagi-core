@@ -66,7 +66,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             sent_modulation: _,
             is_engine_damaged: _,
             areas_used_by_agents: _,
-            unit_owners: _,
+            unit_owners,
+            owner_scope,
             learned_counts: _,
             learned_counts_read: _,
             learned_counts_failed: _,
@@ -127,6 +128,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             memory_inputs: memory_inputs.clone(),
             learned_mappings: learned_mappings.clone(),
             modulators: modulators.clone(),
+            unit_owners: unit_owners.clone(),
+            owner_scope: owner_scope.clone(),
         }
     }
 }
@@ -357,6 +360,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             memory_inputs: genome.memory_inputs,
             learned_mappings: genome.learned_mappings,
             modulators: genome.modulators,
+            unit_owners: genome.unit_owners,
+            owner_scope: genome.owner_scope,
         })
     }
 

@@ -7,7 +7,7 @@ use crate::feagi_genome::basis::cortical_area::motor::unit_area::CSTMotorUnitAre
 use crate::feagi_genome::basis::cortical_area::processing::interconnect::CSTProcessingInterconnect;
 use crate::feagi_genome::basis::cortical_area::sensor::unit_area::CSTSensorUnitArea;
 use crate::feagi_genome::basis::cortical_area::{CorticalSubType, CorticalSubTypeNM, SizedVoxelLayoutDefault};
-use crate::feagi_genome::basis::cortical_unit::{AreaCoding, Frames, MotorUnit, Placement, SensorUnit, UnitArea, UnitAreaRole, ValueCount};
+use crate::feagi_genome::basis::cortical_unit::{AreaCoding, Frames, MotorUnit, Placement, SensorUnit, Unit, UnitArea, UnitAreaRole, ValueCount};
 use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::connectivity_rule::{
     ConnectivityRuleMapperUserDefined, ConnectivityRuleMappingInnateAllToAll, ConnectivityRuleMappingInnateProjector, ConnectivityRuleMappingInnateTransposeXY, ConnectivityRuleMappingInnateTransposeYZ, ConnectivityRuleMappingInnateTransposeXZ, ConnectivityRuleMappingInnateLastToFirst, ConnectivityRuleMappingInnateFirstToLast, ConnectivityRuleMappingInnateSweeper, ConnectivityRuleMappingInnateTile, ConnectivityRuleMappingInnateRotatorZ,
     UserDefinedConnectivityRuleID,
@@ -700,7 +700,7 @@ fn the_stored_file_still_loads_with_the_same_values() {
         panic!("The stored file no longer loads ({error}). Released files stay readable: give a changed layout a new schema number, keep the reader of this one and never make this file again")
     });
     support::assert_same_genome(&made_up_genome(), &loaded);
-    assert_eq!(STORED_FILE, loaded.to_file_bytes().unwrap(), "The stored file loads, but saving it gives other bytes: the layout changed, which needs a new schema number");
+    assert_eq!(as_schema_12(STORED_FILE), loaded.to_file_bytes().unwrap(), "The stored file loads, but saving it gives other bytes: the layout changed, which needs a new schema number");
 }
 
 /// A file of an older layout is refused for its schema number, and also when its number says it is of this one
@@ -783,7 +783,7 @@ fn damaged_headers_are_errors() {
     changed[MARKER_LENGTH] += 1;
     assert!(matches!(
         load(&changed),
-        Err(GenomeFileLoadError::UnsupportedSchema { found: 12, expected: 11 })
+        Err(GenomeFileLoadError::UnsupportedSchema { found: 13, expected: 12 })
     ));
     let mut changed = file.clone();
     changed[INDEX_SIZE_OFFSET] = FeagiIndexQuantizationStandard::LEVEL as u8;
@@ -853,9 +853,9 @@ fn any_single_changed_byte_is_never_a_panic() {
 /// The saved form of the made up genome, changed, and written as a file with a valid checksum
 fn damaged_by(change: impl FnOnce(&mut GenomeStorageSaved<Fiq>)) -> Result<GenomeStorageLiteOrFull<Fiq>, GenomeFileLoadError> {
     let file = made_up_genome().to_file_bytes().unwrap();
-    let mut saved = postcard::from_bytes::<GenomeStorageSaved<Fiq>>(&file[GENOME_FILE_HEADER_LENGTH..]).unwrap();
+    let (mut saved, ownership) = postcard::take_from_bytes::<GenomeStorageSaved<Fiq>>(&file[GENOME_FILE_HEADER_LENGTH..]).unwrap();
     change(&mut saved);
-    load(&resealed(&file, &postcard::to_allocvec(&saved).unwrap()))
+    load(&resealed(&file, &[postcard::to_allocvec(&saved).unwrap(), ownership.to_vec()].concat()))
 }
 
 fn region_index(saved: &GenomeStorageSaved<Fiq>, name: &str) -> usize {
@@ -1271,10 +1271,11 @@ fn the_stored_file_holds_the_learned_mappings_in_the_order_of_their_ids() {
     let saved = postcard::from_bytes::<GenomeStorageSaved<Fiq>>(&file[GENOME_FILE_HEADER_LENGTH..]).unwrap();
     let keys: Vec<Vec<u8>> = saved.learned_mappings.iter().map(|learned| postcard::to_allocvec(&(learned.source, learned.destination)).unwrap()).collect();
     assert!(keys.windows(2).all(|two| two[0] < two[1]), "not sorted by their IDs");
-    // The list is the last one, so a list that is cut off is an error and never a genome with fewer mappings
+    // The list is followed only by the modulators and the owners, so a list that is cut off is an error and never a genome with
+    // fewer mappings
     let mut shorter = saved;
     shorter.learned_mappings.pop();
-    assert!(load(&resealed(&file, &postcard::to_allocvec(&shorter).unwrap())).is_ok());
+    assert!(load(&resealed(&file, &[postcard::to_allocvec(&shorter).unwrap(), vec![0, 0]].concat())).is_ok());
     let without_the_list = postcard::to_allocvec(&shorter).unwrap();
     assert!(matches!(load(&resealed(&file, &without_the_list[..without_the_list.len() - 1])), Err(GenomeFileLoadError::Decode(_))));
 }
@@ -1287,7 +1288,8 @@ fn the_order_the_learned_mappings_were_added_in_does_not_change_the_file() {
     let mut saved = postcard::from_bytes::<GenomeStorageSaved<Fiq>>(&file[GENOME_FILE_HEADER_LENGTH..]).unwrap();
     saved.learned_mappings.reverse();
     // A list in another order is no error, and saving what loads gives the sorted list again
-    let reordered = load(&resealed(&file, &postcard::to_allocvec(&saved).unwrap())).unwrap();
+    // Without owners or a scope behind it
+    let reordered = load(&resealed(&file, &[postcard::to_allocvec(&saved).unwrap(), vec![0, 0]].concat())).unwrap();
     assert!(reordered.to_file_bytes().unwrap() == first);
 }
 
@@ -1734,3 +1736,190 @@ fn a_memory_area_takes_only_whole_periods_of_0_or_more_from_a_file() {
         assert!(loaded.is_ok(), "{value}");
     }
 }
+
+//region Owners
+
+const OWNED_UNIT: Unit = Unit::Motor(MotorUnit::RotaryMotor);
+
+/// The file as this core saves what a schema 11 file holds: no scope and no owners behind it
+fn as_schema_12(schema_11: &[u8]) -> Vec<u8> {
+    let mut bytes = resealed(schema_11, &[&schema_11[GENOME_FILE_HEADER_LENGTH..], &[0, 0]].concat());
+    bytes[MARKER_LENGTH..MARKER_LENGTH + SCHEMA_LENGTH].copy_from_slice(&12u16.to_le_bytes());
+    bytes
+}
+
+fn owner_uuid(number: u8) -> AgentUuidBytes {
+    AgentUuidBytes::try_from_id_bytes([number; 16]).unwrap()
+}
+
+fn record(kind: Unit, group: u16, areas: &[CorticalIdentifier]) -> OwnerRecord {
+    let unit = OwnedUnit { kind, asked_group: 0, group, areas: heapless::Vec::from_slice(areas).unwrap() };
+    OwnerRecord { label: heapless::String::try_from("Ümit's camera").unwrap(), units: vec![unit] }
+}
+
+/// The record of the made up motor with channels, which is in group 2
+fn motor_record() -> OwnerRecord {
+    record(OWNED_UNIT, 2, &[area_id::<CSTMotorUnitArea>(16)])
+}
+
+fn made_up_lite() -> GenomeStorageLite<Fiq> {
+    let GenomeStorageLiteOrFull::Lite(genome) = made_up_genome() else { unreachable!() };
+    genome
+}
+
+fn lite(bytes: &[u8]) -> GenomeStorageLite<Fiq> {
+    let GenomeStorageLiteOrFull::Lite(genome) = load(bytes).unwrap() else { unreachable!() };
+    genome
+}
+
+fn bytes_of(genome: GenomeStorageLite<Fiq>) -> Vec<u8> {
+    GenomeStorageLiteOrFull::Lite(genome).to_file_bytes().unwrap()
+}
+
+/// The made up genome with two owners of one area each, made in the scope `here`
+fn owned_genome() -> (GenomeStorageLite<Fiq>, [CorticalIdentifier; 2]) {
+    let mut genome = made_up_lite();
+    let areas = [area_id::<CSTMotorUnitArea>(16), area_id::<CSTSensorUnitArea>(14)];
+    genome.unit_owners.insert(owner_uuid(2), record(Unit::Sensor(SensorUnit::DigitalGpio), 1, &areas[1..]));
+    genome.unit_owners.insert(owner_uuid(1), motor_record());
+    genome.owner_scope = Some("here".to_string());
+    (genome, areas)
+}
+
+/// What leads from where to where, which dropping owners must not change
+fn connections(genome: &GenomeStorageLite<Fiq>) -> Vec<String> {
+    let mut all: Vec<String> = genome
+        .mappings_voxel_to_voxel
+        .iter()
+        .map(|(pair, mapping)| format!("mapping {} {} {}", pair.source, pair.destination, mapping.get_mappings().len()))
+        .chain(genome.memory_inputs.keys().map(|input| format!("memory {} {}", input.source, input.memory)))
+        .chain(genome.learned_mappings.keys().map(|pair| format!("learned {} {}", pair.source, pair.destination)))
+        .collect();
+    all.sort();
+    all
+}
+
+#[test]
+fn a_file_of_schema_11_loads_without_owners_and_with_every_connection() {
+    assert_eq!(STORED_FILE[MARKER_LENGTH], 11);
+    let genome = lite(STORED_FILE);
+    assert!(genome.unit_owners.is_empty() && genome.owner_scope.is_none());
+    assert!(!connections(&genome).is_empty());
+    assert_eq!(connections(&genome), connections(&made_up_lite()));
+}
+
+#[test]
+fn owners_and_their_scope_survive_save_and_load() {
+    let (genome, _) = owned_genome();
+    let (owners, scope, expected) = (genome.unit_owners.clone(), genome.owner_scope.clone(), connections(&genome));
+    let file = bytes_of(genome);
+    assert_eq!(file[MARKER_LENGTH], 12);
+    let loaded = lite(&file);
+    assert_eq!(loaded.unit_owners, owners);
+    assert_eq!(loaded.owner_scope, scope);
+    assert_eq!(connections(&loaded), expected);
+    assert_eq!(bytes_of(loaded), file);
+}
+
+#[test]
+fn only_a_load_with_another_scope_drops_the_owners_and_never_a_connection() {
+    let enter = |saved: Option<&str>, given: Option<&str>| {
+        let (mut genome, _) = owned_genome();
+        genome.owner_scope = saved.map(str::to_string);
+        let expected = connections(&genome);
+        let dropped = genome.enter_scope(given);
+        assert_eq!(connections(&genome), expected);
+        (dropped, genome.unit_owners.len(), genome.owner_scope)
+    };
+    let text = |scope: &str| Some(scope.to_string());
+    assert_eq!(enter(Some("here"), None), (0, 2, text("here")));
+    assert_eq!(enter(None, Some("there")), (0, 2, text("there")));
+    assert_eq!(enter(Some("here"), Some("here")), (0, 2, text("here")));
+    assert_eq!(enter(Some("here"), Some("there")), (2, 0, text("there")));
+    assert_eq!(enter(None, None), (0, 2, None));
+}
+
+#[test]
+fn a_copy_to_share_and_an_exported_circuit_have_no_owners_and_every_connection() {
+    let (genome, _) = owned_genome();
+    let expected = connections(&genome);
+    let shared = lite(&bytes_of(genome.without_owners()));
+    assert!(shared.unit_owners.is_empty() && shared.owner_scope.is_none());
+    assert_eq!(connections(&shared), expected);
+
+    let (genome, _) = owned_genome();
+    let root = *genome.get_root_brain_region_id();
+    let whole = genome.into_region(&root).unwrap();
+    assert!(whole.unit_owners.is_empty() && whole.owner_scope.is_none());
+    assert_eq!(connections(&whole), expected);
+
+    let (genome, _) = owned_genome();
+    let region = *genome.inner_brain_regions.keys().next().unwrap();
+    let part = genome.into_region(&region).unwrap();
+    assert!(part.unit_owners.is_empty() && part.owner_scope.is_none());
+}
+
+#[test]
+fn a_wrong_list_of_owners_is_refused() {
+    let refused = |change: fn(&mut GenomeStorageLite<Fiq>, [CorticalIdentifier; 2])| {
+        let (mut genome, areas) = owned_genome();
+        change(&mut genome, areas);
+        load(&bytes_of(genome)).err().expect("a wrong list loaded")
+    };
+    let missing = refused(|genome, _| {
+        genome.unit_owners.insert(owner_uuid(3), record(OWNED_UNIT, 2, &[area_id::<CSTProcessingInterconnect>(200)]));
+    });
+    assert!(matches!(missing, GenomeFileLoadError::OwnedAreaMissing(_)), "{missing}");
+    let two_owners = refused(|genome, _| {
+        genome.unit_owners.insert(owner_uuid(3), motor_record());
+    });
+    assert!(matches!(two_owners, GenomeFileLoadError::AreaOwnedTwice(_)), "{two_owners}");
+    let other_kind = refused(|genome, _| genome.unit_owners.get_mut(&owner_uuid(1)).unwrap().units[0].kind = Unit::Sensor(SensorUnit::DigitalGpio));
+    assert!(matches!(other_kind, GenomeFileLoadError::OwnedAreaDiffers(_)), "{other_kind}");
+    let other_group = refused(|genome, _| genome.unit_owners.get_mut(&owner_uuid(1)).unwrap().units[0].group = 3);
+    assert!(matches!(other_group, GenomeFileLoadError::OwnedAreaDiffers(_)), "{other_group}");
+    let no_unit = refused(|genome, _| {
+        genome.unit_owners.insert(owner_uuid(3), record(OWNED_UNIT, 2, &[area_id::<CSTProcessingInterconnect>(4)]));
+    });
+    assert!(matches!(no_unit, GenomeFileLoadError::OwnedAreaDiffers(_)), "{no_unit}");
+    let empty = refused(|genome, _| genome.unit_owners.get_mut(&owner_uuid(1)).unwrap().units[0].areas.clear());
+    assert!(matches!(empty, GenomeFileLoadError::OwnedUnitWithoutAreas), "{empty}");
+    let unit_twice = refused(|genome, _| {
+        let owner = genome.unit_owners.get_mut(&owner_uuid(1)).unwrap();
+        let mut again = owner.units[0].clone();
+        again.areas.clear();
+        owner.units.push(again);
+    });
+    assert!(matches!(unit_twice, GenomeFileLoadError::OwnerListedTwice), "{unit_twice}");
+
+    // The second UUID written over with the first, then with zeros
+    let file = bytes_of(owned_genome().0);
+    let content = &file[GENOME_FILE_HEADER_LENGTH..];
+    let at = content.windows(16).rposition(|window| window == [2; 16]).unwrap();
+    let written_over = |byte: u8| {
+        let mut changed = content.to_vec();
+        changed[at..at + 16].fill(byte);
+        load(&resealed(&file, &changed)).err().expect("a wrong UUID loaded")
+    };
+    assert!(matches!(written_over(1), GenomeFileLoadError::OwnerListedTwice));
+    assert!(matches!(written_over(0), GenomeFileLoadError::Decode(_)));
+}
+
+#[test]
+fn a_list_of_owners_cut_short_or_under_the_other_number_is_refused() {
+    let file = bytes_of(owned_genome().0);
+    let content = &file[GENOME_FILE_HEADER_LENGTH..];
+    let owners_start = bytes_of(made_up_lite()).len() - GENOME_FILE_HEADER_LENGTH - 2;
+    for length in owners_start..content.len() {
+        assert!(matches!(load(&resealed(&file, &content[..length])), Err(GenomeFileLoadError::Decode(_))), "cut at {length}");
+    }
+    assert!(matches!(load(&resealed(&file, &[content, &[0]].concat())), Err(GenomeFileLoadError::TrailingBytes(1))));
+    let mut renumbered = file.clone();
+    renumbered[MARKER_LENGTH] = 11;
+    assert!(matches!(load(&renumbered), Err(GenomeFileLoadError::TrailingBytes(_))));
+    let mut renumbered = STORED_FILE.to_vec();
+    renumbered[MARKER_LENGTH] = 12;
+    assert!(matches!(load(&renumbered), Err(GenomeFileLoadError::Decode(_))));
+}
+
+//endregion

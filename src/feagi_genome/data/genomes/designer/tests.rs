@@ -3092,6 +3092,8 @@ fn keeps_learned_forms_changed(genome: GenomeStorageLite<F>, connectome: bool, m
         memory_inputs: genome.memory_inputs,
         learned_mappings: genome.learned_mappings,
         modulators: genome.modulators,
+        unit_owners: genome.unit_owners,
+        owner_scope: genome.owner_scope,
     }
 }
 
@@ -4295,3 +4297,37 @@ fn forgetting_an_owner_keeps_areas_and_connections_which_another_owner_can_then_
 }
 
 //endregion
+
+#[test]
+fn owners_stay_in_the_brain_when_saved_and_do_not_come_with_an_added_block() {
+    use crate::feagi_genome::data::genomes::addition::AdditionRequest;
+    let (genome, _) = genome();
+    let mut brain = TestBrain::new(genome);
+    let areas = brain.make_unit(request(1));
+    brain.own(1, 1, 1, &areas);
+    let GenomeStorageFull { unit_owners: full, .. } = brain.read(GenomeFileKind::GenomePlus);
+    assert_eq!(full.len(), 1);
+    let file = GenomeStorageLiteOrFull::Lite(brain.designer.to_storage()).to_file_bytes().unwrap();
+    brain.stop();
+
+    let GenomeStorageLiteOrFull::Lite(saved) = GenomeStorageLiteOrFull::<F>::from_file_bytes(&file).unwrap() else { panic!("lite") };
+    let mut loaded = TestBrain::new(saved);
+    assert_eq!(loaded.designer.owner_of(&areas[0]), Some(owner(1)));
+    assert!(matches!(loaded.delete(&areas), Err(DeleteCorticalAreasError::AreaOwned(_))));
+
+    // A block with an owner, added to a brain without one
+    let (other, _) = crate::feagi_genome::data::genomes::designer::tests::genome();
+    let mut other = TestBrain::new(other);
+    let GenomeStorageLiteOrFull::Lite(block) = GenomeStorageLiteOrFull::<F>::from_file_bytes(&file).unwrap() else { panic!("lite") };
+    let request = AdditionRequest {
+        title: "Added".to_string(),
+        origin: GenomeObjectCoordinate3D::new_from_array([0, 0, 0]),
+        parent_region: *other.designer.get_root_brain_region_id(),
+        new_region: BrainRegionIDBuilder::default().into_ids().0,
+        from_this_brain: false,
+    };
+    block_on_thread(other.designer.add_block(block, &request)).unwrap();
+    assert!(other.designer.unit_owners.is_empty());
+    other.stop();
+    loaded.stop();
+}

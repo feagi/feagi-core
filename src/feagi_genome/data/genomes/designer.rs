@@ -125,7 +125,7 @@ pub(in crate::feagi_genome) use regions::{DeleteBrainRegionAndMembersError, Edit
 pub(in crate::feagi_genome) use regions::MoveReport;
 pub(in crate::feagi_genome) use resize::{voxel_dimensions, ForgettingMemoryArea, ResizeCorticalAreaError, ResizeMemories, ResizeNeeded, ResizedForMemories, MOST_AREAS_PER_RESIZE};
 pub(in crate::feagi_genome) use missing_units::NotMade;
-pub(in crate::feagi_genome) use unit_owners::{OwnerRecord, OwnerRecords};
+pub(in crate::feagi_genome) use unit_owners::{check_owner_record, OwnedUnit, OwnerLabel, OwnerRecord, OwnerRecords, WrongOwnerRecord};
 pub(in crate::feagi_genome) use units::{CreateCorticalUnitError, NewUnitPlace, UnitAreasMade};
 
 pub(in crate::feagi_genome) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {
@@ -159,6 +159,8 @@ pub(in crate::feagi_genome) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {
     areas_used_by_agents: HashMap<u32, Vec<CorticalIdentifier>>,
     /// Which connecting program owns which areas, also while it is away
     unit_owners: OwnerRecords,
+    /// Where the owners were made. Whoever loads the brain says where that is
+    owner_scope: Option<String>,
 }
 
 
@@ -218,6 +220,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             memory_inputs,
             learned_mappings,
             modulators,
+            unit_owners,
+            owner_scope,
         } = storage;
 
         let mut designer = Self {
@@ -244,7 +248,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             sent_modulation: Default::default(),
             is_engine_damaged: false,
             areas_used_by_agents: HashMap::new(),
-            unit_owners: OwnerRecords::new(),
+            unit_owners,
+            owner_scope,
         };
 
         // The connectome starts at a rate of its own, so set the genome's. If the connectome is gone
