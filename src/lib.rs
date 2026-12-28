@@ -282,7 +282,9 @@ pub mod pns {
     }
 
     pub mod connection {
-        pub use crate::feagi_agent_loop::connection::{Connection, ConnectionError};
+        #[cfg(feature = "raw-connection")]
+        pub use crate::feagi_agent_loop::connection::Connection;
+        pub use crate::feagi_agent_loop::connection::ConnectionError;
     }
 
     pub mod frames {

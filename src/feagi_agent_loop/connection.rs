@@ -165,12 +165,16 @@ impl Node {
     }
 }
 
+/// Gives motor values without asking for permission to move, and doesn't stop anything when the brain is lost. Your program
+/// has to do both. For bodies that move, use `FeagiAgent`.
+#[cfg(any(feature = "raw-connection", test))]
 pub struct Connection {
     node: Node,
     registered: Registered,
     brain_time_ms: Cell<u32>,
 }
 
+#[cfg(any(feature = "raw-connection", test))]
 impl Connection {
     fn new(node: Node, registered: Registered) -> Self {
         let brain_time_ms = Cell::new(registered.registration.time_ms);
@@ -182,6 +186,7 @@ impl Connection {
     }
 }
 
+#[cfg(any(feature = "raw-connection", test))]
 impl Connection {
     /// Connects to the network, finds a brain that accepts bodies, and registers. Waits for all of it
     pub fn open<'a>(
@@ -274,6 +279,7 @@ impl Connection {
 }
 
 /// The Zenoh session ended
+#[cfg(any(feature = "raw-connection", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Closed;
 

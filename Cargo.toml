@@ -48,6 +48,9 @@ zenoh_ws = ["zenoh"]
 zenoh_udp = ["zenoh", "zenoh/transport_udp"]
 # Shared memory between programs of one computer, on by itself where this is built in, except on Linux
 zenoh_shm = ["zenoh"]
+# `pns::connection::Connection`. Gives motor values without asking for permission to move, and doesn't stop anything when the
+# brain is lost. Your program has to do both. For bodies that move, use `FeagiAgent`. No other feature may turn this on
+raw-connection = ["zenoh"]
 # Multithreaded CPU engine (rayon)
 # The ESP32 engine's tests compare its rules and bursts with this engine's, which builds its brain by adding areas
 burst-cpu = ["std", "dep:rayon"]
