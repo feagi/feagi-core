@@ -213,6 +213,7 @@ fn build_board() -> Board {
     }
 }
 
+#[cfg(feature = "old-formats")]
 #[test]
 fn regions_members_returns_exported_ports_and_reads_port_encoding_through() {
     let board = build_board();
@@ -262,6 +263,7 @@ fn regions_members_returns_exported_ports_and_reads_port_encoding_through() {
     );
 }
 
+#[cfg(feature = "old-formats")]
 #[test]
 fn change_cortical_area_region_moves_and_refuses_added_violations() {
     let board = build_board();
@@ -313,6 +315,7 @@ fn change_cortical_area_region_moves_and_refuses_added_violations() {
     }
 }
 
+#[cfg(feature = "old-formats")]
 #[test]
 fn relocate_members_with_parent_region_id_moves_regions_and_areas() {
     let board = build_board();
@@ -363,6 +366,7 @@ fn relocate_members_with_parent_region_id_moves_regions_and_areas() {
     assert_eq!(brain.members()[inner]["parent_region_id"], json!(brain.root));
 }
 
+#[cfg(feature = "old-formats")]
 #[test]
 fn a_mapping_across_an_edge_needs_ports_and_a_move_reports_what_it_marks() {
     let board = build_board();
@@ -438,6 +442,7 @@ fn a_mapping_across_an_edge_needs_ports_and_a_move_reports_what_it_marks() {
     assert_eq!(brain.members()[outer]["designated_inputs"], json!([b]));
 }
 
+#[cfg(feature = "old-formats")]
 #[test]
 fn a_region_is_made_with_its_ports_or_not_at_all() {
     let board = build_board();
@@ -527,6 +532,7 @@ fn a_region_is_made_with_its_ports_or_not_at_all() {
     assert!(has(&brain.members()[&board.outer]["areas"], c));
 }
 
+#[cfg(feature = "old-formats")]
 #[test]
 fn memory_inputs_learned_mappings_and_clones_are_refused_by_the_board_rule() {
     let board = build_board();
@@ -574,6 +580,7 @@ fn build_encoding_brain() -> (Brain, String, String, String) {
     (brain, circuit, sensor, port)
 }
 
+#[cfg(feature = "old-formats")]
 #[test]
 fn region_reads_return_port_encoding_set_clear_and_validation() {
     let (brain, circuit, sensor, port) = build_encoding_brain();
@@ -609,6 +616,7 @@ fn region_reads_return_port_encoding_set_clear_and_validation() {
     assert_eq!(encoding(), derived);
 }
 
+#[cfg(feature = "old-formats")]
 #[test]
 fn invalid_port_encoding_requests_are_refused_and_change_nothing() {
     let (brain, circuit, sensor, port) = build_encoding_brain();
@@ -717,6 +725,7 @@ impl Brain {
     }
 }
 
+#[cfg(feature = "old-formats")]
 #[test]
 fn a_cloned_region_waits_and_is_placed_with_its_ports_and_signal_types() {
     let brain = Brain::start();
@@ -776,6 +785,7 @@ fn a_cloned_region_waits_and_is_placed_with_its_ports_and_signal_types() {
     }
 }
 
+#[cfg(feature = "old-formats")]
 #[test]
 fn a_waiting_block_is_cancelled_and_what_cannot_be_cloned_is_refused() {
     let brain = Brain::start();
@@ -796,6 +806,7 @@ fn a_waiting_block_is_cancelled_and_what_cannot_be_cloned_is_refused() {
     assert_eq!(brain.history(), ["pending", "cancelled"]);
 }
 
+#[cfg(feature = "old-formats")]
 #[test]
 fn one_block_waits_at_a_time_until_its_own_id_or_a_new_brain() {
     let brain = Brain::start();
@@ -820,6 +831,7 @@ fn one_block_waits_at_a_time_until_its_own_id_or_a_new_brain() {
     assert_eq!(brain.history(), ["pending"]);
 }
 
+#[cfg(feature = "old-formats")]
 #[test]
 fn a_block_that_cannot_be_placed_stops_waiting_and_changes_nothing() {
     let brain = Brain::start();

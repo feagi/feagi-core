@@ -123,6 +123,7 @@ fn connection_info(address: SocketAddr) -> Value {
     without_addresses(body)
 }
 
+#[cfg(feature = "old-formats")]
 #[test]
 fn connection_info_says_the_addresses_the_program_gave() {
     let at = |host: &str, port| Some(AdvertisedAddress { host: host.to_string(), port });
@@ -143,6 +144,7 @@ fn connection_info_says_the_addresses_the_program_gave() {
     );
 }
 
+#[cfg(feature = "old-formats")]
 #[test]
 fn connection_info_names_no_address_it_was_not_given() {
     let (_brain, address) = start_server();

@@ -69,6 +69,9 @@ CRATE_ORDER=(
 
 WORKSPACE_ROOT="${WORKSPACE_ROOT:-$(pwd)}"
 
+# The check build of package and publish compiles these too, so that a file missing from the package shows
+CHECK_FEATURES="runtime_feagi_design_server,old-formats"
+
 # Resolve crate version (workspace or explicit) for unified versioning
 get_crate_version() {
     local crate_path="$1"
@@ -217,7 +220,7 @@ validate_all_packages() {
             cd "$crate_path"
         fi
         set +e
-        pkg_output="$(cargo package --allow-dirty --quiet 2>&1)"
+        pkg_output="$(cargo package --allow-dirty --quiet --features "$CHECK_FEATURES" 2>&1)"
         pkg_rc=$?
         set -e
         cd "$WORKSPACE_ROOT" 2>/dev/null || cd - > /dev/null
@@ -274,7 +277,7 @@ publish_crate() {
     echo "   📦 Packaging..."
     # CI modifies Cargo.toml versions right before publishing, which makes the
     # working directory "dirty" by design. Packaging must allow this.
-    if ! cargo package --allow-dirty --quiet 2>&1; then
+    if ! cargo package --allow-dirty --quiet --features "$CHECK_FEATURES" 2>&1; then
         echo -e "   ${RED}❌ Failed to package $crate_name${NC}"
         cd "$WORKSPACE_ROOT" 2>/dev/null || cd - > /dev/null
         return 1
@@ -283,12 +286,12 @@ publish_crate() {
     # Publish
     if [ "$DRY_RUN" = "true" ]; then
         echo -e "   ${CYAN}🧪 Dry run: cargo publish --dry-run${NC}"
-        cargo publish --dry-run --allow-dirty
+        cargo publish --dry-run --allow-dirty --features "$CHECK_FEATURES"
     else
         echo "   🚀 Publishing to crates.io..."
         # With set -e, we must temporarily disable exit-on-error to capture output.
         set +e
-        publish_output="$(cargo publish --allow-dirty --token "$CARGO_TOKEN" 2>&1)"
+        publish_output="$(cargo publish --allow-dirty --token "$CARGO_TOKEN" --features "$CHECK_FEATURES" 2>&1)"
         publish_status=$?
         set -e
 

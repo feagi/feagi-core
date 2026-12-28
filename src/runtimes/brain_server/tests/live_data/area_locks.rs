@@ -91,6 +91,7 @@ impl Brain {
     }
 }
 
+#[cfg(feature = "old-formats")]
 #[test]
 fn areas_are_free_once_their_agent_stopped() {
     let brain = Brain::start();
@@ -106,6 +107,7 @@ fn areas_are_free_once_their_agent_stopped() {
 }
 
 /// As when the program of the agent crashes, or its computer is switched off
+#[cfg(feature = "old-formats")]
 #[test]
 fn areas_are_free_once_the_link_of_their_agent_broke() {
     let brain = Brain::start();
@@ -132,6 +134,7 @@ fn areas_are_free_once_the_link_of_their_agent_broke() {
     brain.stop();
 }
 
+#[cfg(feature = "old-formats")]
 #[test]
 fn an_area_stays_locked_until_the_last_agent_left() {
     let brain = Brain::start();
@@ -150,6 +153,7 @@ fn an_area_stays_locked_until_the_last_agent_left() {
     brain.stop();
 }
 
+#[cfg(feature = "old-formats")]
 #[test]
 fn a_replaced_agent_only_leaves_what_the_new_one_does_not_use() {
     let brain = Brain::start();
@@ -213,6 +217,7 @@ fn an_agent_too_many_locks_nothing() {
     brain.stop();
 }
 
+#[cfg(feature = "old-formats")]
 #[test]
 fn a_stimulated_area_is_locked_until_the_agent_left() {
     let brain = Brain::start();
@@ -235,6 +240,7 @@ fn sensor_in_use(unit: u8) -> RegistrationRefusal {
     }
 }
 
+#[cfg(feature = "old-formats")]
 #[test]
 fn a_second_program_for_a_sensor_is_refused_and_harms_nothing() {
     let brain = Brain::start();

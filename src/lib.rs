@@ -71,7 +71,9 @@ use crate::basis::create_wrapped_quantized_signed_integer;
 #[allow(unused_imports)]
 use crate::basis::create_wrapped_quantized_unsigned_integer;
 use crate::basis::feagi_message;
+#[allow(unused_imports)]
 use crate::basis::neurons;
+#[allow(unused_imports)]
 use crate::basis::quantization;
 pub mod parallelism {
     #[cfg(feature = "std")]

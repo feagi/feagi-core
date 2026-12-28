@@ -66,6 +66,7 @@ fn start_server() -> (DesignerBrainServerWorker, SocketAddr, String) {
     (brain, address, region)
 }
 
+#[cfg(feature = "old-formats")]
 #[test]
 fn bodies_in_the_old_forms_are_taken() {
     let (_brain, address, _) = start_server();
