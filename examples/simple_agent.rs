@@ -67,18 +67,32 @@ fn main() -> Result<(), ExampleError> {
     });
 
     let mut step = 0u32;
+    let mut said_not_connected = false;
     // The simulated servo is where it was last told to go, so that it isn't taken for a stuck one
     let mut position = 0.5;
     loop {
         let mut to_print = None;
+        let mut just_lost = false;
         match agent.next_event(Duration::from_millis(20)) {
             AgentEvent::Nothing => {}
-            AgentEvent::Connected => println!("Connected. Press Enter to let the brain move the servo"),
-            AgentEvent::NotConnected(error) => println!("Not connected: {error}"),
+            AgentEvent::Connected => {
+                said_not_connected = false;
+                println!("Connected. Press Enter to let the brain move the servo");
+            }
+            // Said at every attempt, so it is printed for the first one only
+            AgentEvent::NotConnected(error) => {
+                if !said_not_connected {
+                    said_not_connected = true;
+                    println!("Not connected: {error}");
+                }
+            }
             AgentEvent::Paused => println!("The brain is paused"),
             // `SafeStop::LeftToController`: the library only reports this. The controller of a real robot has to bring it to a
             // safe state here
-            AgentEvent::Lost(_) => println!("The connection to the brain is lost"),
+            AgentEvent::Lost(_) => {
+                just_lost = true;
+                println!("The connection to the brain is lost");
+            }
             // Once per burst, so this is the pace of the brain
             AgentEvent::Burst(report) => {
                 if let Some((frame, error)) = report.refused {
@@ -102,6 +116,9 @@ fn main() -> Result<(), ExampleError> {
         // position was given and the brain then commanded it. A target is then approached step by step
         let servo = agent.read_servo(SERVO, 0);
         position = servo.unwrap_or(position);
+        if just_lost {
+            println!("No brain: servo {servo:.2?}");
+        }
         if let Some((burst, distance)) = to_print {
             println!("Burst {burst}: distance {distance:.2}, servo {servo:.2?}");
         }

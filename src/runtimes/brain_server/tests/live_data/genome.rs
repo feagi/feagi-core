@@ -1,6 +1,8 @@
 //! A brain of one proximity sensor and one servo, for the live tests. The example `sensor_to_motor_brain` loads it from a file:
 //! `cargo test -p feagi-core --features runtime_feagi_design_server,old-formats --lib write_the_example_genome -- --ignored` writes that file again
 
+use super::{allowed_burst, free_address, id, network, next_burst, start_brain_with_genome, stop_brain, FeagiAgent, SafeStop, LIMIT};
+use std::time::Instant;
 use crate::basis::collections::spatial::writer::SpatialIndexerWriterIncrementing;
 use crate::basis::neurons::DimensionalCorticalAreaDimensions;
 use crate::basis::target_frequency::TargetFrequency;
@@ -132,7 +134,7 @@ fn builder_with_ids(
 
 /// The file of the example, at its burst rate
 fn example_genome_file() -> Vec<u8> {
-    let (builder, _) = builder_with_ids(30.0, &[proximity(), count_motor()], &[(0, 1)], true);
+    let (builder, _) = builder_with_ids(30.0, &[proximity(), servo()], &[(0, 1)], true);
     GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite())
         .to_file_bytes()
         .unwrap()
@@ -147,6 +149,31 @@ fn the_saved_example_genome_is_what_the_builder_makes() {
         super::super::brain_by_area_names(&saved),
         super::super::brain_by_area_names(&example_genome_file())
     );
+}
+
+/// The saved brain serves what `simple_agent` asks for, and takes the servo to the distance. It makes no missing area
+#[test]
+fn the_example_brain_moves_the_servo_to_the_distance() {
+    let genome = GenomeStorageLiteOrFull::from_file_bytes(&std::fs::read(EXAMPLE_GENOME).unwrap()).unwrap();
+    let address = free_address();
+    let brain = start_brain_with_genome(address, free_address(), genome);
+    let mut agent = FeagiAgent::new(network(address), id("example"), &[proximity(), servo()], SafeStop::LeftToController).unwrap();
+    allowed_burst(&mut agent);
+    let mut position = 0.5;
+    for distance in [0.2f32, 0.8] {
+        let start = Instant::now();
+        while (position - distance).abs() > 0.02 {
+            assert!(start.elapsed() < LIMIT, "the servo is at {position} and not at {distance}");
+            agent.report_position(1, 0, position).expect("a position of the servo");
+            agent.set_sensor(0, 0, 0, &[distance]).expect("a value of the sensor");
+            agent.send();
+            next_burst(&mut agent);
+            position = agent.read_servo(1, 0).unwrap_or(position);
+        }
+        println!("distance {distance}: servo {position}");
+    }
+    agent.disconnect();
+    stop_brain(brain);
 }
 
 #[test]
