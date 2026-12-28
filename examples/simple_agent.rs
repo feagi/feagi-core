@@ -87,6 +87,7 @@ fn run() -> Result<(), ExampleError> {
     let mut position = 0.5;
     // Ctrl+C or a crash ends the program at once and runs nothing more. This servo is only a number, but a real
     // one keeps its last command, so its controller has to stop it then too
+    let mut could_move = false;
     loop {
         let mut to_print = None;
         let mut just_lost = false;
@@ -103,12 +104,12 @@ fn run() -> Result<(), ExampleError> {
                     println!("Not connected: {error}");
                 }
             }
-            AgentEvent::Paused => println!("The brain is paused"),
+            AgentEvent::Paused => println!("The brain is paused."),
             // `SafeStop::LeftToController`: the library only reports this. The controller of a real body has to bring it to a
             // safe state here
-            AgentEvent::Lost(reason) => {
+            AgentEvent::Lost(_) => {
                 just_lost = true;
-                println!("Lost the brain: {reason:?}. No new commands come, the controller has to act");
+                println!("The brain can't be heard any more.");
             }
             // Once per burst, so this is the pace of the brain
             AgentEvent::Burst(report) => {
@@ -140,6 +141,12 @@ fn run() -> Result<(), ExampleError> {
         if allowed.try_iter().count() > 0 && !agent.allow_motion() {
             println!("The brain isn't ready yet. Press Enter again in a moment.");
         }
+        // Also when the stop timer runs out before any event says why
+        let may_move = agent.may_move();
+        if could_move && !may_move {
+            println!("The brain can't move the servo now. Press Enter to allow it again.");
+        }
+        could_move = may_move;
         // Read on every pass: a limited servo read fewer than 20 times a second moves slower. None until the brain commands
         // the servo, and while motion isn't allowed or the brain is gone. A target is then approached step by step
         let servo = agent.read_servo(SERVO, 0).filter(|_| agent.is_connected());
