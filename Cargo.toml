@@ -24,6 +24,8 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 documentation.workspace = true
+keywords = ["neural-network", "spiking", "neuroscience", "robotics", "embedded"]
+categories = ["science::neuroscience", "science::robotics", "simulation", "no-std"]
 
 # docs.rs shows the server besides the basics. Not the ESP32 engine: Rust 1.99 and 1.100 crash while making its pages
 [package.metadata.docs.rs]

@@ -5,7 +5,7 @@ pub extern crate feagi_basis_proc_common;
 
 
 
-// TODO nuke this shit
+// TODO remove this
 /// Dependencies reached by generated code, so crates using the macros do not need them directly
 #[doc(hidden)]
 pub mod __private {
@@ -16,7 +16,7 @@ pub mod __private {
     pub use rand;
 }
 
-// TODO nuke this shit
+// TODO remove this
 /// Used by generated code. Emits the first block when this crate is built with its `alloc`
 /// feature, otherwise the block after `else`
 #[doc(hidden)]
