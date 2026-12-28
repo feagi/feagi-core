@@ -431,6 +431,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// For whoever `locks` says is asking. Without `forget_now` the memories are left to the caller, who has to have them
     /// forgotten before the brain bursts again
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn resize_cortical_area_edit(
         &mut self,
         id: &CorticalIdentifier,

@@ -97,6 +97,7 @@ struct Progress {
 
 impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// Makes the areas of the agent exactly those it asks for. Without a difference nothing is paused or changed
+    #[allow(clippy::result_large_err)]
     pub(in crate::feagi_genome) async fn apply_registration(&mut self, asked: &Registration<'_>) -> Result<AppliedRegistration, RegistrationFailed<FIQ>> {
         let plan = self.plan_registration(asked).await?;
         if asked.units.is_empty() {

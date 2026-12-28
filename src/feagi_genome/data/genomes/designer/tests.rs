@@ -4900,6 +4900,7 @@ type Applied = Result<AppliedRegistration, RegistrationFailed<F>>;
 
 impl TestBrain {
     /// The registration of owner 1
+    #[allow(clippy::result_large_err)]
     fn apply(&mut self, units: &[CorticalUnitSpawnRequest]) -> Applied {
         block_on_thread(self.designer.apply_registration(&Registration {
             owner: owner(1),
@@ -4944,7 +4945,7 @@ fn brain_with(requests: &[CorticalUnitSpawnRequest]) -> (TestBrain, Ids, Vec<Vec
 
 #[test]
 fn a_larger_picture_keeps_the_area_and_its_wiring_as_a_resize_by_hand_does() {
-    let (mut applied, ids, areas) = brain_with(&[vision(8)]);
+    let (applied, ids, areas) = brain_with(&[vision(8)]);
     let mut by_hand = applied.loaded_again();
     let loaded = applied.loaded_again();
     applied.stop();
@@ -4975,7 +4976,7 @@ fn every_change_pauses_and_resumes_once_and_none_without_a_difference() {
     let mut brain = OwnedEngine::new(genome);
     let holds = |brain: &OwnedEngine| brain.holds.try_iter().collect::<Vec<_>>();
     holds(&brain);
-    let mut apply = |brain: &mut OwnedEngine, units: &[CorticalUnitSpawnRequest]| {
+    let apply = |brain: &mut OwnedEngine, units: &[CorticalUnitSpawnRequest]| {
         let version = brain.designer.structure_version();
         let asked = Registration { owner: owner(1), label: owner_label("camera"), units, stimulated: &[], unit_names: &[], ending: &[] };
         let done = block_on_thread(brain.designer.apply_registration(&asked)).unwrap();

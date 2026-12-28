@@ -69,6 +69,7 @@ pub(crate) fn create_old_calls_to(
     ((edit_requester, mapping_requester, rule_requester, change_requester, plate_requester), work)
 }
 
+#[allow(clippy::type_complexity)]
 pub(crate) fn old_call_configurables() -> (
     &'static <OldAreaEditRequestCategory as FeagiRequestCategory>::Configurables,
     &'static <CorticalMappingRequestCategory as FeagiRequestCategory>::Configurables,
