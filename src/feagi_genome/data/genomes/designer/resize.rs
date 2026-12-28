@@ -347,7 +347,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// The memory areas whose memories can't stay once these areas have other neurons: those that watch one of them, and those that watch
     /// one of those, as the memories they saw are gone
-    fn memory_areas_forgetting(&self, resized: &[CorticalIdentifier]) -> Vec<CorticalIdentifier> {
+    pub(super) fn memory_areas_forgetting(&self, resized: &[CorticalIdentifier]) -> Vec<CorticalIdentifier> {
         self.with_watching(self.in_connectome_order(resized.iter().flat_map(|area| self.watching(*area)).collect()))
     }
 
@@ -422,13 +422,15 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         memories: ResizeMemories,
     ) -> Result<ResizedForMemories, ResizeCorticalAreaError<FIQ>> {
         let result = self
-            .resize_cortical_area_edit(id, dimensions, channels, neurons_per_voxel, properties, memories)
+            .resize_cortical_area_edit(id, dimensions, channels, neurons_per_voxel, properties, memories, Locks::BY_HAND, true)
             .await;
         self.refresh_ports();
         result
     }
 
-    async fn resize_cortical_area_edit(
+    /// For whoever `locks` says is asking. Without `forget_now` the memories are left to the caller, who has to have them
+    /// forgotten before the brain bursts again
+    pub(super) async fn resize_cortical_area_edit(
         &mut self,
         id: &CorticalIdentifier,
         dimensions: [u32; 3],
@@ -436,9 +438,11 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         neurons_per_voxel: Option<u32>,
         properties: Option<NMEnum<NMCorticalPropertiesTag>>,
         memories: ResizeMemories,
+        locks: Locks<'_>,
+        forget_now: bool,
     ) -> Result<ResizedForMemories, ResizeCorticalAreaError<FIQ>> {
         use ResizeCorticalAreaError as Error;
-        let new_unit_area = match self.check_resize(id, dimensions, channels, neurons_per_voxel, memories)? {
+        let new_unit_area = match self.check_resize_by(id, dimensions, channels, neurons_per_voxel, memories, locks)? {
             ResizeNeeded::Nothing => return Ok(ResizedForMemories::default()),
             ResizeNeeded::ChannelsOnly(unit_area) => {
                 if let Some((area, _)) = self.cortical_areas.get_mut(id) {
@@ -458,7 +462,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
         let edit_paused = self.edit_will_pause();
         self.hold_connectome().await?;
-        let result = self.resize_paused(&resize, room, &mut attached).await;
+        let result = self.resize_paused(&resize, room, &mut attached, forget_now).await;
         let resumed = self.resume_after_edit(edit_paused).await;
         let forgotten = result?;
         resumed?;
@@ -475,6 +479,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         resize: &Resize<FIQ>,
         room: ConnectomeReshapeStepCheckRoom<FIQ>,
         attached: &mut Attached<FIQ>,
+        forget_now: bool,
     ) -> Result<Vec<(CorticalIdentifier, u32)>, ResizeCorticalAreaError<FIQ>> {
         // The settings first, as they say how long the spike trains are, which the room question counts
         if let Some((new, _)) = &resize.properties {
@@ -494,7 +499,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             return Err(error.into());
         }
 
-        let result = self.swap_neurons(resize, attached).await;
+        let result = self.swap_neurons(resize, attached, forget_now).await;
         // Also after going back, as the modulators were left out
         let restored = if has_modulators { self.restore_modulators().await } else { Ok(()) };
         let forgotten = result?;
@@ -503,7 +508,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// Takes off, resizes and adds again. If the connectome refuses a new size or an add, goes back to the old size
-    async fn swap_neurons(&mut self, resize: &Resize<FIQ>, attached: &mut Attached<FIQ>) -> Result<Vec<(CorticalIdentifier, u32)>, ResizeCorticalAreaError<FIQ>> {
+    async fn swap_neurons(&mut self, resize: &Resize<FIQ>, attached: &mut Attached<FIQ>, forget_now: bool) -> Result<Vec<(CorticalIdentifier, u32)>, ResizeCorticalAreaError<FIQ>> {
         let bundles = attached.entries.iter().map(|entry| entry.bundle).collect();
         let learned: Vec<_> = attached.learned.iter().map(|(pair, _)| *pair).collect();
         let mut has_changed = false;
@@ -547,6 +552,9 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         }
         self.note_bundles(attached);
 
+        if !forget_now {
+            return Ok(Vec::new());
+        }
         // Last, as nothing brings memories back
         match self.forget_memories_of(&self.memory_areas_forgetting(&resize.areas)).await {
             Ok(forgotten) => Ok(forgotten),

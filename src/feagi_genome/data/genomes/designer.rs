@@ -103,6 +103,8 @@ mod tests;
 mod units;
 // Its callers come with the registration
 #[cfg_attr(not(test), allow(dead_code))]
+mod registration_apply;
+#[cfg_attr(not(test), allow(dead_code))]
 mod registration_plan;
 pub(in crate::feagi_genome) mod connectable;
 #[cfg_attr(not(test), allow(dead_code))]

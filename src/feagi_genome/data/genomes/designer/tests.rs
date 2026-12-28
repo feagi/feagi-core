@@ -108,6 +108,8 @@ enum Fate {
     /// Refuses the second area that is added, and then the removal of the first
     RefuseSecondAreaAndRemoval,
     RefuseSecondArea,
+    /// Refuses a step that resizes an area as if the memory limit was reached, once this many have gone through
+    RefuseResizeAfter(u8),
 }
 
 struct CountingEngineParameters {
@@ -257,6 +259,13 @@ impl BurstEngine<F, ()> for CountingEngine {
                     }));
                 }
                 self.pending_fate = Some(Fate::RefuseAreaAddAfter(left - 1));
+            }
+            (Some(Fate::RefuseResizeAfter(left)), ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::CorticalAreaResize(_))) => {
+                if left == 0 {
+                    self.pending_fate = None;
+                    return Err(EditError::ConnectomeReshapingError(ConnectomeReshapeError::WouldExceedMemory { needed_bytes: 2, most_bytes: 1 }));
+                }
+                self.pending_fate = Some(Fate::RefuseResizeAfter(left - 1));
             }
             (Some(Fate::RefuseModulators), ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::ModulationReplace(_))) => {
                 self.pending_fate = None;
@@ -1549,6 +1558,8 @@ struct OwnedEngine {
     designer: GenomeDesigner<F>,
     engine: std::thread::JoinHandle<FiringEngine>,
     frames: AllocVisualizationReceiver<F>,
+    /// True for every pause and false for every resume that reaches the connectome
+    holds: std::sync::mpsc::Receiver<bool>,
 }
 
 impl OwnedEngine {
@@ -1561,13 +1572,20 @@ impl OwnedEngine {
         ))
         .unwrap();
         let (requester, responder) = FeagiRequestResponseChannelsAllocBackend::create_channels(1);
+        let (held, holds) = channel();
         let engine = std::thread::spawn(move || {
             while block_on_thread(responder.async_process_next(async |request| match request {
                 NeuralProcessingUnitRequest::Nothing => NeuralProcessingUnitResultant::Nothing,
                 NeuralProcessingUnitRequest::BurstRate(_) => NeuralProcessingUnitResultant::BurstRate,
                 NeuralProcessingUnitRequest::VisualizationRate(_) => NeuralProcessingUnitResultant::VisualizationRate,
-                NeuralProcessingUnitRequest::Pause => NeuralProcessingUnitResultant::Paused,
-                NeuralProcessingUnitRequest::Resume => NeuralProcessingUnitResultant::Resumed,
+                NeuralProcessingUnitRequest::Pause => {
+                    let _ = held.send(true);
+                    NeuralProcessingUnitResultant::Paused
+                }
+                NeuralProcessingUnitRequest::Resume => {
+                    let _ = held.send(false);
+                    NeuralProcessingUnitResultant::Resumed
+                }
                 NeuralProcessingUnitRequest::ConnectomeEdit(index, edit) => {
                     let result = engine.run_connectome_edit(edit).await;
                     NeuralProcessingUnitResultant::ConnectomeEdit(index, result)
@@ -1579,12 +1597,12 @@ impl OwnedEngine {
         });
         let mut designer = block_on_thread(GenomeDesigner::new_from_lite_or_full(GenomeStorageLiteOrFull::Lite(genome), requester)).unwrap();
         block_on_thread(designer.resume_connectome()).unwrap();
-        Self { designer, engine, frames }
+        Self { designer, engine, frames, holds }
     }
 
     /// Runs `bursts` bursts, and gives every fire as the burst, the name of the area and the number of the neuron
     fn fires(self, bursts: usize) -> BTreeSet<(usize, String, usize)> {
-        let Self { designer, engine, frames } = self;
+        let Self { designer, engine, frames, holds: _ } = self;
         // The areas, with where their bits start and how many neurons they have
         let mut areas: Vec<(String, usize, usize)> = Vec::new();
         for (area, context) in designer.cortical_areas.values() {
@@ -2791,7 +2809,7 @@ fn many_inputs_genome() -> Vec<u8> {
 fn order_and_charges(file: &[u8]) -> (Vec<(CorticalMappingVoxelToVoxelIdentifier, MappingEntryID)>, Vec<Vec<u32>>) {
     // Every load makes its hash maps anew, which gives them another order
     let GenomeStorageLiteOrFull::Lite(genome) = GenomeStorageLiteOrFull::<F>::from_file_bytes(file).unwrap() else { panic!("not a lite genome") };
-    let OwnedEngine { designer, engine, frames: _frames } = OwnedEngine::new(genome);
+    let OwnedEngine { designer, engine, frames: _frames, holds: _ } = OwnedEngine::new(genome);
     let mut entries: Vec<(usize, CorticalMappingVoxelToVoxelIdentifier, MappingEntryID)> = Vec::new();
     for (mapping_id, (_, context)) in &designer.mappings_voxel_to_voxel {
         for (entry_id, bundle) in &context.axon_bundle_indexes {
@@ -4362,6 +4380,7 @@ impl TestBrain {
             label: owner_label("camera"),
             units,
             stimulated,
+            unit_names: &[],
             ending: &[1],
         }));
         assert_eq!(self.saved(), before);
@@ -4592,6 +4611,7 @@ fn a_resize_that_is_locked_or_cannot_be_built_is_refused() {
         label: owner_label("camera"),
         units: &[vision(128)],
         stimulated: &[],
+        unit_names: &[],
         ending: &[],
     }));
     assert!(matches!(plan, Err(RegistrationRefused::Resize { error: ResizeCorticalAreaError::RuleCannotSpawnMapper, .. })), "{plan:?}");
@@ -4697,6 +4717,7 @@ fn an_area_that_is_there_and_cannot_be_connected_is_refused_before_anything_chan
         label: owner_label("camera"),
         units: &[request(0), vision(64)],
         stimulated: &[],
+        unit_names: &[],
         ending: &[],
     }));
     assert!(matches!(plan, Err(RegistrationRefused::NotSupportedYet { unit: 1, area: 0 })), "{plan:?}");
@@ -4756,6 +4777,12 @@ fn room_of_wired(before: &[CorticalUnitSpawnRequest], asked: &[CorticalUnitSpawn
     let before_bytes = brain.saved();
     assert!(matches!(brain.plan(asked), Err(RegistrationRefused::Room(_))));
     assert_eq!(brain.saved(), before_bytes);
+    brain.stop();
+
+    let mut brain = load(enough).unwrap();
+    let applied = brain.apply(asked);
+    assert!(applied.is_ok(), "{applied:?}");
+    brain.check_counts();
     brain.stop();
 
     // With exactly that room every step passes, done by hand in the order of the apply: make, resize, delete
@@ -4833,3 +4860,256 @@ fn a_large_unit_swapped_for_another_needs_room_for_both_on_the_way() {
 
 //endregion
 
+//region Applying a registration
+
+use super::registration_apply::{AppliedRegistration, FailedStep, RegistrationFailed};
+
+type Applied = Result<AppliedRegistration, RegistrationFailed<F>>;
+
+impl TestBrain {
+    /// The registration of owner 1
+    fn apply(&mut self, units: &[CorticalUnitSpawnRequest]) -> Applied {
+        block_on_thread(self.designer.apply_registration(&Registration {
+            owner: owner(1),
+            label: owner_label("camera"),
+            units,
+            stimulated: &[],
+            unit_names: &[],
+            ending: &[],
+        }))
+    }
+
+    /// The brain loaded from what this one would be saved as
+    fn loaded_again(&self) -> TestBrain {
+        let GenomeStorageLiteOrFull::Lite(genome) = GenomeStorageLiteOrFull::<F>::from_file_bytes(&self.saved()).unwrap() else {
+            unreachable!()
+        };
+        TestBrain::new(genome)
+    }
+
+    fn check_loads_the_same(&mut self) {
+        let mut loaded = self.loaded_again();
+        assert_eq!(loaded.saved(), self.saved());
+        assert_eq!(loaded.engine_counts(), self.engine_counts());
+        loaded.stop();
+    }
+
+    fn record_of(&self, number: u8) -> Vec<(Unit, u16, u16, Vec<CorticalIdentifier>)> {
+        let units = self.designer.unit_owners.get(&owner(number)).into_iter().flat_map(|record| &record.units);
+        units.map(|unit| (unit.kind, unit.asked_group, unit.group, unit.areas.to_vec())).collect()
+    }
+}
+
+/// A brain in which owner 1 has these units, with a connection from A into each of their areas
+fn brain_with(requests: &[CorticalUnitSpawnRequest]) -> (TestBrain, Ids, Vec<Vec<CorticalIdentifier>>) {
+    let (mut brain, ids) = brain_and_ids();
+    let areas = brain.register(1, requests);
+    for area in areas.iter().flatten() {
+        brain.replace(ids.a, *area, &[rule(1.0)]).unwrap();
+    }
+    (brain, ids, areas)
+}
+
+#[test]
+fn a_larger_picture_keeps_the_area_and_its_wiring_as_a_resize_by_hand_does() {
+    let (mut applied, ids, areas) = brain_with(&[vision(8)]);
+    let mut by_hand = applied.loaded_again();
+    let loaded = applied.loaded_again();
+    applied.stop();
+    let mut applied = loaded;
+    by_hand.designer.forget_unit_owner(&owner(1));
+    block_on_thread(by_hand.designer.resize_cortical_area(&areas[0][0], [16, 16, 3], None, None, None, ResizeMemories::Forget)).unwrap();
+    by_hand.record(1, vision(16).unit(), 0, 0, &areas[0]);
+    by_hand.designer.unit_owners.get_mut(&owner(1)).unwrap().label = owner_label("camera");
+
+    let done = applied.apply(&[vision(16)]).unwrap();
+    assert_eq!(done.resized, areas[0]);
+    assert!(done.made.is_empty() && done.deleted.is_empty() && done.taken_over.is_empty());
+    assert_eq!(done.units.len(), 1);
+    assert_eq!((done.units[0].action, done.units[0].group), (UnitAction::Resized, 0));
+    assert!(applied.designer.cortical_areas[&areas[0][0]].1.incoming_mappings.contains(&ids.a));
+    assert_eq!(applied.engine_shape(), by_hand.engine_shape());
+    assert_eq!(applied.saved(), by_hand.saved());
+    applied.check_counts();
+    applied.check_visualization();
+    applied.check_loads_the_same();
+    applied.stop();
+    by_hand.stop();
+}
+
+#[test]
+fn every_change_pauses_and_resumes_once_and_none_without_a_difference() {
+    let (genome, _) = genome();
+    let mut brain = OwnedEngine::new(genome);
+    let holds = |brain: &OwnedEngine| brain.holds.try_iter().collect::<Vec<_>>();
+    holds(&brain);
+    let mut apply = |brain: &mut OwnedEngine, units: &[CorticalUnitSpawnRequest]| {
+        let version = brain.designer.structure_version();
+        let asked = Registration { owner: owner(1), label: owner_label("camera"), units, stimulated: &[], unit_names: &[], ending: &[] };
+        let done = block_on_thread(brain.designer.apply_registration(&asked)).unwrap();
+        (done, brain.designer.structure_version() != version)
+    };
+    // Made, resized and made, deleted, all at once
+    for units in [vec![vision(8)], vec![vision(16), request(0)], vec![vision(16)], vec![vision(8), midi()]] {
+        let (_, has_changed) = apply(&mut brain, &units);
+        assert!(has_changed);
+        assert_eq!(holds(&brain), [true, false], "{units:?}");
+        let (done, has_changed) = apply(&mut brain, &units);
+        assert!(!has_changed && holds(&brain).is_empty(), "{units:?}");
+        assert!(done.made.is_empty() && done.resized.is_empty() && done.deleted.is_empty() && done.forgotten.is_empty());
+        assert!(done.units.iter().all(|unit| unit.action == UnitAction::Kept));
+    }
+}
+
+#[test]
+fn a_second_identical_registration_changes_nothing_and_each_change_loads_as_it_is() {
+    let (mut brain, _) = brain_and_ids();
+    for units in [vec![vision(8), request(0)], vec![vision(16), request(0)], vec![request(1), midi()], vec![vision(8)]] {
+        brain.apply(&units).unwrap();
+        brain.check_loads_the_same();
+        let before = brain.saved();
+        brain.steps_sent();
+        brain.apply(&units).unwrap();
+        assert_eq!(brain.saved(), before);
+        assert_eq!(brain.steps_sent(), 0);
+    }
+    brain.stop();
+}
+
+#[test]
+fn a_taken_unit_is_the_agents_and_gets_the_number_of_channels() {
+    let (mut brain, ids) = brain_and_ids();
+    let grid = CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::MiscInput)).with_channels(NonZeroU16::new(2).unwrap());
+    let areas = brain.make_unit(grid);
+    brain.replace(ids.a, areas[0], &[rule(1.0)]).unwrap();
+    let (container, _) = brain.designer.cortical_areas.get_mut(&areas[0]).unwrap();
+    let there = container.unit_area.unwrap();
+    container.unit_area = Some(UnitArea::new(there.role(), there.area(), there.group(), None, there.coding()).unwrap());
+    let done = brain.apply(&[grid]).unwrap();
+    assert_eq!(done.taken_over, areas);
+    assert_eq!(brain.designer.cortical_areas[&areas[0]].0.unit_area.unwrap().channels(), NonZeroU16::new(2));
+    assert_eq!(brain.record_of(1), [(grid.unit(), 0, 0, areas)]);
+    brain.check_loads_the_same();
+    brain.stop();
+}
+
+#[test]
+fn a_memory_on_the_first_of_two_resizes_is_kept_when_the_second_is_refused() {
+    let touch = |side: u32| CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::MiscInput)).with_channel_size(0, [side, side, 1]).unwrap();
+    for is_refused in [true, false] {
+        let (mut brain, ids, areas) = brain_with(&[vision(8), touch(4)]);
+        brain.create_memory_input(areas[0][0], ids.memory).unwrap();
+        if is_refused {
+            brain.fates.send(Fate::RefuseResizeAfter(1)).unwrap();
+            brain.let_the_loop_send_its_own_edit();
+        }
+        let done = brain.apply(&[vision(16), touch(8)]);
+        match done {
+            Err(RegistrationFailed::ChangedInPart { done, .. }) if is_refused => {
+                assert_eq!(done.resized, areas[0]);
+                assert!(done.forgotten.is_empty());
+                assert!(brain.designer.is_engine_damaged());
+                assert!(matches!(brain.designer.state, DesignerGenomeState::Paused));
+            }
+            Ok(done) if !is_refused => assert_eq!(done.forgotten.iter().map(|(memory, _)| *memory).collect::<Vec<_>>(), [ids.memory]),
+            other => panic!("{other:?}"),
+        }
+        brain.stop();
+    }
+}
+
+/// Plants a failure at every step in turn, and looks at what is left
+#[test]
+fn a_failure_at_any_step_leaves_the_right_record_and_genome_and_engine_alike() {
+    let before = [vision(8), request(0)];
+    let asked = [vision(16), request(1)];
+    for fate in [Fate::RefuseStepAfter as fn(u8) -> Fate, Fate::FailStepAfter] {
+        let mut in_part = 0;
+        for step in 0.. {
+            let (mut brain, _, areas) = brain_with(&before);
+            brain.fates.send(fate(step)).unwrap();
+            brain.let_the_loop_send_its_own_edit();
+            let (saved, record) = (brain.saved(), brain.record_of(1));
+            let done = brain.apply(&asked);
+            let is_damaged = brain.designer.is_engine_damaged();
+            match &done {
+                Ok(_) => {
+                    brain.stop();
+                    break;
+                }
+                Err(RegistrationFailed::ChangedInPart { done, .. }) => {
+                    in_part += 1;
+                    assert!(is_damaged && matches!(brain.designer.state, DesignerGenomeState::Paused), "step {step}");
+                    for (kind, _, _, ids) in brain.record_of(1) {
+                        assert!(ids.iter().all(|id| brain.designer.cortical_areas.contains_key(id)), "step {step} {kind:?}");
+                    }
+                    let recorded: Vec<CorticalIdentifier> = brain.record_of(1).into_iter().flat_map(|unit| unit.3).collect();
+                    assert!(done.made.iter().all(|id| recorded.contains(id)), "step {step}");
+                    // What was there and wasn't deleted is still the agent's
+                    for id in areas.iter().flatten().filter(|id| brain.designer.cortical_areas.contains_key(id)) {
+                        assert!(recorded.contains(id), "step {step} {id}");
+                    }
+                }
+                Err(error) => {
+                    // A check can find the engine damaged, and then nothing was changed either
+                    assert!(is_damaged || matches!(brain.designer.state, DesignerGenomeState::Running), "step {step} {error:?}");
+                    assert!(!is_damaged || matches!(error, RegistrationFailed::Refused(_)), "step {step} {error:?}");
+                    assert_eq!(brain.saved(), saved, "step {step} {error}");
+                    assert_eq!(brain.record_of(1), record);
+                }
+            }
+            // Only the test lets a damaged brain burst again, to count what the engine holds
+            brain.designer.is_engine_damaged = false;
+            block_on_thread(brain.designer.resume_connectome()).unwrap();
+            // An engine that calls itself corrupted while a resize goes back takes no more steps, so it keeps what it holds,
+            // as after a resize by hand
+            let is_left_half_way = matches!(
+                &done,
+                Err(RegistrationFailed::ChangedInPart { step: FailedStep::Resize { error: ResizeCorticalAreaError::NotTakenBack(_), .. }, .. })
+            );
+            if !is_left_half_way {
+                brain.check_counts();
+            }
+            brain.stop();
+            assert!(step < 100, "the registration never passes");
+        }
+        assert!(in_part > 0);
+    }
+}
+
+#[test]
+fn a_brain_edited_and_registered_in_turn_stays_the_same_in_genome_and_engine() {
+    let touch = |side: u32| CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::MiscInput)).with_channel_size(0, [side, side, 1]).unwrap();
+    let (mut brain, ids) = brain_and_ids();
+    let mut seed = 7u64;
+    let mut pick = |most: u64| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) % most
+    };
+    for _ in 0..30 {
+        let mut units = Vec::new();
+        for unit in [vision(4), vision(8), touch(2), touch(5), request(0), request(1), midi()] {
+            let is_there = units.iter().any(|other: &CorticalUnitSpawnRequest| (other.unit(), other.group()) == (unit.unit(), unit.group()));
+            if pick(3) == 0 && !is_there {
+                units.push(unit);
+            }
+        }
+        brain.apply(&units).unwrap();
+        // A person connects areas, and takes the agent away, which leaves its areas for the next registration
+        let mut areas: Vec<CorticalIdentifier> = brain.designer.cortical_areas.iter().filter(|(_, (area, _))| area.unit_area.is_some()).map(|(id, _)| *id).collect();
+        areas.sort_by_key(|id| id.to_bytes());
+        if !areas.is_empty() && pick(2) == 0 {
+            let area = areas[pick(areas.len() as u64) as usize];
+            let _ = brain.replace(ids.a, area, &[rule(1.0)]);
+        }
+        if pick(6) == 0 {
+            brain.designer.forget_unit_owner(&owner(1));
+        }
+        brain.check_counts();
+        brain.check_visualization();
+    }
+    brain.check_loads_the_same();
+    brain.stop();
+}
+
+//endregion

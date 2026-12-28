@@ -78,12 +78,21 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     /// anything that stays uses one
     pub(super) async fn delete_areas_and_modulators(&mut self, requested: &[CorticalIdentifier]) -> Result<Vec<ModulatorID>, DeleteCorticalAreasError<FIQ>> {
         let (order, own_modulators) = self.check_delete(requested, Locks::BY_HAND)?;
+        self.delete_checked(&order, &own_modulators).await
+    }
+
+    /// Deletes what [`Self::check_delete`] gave, in one pause
+    pub(super) async fn delete_checked(
+        &mut self,
+        order: &[CorticalIdentifier],
+        own_modulators: &[ModulatorID],
+    ) -> Result<Vec<ModulatorID>, DeleteCorticalAreasError<FIQ>> {
         let edit_paused = self.edit_will_pause();
-        let mut without_driver = self.modulators_watching(&order);
+        let mut without_driver = self.modulators_watching(order);
         without_driver.retain(|modulator| !own_modulators.contains(modulator));
-        let mut result = self.leave_out_modulators(LeftOut::Areas(&order)).await;
+        let mut result = self.leave_out_modulators(LeftOut::Areas(order)).await;
         if result.is_ok() {
-            result = self.delete_areas_without_modulators(&order).await;
+            result = self.delete_areas_without_modulators(order).await;
             if result.is_err() {
                 let _ = self.restore_modulators().await;
             } else if !own_modulators.is_empty() {

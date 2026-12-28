@@ -1,5 +1,5 @@
-//! What a whole registration would do to the brain, worked out and checked without a change (design 107). Nothing calls it
-//! yet: the apply will, which works the plan out again in the same call that carries it out
+//! What a whole registration would do to the brain, worked out and checked without a change (design 107). The apply
+//! works it out again in the same call that carries it out
 
 use super::connectable::{asks_changes_of_on_off, can_be_connected, is_supported};
 use super::unit_owners::{area_fits, Locks, OwnedUnit, OwnerLabel, UnitFound};
@@ -15,7 +15,7 @@ use crate::feagi_genome::basis::cortical_unit::{CorticalUnitSpawnRequest, NewAre
 use crate::feagi_genome::basis::modulator::ModulatorID;
 use crate::feagi_genome::data::containers::GenomeObjectCoordinate3D;
 use crate::feagi_interop::node::agent_uuid::AgentUuidBytes;
-use crate::feagi_io_units::CheckedUnit;
+use crate::feagi_io_units::{CheckedUnit, GivenName};
 use core::num::NonZeroU16;
 use std::collections::HashSet;
 
@@ -27,6 +27,8 @@ pub(in crate::feagi_genome) struct Registration<'a> {
     pub units: &'a [CorticalUnitSpawnRequest],
     /// Areas it asks to stimulate
     pub stimulated: &'a [CorticalIdentifier],
+    /// The name given for each unit, by its place in `units`, for the areas that are made of it
+    pub unit_names: &'a [Option<GivenName>],
     /// The numbers of the questions of its own older sessions, which end before anything is changed
     pub ending: &'a [u32],
 }
@@ -79,6 +81,12 @@ pub(in crate::feagi_genome) struct RegistrationPlan {
     pub forgetting: Vec<ForgettingMemoryArea>,
 }
 
+impl Registration<'_> {
+    pub(super) fn locks(&self) -> Locks<'_> {
+        Locks { ending: self.ending, owner: Some(self.owner) }
+    }
+}
+
 impl RegistrationPlan {
     /// Whether no area is made, changed or deleted. The record may still change, as with a new label or a unit taken over
     pub(in crate::feagi_genome) fn leaves_areas_as_they_are(&self) -> bool {
@@ -126,7 +134,7 @@ fn planned(kind: Unit, asked_group: u16, group: u16, action: UnitAction) -> Plan
     PlannedUnit { kind, asked_group, group, action, areas: Vec::new(), make: Vec::new(), resize: Vec::new(), write_channels: Vec::new() }
 }
 
-fn checked_in(request: CorticalUnitSpawnRequest, group: u16) -> CheckedUnit {
+pub(super) fn checked_in(request: CorticalUnitSpawnRequest, group: u16) -> CheckedUnit {
     request.with_group(group).check().expect("the group is no part of what is checked")
 }
 
@@ -172,7 +180,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             return Ok((plan, Vec::new()));
         }
 
-        let locks = Locks { ending: asked.ending, owner: Some(asked.owner) };
+        let locks = asked.locks();
         let record = self.unit_owners.get(&asked.owner);
         let mut taken = self.taken_positions();
         let mut steps = Vec::new();
