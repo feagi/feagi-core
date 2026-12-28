@@ -86,6 +86,8 @@ struct HeldArea<FIQ: FeagiIndexQuantization> {
     window: u32,
     /// The age of the frame copied first
     from: u32,
+    /// The frames wanted that the record held
+    wanted: u32,
     /// The frames copied
     count: u32,
     /// Where its frames are listed in `starts`, in the order copied
@@ -129,6 +131,7 @@ impl<FIQ: FeagiIndexQuantization> HeldFires<FIQ> {
             window: held.window,
             first,
             held: last,
+            is_cut: held.count < held.wanted,
         }
     }
 
@@ -288,18 +291,17 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
         copy.words.clear();
         // A copy of very large areas may have grown past the limit
         copy.words.shrink_to(MOST_COPY_WORDS);
-        let mut is_cut = false;
         for record in &self.fire_record.areas {
             let held = record.held.saturating_sub(since);
             let (low, high) = (step.ages.start.max(1), step.ages.end.min(held.saturating_add(1)));
             let wanted = high.saturating_sub(low);
             let count = wanted.min(step.most);
-            is_cut |= count < wanted;
             copy.areas.push(HeldArea {
                 area: record.area,
                 words: record.words,
                 window: record.window,
                 from: if step.is_oldest_first { high.saturating_sub(1) } else { low },
+                wanted,
                 count,
                 listed: copy.starts.len(),
             });
@@ -334,11 +336,10 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
             }
         }
         for held in &mut copy.areas {
-            is_cut |= done < held.count;
             held.count = held.count.min(done);
         }
         self.fire_record.copy = copy;
-        ConnectomeEditResultantHoldFireRecords { at, is_cut }
+        ConnectomeEditResultantHoldFireRecords { at }
     }
 
     fn answer_fire_record(&self, query: &ConnectomeEditQueryFireRecord<FIQ>) -> ConnectomeEditResultantQueryFireRecord<FIQ> {
@@ -354,6 +355,7 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
                 window: record.window,
                 first: 1,
                 held: record.held,
+                is_cut: false,
             });
             return ConnectomeEditResultantQueryFireRecord {
                 at: self.burst_index,

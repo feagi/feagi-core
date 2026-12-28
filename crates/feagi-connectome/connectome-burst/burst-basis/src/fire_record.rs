@@ -50,8 +50,6 @@ pub struct ConnectomeEditHoldFireRecords {
 pub struct ConnectomeEditResultantHoldFireRecords {
     /// The burst the ages of the copy are counted from, which a query names to read it
     pub at: BurstIndex,
-    /// Whether a record holds wanted ages that the copy leaves out
-    pub is_cut: bool,
 }
 
 /// Asks what fired in an area in a range of ages
@@ -76,6 +74,8 @@ pub struct FireRecordExtent {
     pub first: u32,
     /// The highest age it can answer. Below `first` if it can answer none
     pub held: u32,
+    /// Of a copy: whether the record held wanted ages of this area that the copy leaves out
+    pub is_cut: bool,
 }
 
 /// Who fired, as age and neuron, burst after burst in the order walked

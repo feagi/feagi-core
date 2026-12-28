@@ -127,6 +127,8 @@ struct Part {
     is_memory: bool,
     /// The ages the copy has of the area. A burst of another age has no frame of it
     ages: Range<u32>,
+    /// Whether the record held wanted bursts that the copy leaves out
+    is_cut: bool,
     /// The age and position the walk stopped at
     reached: Option<(u32, u64)>,
 }
@@ -141,6 +143,7 @@ impl Part {
             fired,
             is_memory,
             ages: answer.record.map_or(1..1, |record| record.first..record.held.saturating_add(1)),
+            is_cut: answer.record.is_some_and(|record| record.is_cut),
             reached: answer.reached.map(|(age, neuron)| (age, neuron.quant_to_usize() as u64)),
         }
     }
@@ -372,6 +375,8 @@ async fn collect<FIQ: FeagiIndexQuantization>(
         reader.read_on(graph, part, walked.clone(), budget / VOXEL_BYTES).await?;
     }
 
+    // Only the areas asked for: the records of others are copied too
+    let is_cut = parts.iter().any(|part| part.is_cut);
     let mut used = 0;
     for step in 0..(highest + 1).saturating_sub(lowest) {
         let age = if newest_first { lowest + step } else { highest - step };
@@ -409,7 +414,7 @@ async fn collect<FIQ: FeagiIndexQuantization>(
         if let Some(goes_on) = goes_on {
             history.truncated = true;
             // Older bursts wanted come first: the pages from there on give this one whole
-            if newest_first && (age < highest || held.is_cut) {
+            if newest_first && (age < highest || is_cut) {
                 history.next_since = Some(first);
             } else {
                 history.next_since = Some(number);
@@ -421,7 +426,7 @@ async fn collect<FIQ: FeagiIndexQuantization>(
     if !history.truncated {
         if newest_first {
             // Older bursts that are still held did not fit in the copy
-            if held.is_cut {
+            if is_cut {
                 history.truncated = true;
                 history.next_since = Some(first);
             }

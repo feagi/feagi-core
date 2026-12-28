@@ -8,7 +8,7 @@ use burst_basis::connectome_editing::{ConnectomeEditAreaReset, ConnectomeEditEnu
 use burst_basis::connectome_reshaping::{ConnectomeReshapeStepClear, ConnectomeReshapeStepEnum};
 use burst_basis::fire_record::{
     ConnectomeEditHoldFireRecords, ConnectomeEditQueryFireRecord, ConnectomeEditResultantHoldFireRecords, ConnectomeEditResultantQueryFireRecord,
-    ConnectomeEditSetFireRecording, FireRecordingChange, FiredInBursts,
+    ConnectomeEditSetFireRecording, FireRecordExtent, FireRecordingChange, FiredInBursts,
 };
 use burst_basis::neuron_inspection::{ConnectomeEditQueryNeuronState, NMNeuronStateTag, NeuronStatePiece, MOST_NEURONS_PER_ANSWER};
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
@@ -180,24 +180,33 @@ fn what_fired_comes_back_exactly_and_no_more_than_the_window() {
 #[test]
 fn a_copy_takes_no_more_ages_of_an_area_than_asked_and_says_so() {
     let mut brain = brain();
+    keep(&mut brain, 3, 3);
     keep(&mut brain, 2, 8);
     brain.run(8);
     for (is_oldest_first, wanted) in [(false, (1, 3)), (true, (6, 8))] {
         let held = hold(&mut brain, None, 1..20, 3, is_oldest_first);
-        assert!(held.is_cut);
-        let mut query = all_of(&mut brain, 2);
-        query.at = Some(held.at);
-        let record = page(&mut brain, query).record.unwrap();
-        assert_eq!((record.first, record.held), wanted);
+        let record = copied(&mut brain, 2, held.at);
+        assert_eq!((record.first, record.held, record.is_cut), (wanted.0, wanted.1, true));
+        // All that the other record holds is in the copy
+        assert!(!copied(&mut brain, 3, held.at).is_cut);
     }
-    // All that the record holds of what is wanted
-    assert!(!hold(&mut brain, None, 1..20, 8, false).is_cut);
+    let at = hold(&mut brain, None, 1..20, 8, false).at;
+    assert!(!copied(&mut brain, 2, at).is_cut);
 
     // A record grows to what is asked, and a longer one stays
     let grow = |bursts| FireRecordingChange::Grow(NonZeroU32::new(bursts).unwrap());
     assert_eq!(set(&mut brain, 2, grow(3)), Some(8));
     assert_eq!(set(&mut brain, 2, grow(9)), Some(9));
     assert_eq!(set(&mut brain, 3, grow(4)), Some(4));
+}
+
+/// What the copy held at `at` has of an area
+fn copied(brain: &mut Brain, id: usize, at: BurstIndex) -> FireRecordExtent {
+    let query = ConnectomeEditQueryFireRecord {
+        at: Some(at),
+        ..all_of(brain, id)
+    };
+    page(brain, query).record.unwrap()
 }
 
 #[test]
@@ -435,8 +444,10 @@ fn fire_record_timing_report() {
     let longest = (0..200)
         .map(|turn| {
             let start = Instant::now();
-            assert!(hold(&mut brain, None, 1..101, 100, turn % 2 == 0).is_cut);
-            start.elapsed().as_micros()
+            let at = hold(&mut brain, None, 1..101, 100, turn % 2 == 0).at;
+            let time = start.elapsed().as_micros();
+            assert!(copied(&mut brain, 1, at).is_cut);
+            time
         })
         .max()
         .unwrap();

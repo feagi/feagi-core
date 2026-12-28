@@ -266,6 +266,26 @@ fn a_position_in_a_burst_that_is_gone_is_not_used_for_the_next_one() {
 }
 
 #[test]
+fn a_longer_record_read_by_another_leaves_a_complete_reply_complete() {
+    let mut recorded = Recorded::new([5, 4, 1]);
+    let layout = &recorded.layout;
+    let other = create(&mut recorded.brain, layout, [5, 4, 1]);
+    recorded.history(&other, 100, None, None);
+    recorded.fill(100);
+    let mut ids = vec![recorded.area.clone()];
+    ids.extend((1..10).map(|_| create(&mut recorded.brain, &recorded.layout, [5, 4, 1])));
+    let areas = ids.join(",");
+    // Ten areas leave a page less room than the other record is long
+    recorded.history(&areas, 100, None, None);
+    recorded.fill(5);
+
+    let page = recorded.history(&areas, 100, None, None);
+    assert_eq!(frames(&page, &recorded.area).len(), 5);
+    assert_eq!((page.truncated, page.next_since), (false, None));
+    recorded.brain.stop();
+}
+
+#[test]
 fn a_long_record_of_a_large_area_read_by_another_takes_nothing_from_a_page() {
     let mut recorded = Recorded::new([5, 4, 1]);
     // So large that the copy of both records has no room for all the bursts wanted
