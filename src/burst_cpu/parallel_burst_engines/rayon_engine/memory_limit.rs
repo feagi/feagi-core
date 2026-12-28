@@ -10,6 +10,8 @@ use crate::burst_cpu::parallel_burst_engines::rayon_engine::connectome::{
 use crate::burst_cpu::parallel_burst_engines::rayon_engine::firing::RayonFiring;
 use crate::burst_cpu::shared_structs::{NeuronInputSlots, PerNeuronUbiquitousFlags};
 #[cfg(feature = "allow-reshape-edits")]
+use super::area_resize::visualization_bytes;
+#[cfg(feature = "allow-reshape-edits")]
 use crate::burst_basis::connectome_reshaping::{
     ConnectomeReshapeError, ConnectomeReshapeResultantCheckRoom, ConnectomeReshapeStepCheckRoom, ConnectomeReshapeStepHandler,
     RoomStep, RoomToAddAgain,
@@ -247,20 +249,68 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
     fn check_room(&self, edit: &ConnectomeReshapeStepCheckRoom<FIQ>, data: &RayonConnectome<FIQ>) -> Result<(), ConnectomeReshapeError<FIQ>> {
         let mut needed = data.estimate_held();
         let (mut new_slots, mut new_synapses) = (0usize, 0usize);
+        // An add or a resize also refuses when its counts can't be indexed, an add even after it has written
+        let mut indexed = IndexRoom {
+            neurons: data.phase_2_neuron_dynamics.neuron_indexes_dynamics.len(),
+            visualization: data.phase_3_visualization.number_bytes(),
+            areas: 0,
+        };
         for (step, room) in edit.steps.iter().enumerate() {
             let earlier = &edit.steps[..step];
             match room {
-                RoomStep::NewArea(neurogenesis) => needed = needed.plus(self.room_of_new_area(neurogenesis, earlier)?),
+                RoomStep::NewArea(neurogenesis) => {
+                    needed = needed.plus(self.room_of_new_area(neurogenesis, earlier)?);
+                    self.index_new_area(neurogenesis, &mut indexed, data)?;
+                }
                 RoomStep::AddAgain(again) => {
                     new_synapses = new_synapses.saturating_add(again.new_synapses.quant_to_usize());
                     if !fits::<FIQ::SynapseIndexCountQuant>(data.phase_5_synapse_dynamics.synapses.len(), new_synapses) {
                         return Err(ConnectomeReshapeError::TooManySynapses);
                     }
+                    self.index_resizes(again, earlier, &mut indexed)?;
                     needed = self.room_to_add_again(again, earlier, needed, &mut new_slots, data)?;
                 }
             }
         }
         needed.check::<FIQ>(self.most_bytes())
+    }
+
+    fn index_new_area(
+        &self,
+        neurogenesis: &NMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>>,
+        indexed: &mut IndexRoom,
+        data: &RayonConnectome<FIQ>,
+    ) -> Result<(), ConnectomeReshapeError<FIQ>> {
+        let neurons = with_neurogenesis!(neurogenesis, neurogenesis, NM => {
+            neurons_and_bursts::<FIQ, NM>(neurogenesis).ok_or(ConnectomeReshapeError::UnknownFailure)?.0
+        });
+        indexed.areas += 1;
+        indexed.neurons = indexed.neurons.saturating_add(neurons);
+        let kind = Self::visualization_kind(neurogenesis.kind());
+        indexed.visualization = indexed.visualization.saturating_add(RayonPhase3Visualization::<FIQ>::bytes_of_area(neurons, kind));
+        let new_indexes = indexed.areas.saturating_sub(self.number_free_area_slots());
+        if !fits::<FIQ::CorticalAreaIndexCountQuant>(data.table_cortical.cortical_lookups.len(), new_indexes)
+            || !fits::<FIQ::NeuronIndexCountQuant>(indexed.neurons, 0)
+            || !RayonPhase3Visualization::<FIQ>::can_hold(indexed.visualization)
+        {
+            return Err(ConnectomeReshapeError::ExceedsIndexQuantization);
+        }
+        Ok(())
+    }
+
+    /// The old neurons of a resized area are gone before the new ones are written
+    fn index_resizes(&self, again: &RoomToAddAgain<FIQ>, earlier: &[RoomStep<FIQ>], indexed: &mut IndexRoom) -> Result<(), ConnectomeReshapeError<FIQ>> {
+        for room in again.areas.iter().filter(|room| room.new_neurons.quant_to_usize() > 0) {
+            let details = self.area_details(&room.area)?;
+            let new = room.new_neurons.quant_to_usize();
+            let old = resized_to(earlier, room.area).unwrap_or_else(|| number_neurons(details));
+            indexed.neurons = indexed.neurons.saturating_sub(old).saturating_add(new);
+            indexed.visualization = indexed.visualization.saturating_sub(visualization_bytes::<FIQ>(old)).saturating_add(visualization_bytes::<FIQ>(new));
+            if !fits::<FIQ::NeuronIndexCountQuant>(indexed.neurons, 0) || !RayonPhase3Visualization::<FIQ>::can_hold(indexed.visualization) {
+                return Err(ConnectomeReshapeError::ResizeTooManyNeurons(room.area));
+            }
+        }
+        Ok(())
     }
 
     /// What the add of this area takes once the earlier steps are done, which may have used the free places
@@ -303,16 +353,8 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
             );
             let new_neurons = room.new_neurons.quant_to_usize();
             let input_slots = room.input_slots.quant_to_usize();
-            // An earlier step may have given the area other neurons than it has now
-            let resized_before = earlier.iter().rev().find_map(|step| match step {
-                RoomStep::AddAgain(before) => {
-                    before.areas.iter().find(|other| other.area == room.area && other.new_neurons.quant_to_usize() > 0)
-                }
-                RoomStep::NewArea(_) => None,
-            });
-            let neurons = match (new_neurons, resized_before) {
-                (0, Some(before)) => before.new_neurons.quant_to_usize(),
-                (0, None) => number_neurons(details),
+            let neurons = match new_neurons {
+                0 => resized_to(earlier, room.area).unwrap_or_else(|| number_neurons(details)),
                 _ => new_neurons,
             };
             if new_neurons > 0 {
@@ -362,6 +404,27 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
     }
 }
 
+/// What the steps so far take of the places that can be indexed
+#[cfg(feature = "allow-reshape-edits")]
+struct IndexRoom {
+    neurons: usize,
+    visualization: usize,
+    areas: usize,
+}
+
+/// The neurons an earlier step gave the area instead of those it has now
+#[cfg(feature = "allow-reshape-edits")]
+fn resized_to<FIQ: FeagiIndexQuantization>(earlier: &[RoomStep<FIQ>], area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>) -> Option<usize> {
+    earlier.iter().rev().find_map(|step| match step {
+        RoomStep::AddAgain(before) => before
+            .areas
+            .iter()
+            .find(|other| other.area == area && other.new_neurons.quant_to_usize() > 0)
+            .map(|other| other.new_neurons.quant_to_usize()),
+        RoomStep::NewArea(_) => None,
+    })
+}
+
 /// The neurons the area will have and how far back its neuron model looks at their fires. None if the neurogenesis is not sound
 #[cfg(feature = "allow-reshape-edits")]
 fn neurons_and_bursts<FIQ: FeagiIndexQuantization, NM: RayonNeuronModel>(
@@ -400,6 +463,40 @@ mod tests {
         let sum = Estimate::of(10).items(3, 5);
         assert!(sum.check::<FeagiIndexQuantizationLegacy>(25).is_ok());
         assert!(matches!(sum.check::<FeagiIndexQuantizationLegacy>(24), Err(Error::WouldExceedMemory { needed_bytes: 25, most_bytes: 24 })));
+    }
+
+    use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::wrapped as memory_wrapped;
+    use crate::connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
+    use crate::connectome_basis::neuron_models::model_basis::model_data::NeuronModelUniversalCorticalProperties;
+    use crate::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
+    use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit;
+    use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
+    use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::{
+        NMFeagiLegacyMemoryDataCorticalInternal, NMFeagiLegacyMemoryDataCorticalProperties, NMFeagiLegacyMemoryDataCorticalVariance,
+        NMFeagiLegacyMemoryDataNeuronInternal,
+    };
+    use crate::connectome_basis::neuron_models::neuron_models::neurogenesis_generator_uniform_defaults::NeurogenesisGeneratorUniformDefault;
+    use crate::connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind};
+    use core::num::{NonZeroU16, NonZeroU32};
+    use crate::connectome_basis::quantization_levels::FeagiIndexQuantizationMini;
+    use crate::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisStorageOrGeneratorTag;
+    use crate::basis::neurons::CorticalAreaNeuronPotential;
+
+    #[test]
+    fn new_areas_that_together_cannot_be_indexed_are_refused() {
+        use crate::basis::neurons::CorticalAreaNeuronCount as Count;
+        type Mini = FeagiIndexQuantizationMini;
+        let allocator = RayonConnectomeAllocator::<Mini>::with_most_bytes(u64::MAX);
+        let data = RayonConnectome::<Mini>::default();
+        let asked = |areas: usize, neurons: usize| {
+            let steps = (0..areas).map(|_| RoomStep::NewArea(mini_memory_neurogenesis(Count::quant_from_usize_unchecked(neurons)))).collect();
+            allocator.check_room(&ConnectomeReshapeStepCheckRoom { steps }, &data)
+        };
+        assert!(asked(1, 40_000).is_ok());
+        assert!(matches!(asked(2, 40_000), Err(ConnectomeReshapeError::ExceedsIndexQuantization)));
+        // More areas than a byte counts
+        assert!(asked(255, 1).is_ok());
+        assert!(matches!(asked(300, 1), Err(ConnectomeReshapeError::ExceedsIndexQuantization)));
     }
 
     //region Room for an edit
@@ -622,5 +719,37 @@ mod tests {
         try_learned(&mut brain, MEMORY, OTHER, learned, delay, None).unwrap();
         add(&mut brain, &[(INPUT, OTHER, delay.bursts(), false)]).unwrap();
         brain.check_integrity();
+    }
+
+    fn mini_memory_neurogenesis(slots: CorticalAreaNeuronCount<u16>) -> NMEnum<NMNeurogenesisStorageOrGeneratorTag<FeagiIndexQuantizationMini>> {
+        {
+            let one = CorticalAreaNeuronPotential::QUANT_ONE;
+            let generator = NeurogenesisGeneratorUniformDefault::<FeagiIndexQuantizationMini, NMFeagiLegacyMemoryQuantStandard32Bit> {
+                universal_properties: NeuronModelUniversalCorticalProperties {
+                    cortical_level_psp: one,
+                    is_psp_uniform: true,
+                    is_psp_using_neuron_potential: false,
+                },
+                neuron_layout: NeuronLayoutLinear::new(slots),
+                cortical_properties: NMFeagiLegacyMemoryDataCorticalProperties::new(
+                    NonZeroU16::MIN,
+                    memory_wrapped::Period::new(1_000.0),
+                    memory_wrapped::Period::new(1.0),
+                    memory_wrapped::Period::new(2_000.0),
+                    None,
+                    true,
+                    one,
+                    one,
+                    CorticalAreaNeuronPotential::QUANT_ZERO,
+                    memory_wrapped::Period::new(0.0),
+                    0,
+                    memory_wrapped::Period::new(0.0),
+                ),
+                cortical_internal: NMFeagiLegacyMemoryDataCorticalInternal::default(),
+                cortical_variance: NMFeagiLegacyMemoryDataCorticalVariance::new(),
+                neuron_internal: NMFeagiLegacyMemoryDataNeuronInternal::default(),
+            };
+            NMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(generator)))
+        }
     }
 }

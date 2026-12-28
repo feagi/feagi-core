@@ -4355,7 +4355,7 @@ impl TestBrain {
     }
 
     /// The plan of owner 1, whose older session asked question 1. Planning, refused or not, changes nothing
-    fn plan_with(&mut self, units: &[CorticalUnitSpawnRequest], stimulated: &[CorticalIdentifier], is_supported: fn(&UnitArea) -> bool) -> Planned {
+    fn plan_with(&mut self, units: &[CorticalUnitSpawnRequest], stimulated: &[CorticalIdentifier]) -> Planned {
         let before = self.saved();
         let plan = block_on_thread(self.designer.plan_registration(&Registration {
             owner: owner(1),
@@ -4363,14 +4363,13 @@ impl TestBrain {
             units,
             stimulated,
             ending: &[1],
-            is_supported,
         }));
         assert_eq!(self.saved(), before);
         plan
     }
 
     fn plan(&mut self, units: &[CorticalUnitSpawnRequest]) -> Planned {
-        self.plan_with(units, &[], |_| true)
+        self.plan_with(units, &[])
     }
 
     /// Makes the units and records them for this owner, each at the group it is made in
@@ -4442,12 +4441,12 @@ fn a_dropped_unit_is_deleted_and_a_new_one_is_made() {
 #[test]
 fn a_modulator_that_loses_its_driver_is_named() {
     let (mut brain, _) = brain_and_ids();
-    let areas = brain.register(1, &[request(0)]).concat();
+    let areas = brain.register(1, &[request(0), request(1)]);
     let timing = ModulatorTiming { duration_bursts: 2, pause_bursts: 1 };
     let settings = ModulatorSettings::new(ModulatorKind::TransmissionGain, 2.0, ModulatorStrength::Fixed, timing).unwrap();
-    let modulator = block_on_thread(brain.designer.create_modulator("Gain".to_string(), settings, Some(areas[0]), None)).unwrap();
-    let plan = brain.plan(&[]).unwrap();
-    assert_eq!((plan.delete, plan.without_driver), (areas, vec![modulator]));
+    let modulator = block_on_thread(brain.designer.create_modulator("Gain".to_string(), settings, Some(areas[0][0]), None)).unwrap();
+    let plan = brain.plan(&[request(1)]).unwrap();
+    assert_eq!((plan.delete, plan.without_driver), (areas[0].clone(), vec![modulator]));
     brain.stop();
 }
 
@@ -4558,10 +4557,9 @@ fn a_damaged_engine_a_unit_asked_twice_and_a_unit_that_cannot_be_are_refused() {
     assert!(matches!(brain.plan(&[request(0), request(0)]), Err(RegistrationRefused::UnitAskedTwice { unit: 1 })));
     let narrow = request(1).with_channel_size(0, [2, 1, 10]).unwrap();
     assert!(matches!(brain.plan(&[request(0), narrow]), Err(RegistrationRefused::Request { unit: 1, .. })));
-    assert!(matches!(
-        brain.plan_with(&[request(0)], &[], |_| false),
-        Err(RegistrationRefused::NotSupportedYet { unit: 0, area: 0 })
-    ));
+    // Pictures of changes aren't connected yet
+    let changes = vision(64).with_frames(Frames::Incremental);
+    assert!(matches!(brain.plan(&[request(0), changes]), Err(RegistrationRefused::NotSupportedYet { unit: 1, area: 0 })));
     brain.designer.is_engine_damaged = true;
     assert!(matches!(brain.plan(&[]), Err(RegistrationRefused::EngineDamaged)));
     brain.designer.is_engine_damaged = false;
@@ -4595,7 +4593,6 @@ fn a_resize_that_is_locked_or_cannot_be_built_is_refused() {
         units: &[vision(128)],
         stimulated: &[],
         ending: &[],
-        is_supported: |_| true,
     }));
     assert!(matches!(plan, Err(RegistrationRefused::Resize { error: ResizeCorticalAreaError::RuleCannotSpawnMapper, .. })), "{plan:?}");
     brain.designer.connectivity_rules = rules;
@@ -4606,45 +4603,130 @@ fn a_resize_that_is_locked_or_cannot_be_built_is_refused() {
 #[test]
 fn a_delete_and_a_take_over_of_areas_another_session_uses_are_refused() {
     let (mut brain, _) = brain_and_ids();
-    let own = brain.register(1, &[request(0)]).concat();
+    let own = brain.register(1, &[request(0), request(1)]).swap_remove(0);
     let unowned = brain.make_unit(vision(64));
     brain.designer.note_areas_used_by_agent(9, vec![own[0], unowned[0]]);
-    assert!(matches!(brain.plan(&[]), Err(RegistrationRefused::Delete(DeleteCorticalAreasError::AreaUsedByAgent(id))) if id == own[0]));
-    assert!(matches!(brain.plan(&[request(0), vision(64)]), Err(RegistrationRefused::AreaUsedByAgent(id)) if id == unowned[0]));
+    assert!(matches!(brain.plan(&[request(1)]), Err(RegistrationRefused::Delete(DeleteCorticalAreasError::AreaUsedByAgent(id))) if id == own[0]));
+    assert!(matches!(brain.plan(&[request(0), request(1), vision(64)]), Err(RegistrationRefused::AreaUsedByAgent(id)) if id == unowned[0]));
     // What stays as it is may be used by others, as with an area they stimulate
-    assert!(brain.plan(&[request(0)]).unwrap().leaves_areas_as_they_are());
+    assert!(brain.plan(&[request(0), request(1)]).unwrap().leaves_areas_as_they_are());
     brain.stop();
 }
 
 #[test]
 fn an_area_that_is_asked_to_be_stimulated_and_would_be_deleted_is_refused() {
     let (mut brain, ids) = brain_and_ids();
-    let areas = brain.register(1, &[request(0)]).concat();
+    let areas = brain.register(1, &[request(0), request(1)]).swap_remove(0);
     assert!(matches!(
-        brain.plan_with(&[], &[ids.a, areas[0]], |_| true),
+        brain.plan_with(&[request(1)], &[ids.a, areas[0]]),
         Err(RegistrationRefused::StimulatedAreaDeleted(id)) if id == areas[0]
     ));
-    assert!(brain.plan_with(&[request(0)], &[areas[0]], |_| true).is_ok());
+    assert!(brain.plan_with(&[request(0), request(1)], &[areas[0]]).is_ok());
+    brain.stop();
+}
+
+#[test]
+fn a_registration_without_units_keeps_what_the_agent_has() {
+    let (mut brain, ids) = brain_and_ids();
+    let areas = brain.register(1, &[request(0), vision(64)]).concat();
+    let plan = brain.plan_with(&[], &[ids.a, areas[0]]).unwrap();
+    assert!(plan.units.is_empty() && plan.delete.is_empty() && plan.without_driver.is_empty());
+    brain.stop();
+}
+
+#[test]
+fn an_agent_whose_group_is_held_gets_the_fitting_unit_of_another_group_back_with_its_wiring() {
+    let (mut brain, ids) = brain_and_ids();
+    brain.register(2, &[request(0)]);
+    // As after Forget or another scope: wired, and nobody's
+    let areas = brain.make_unit(request(1));
+    brain.replace(ids.a, areas[0], &[rule(1.0)]).unwrap();
+    let plan = brain.plan(&[request(0)]).unwrap();
+    assert_eq!(actions(&plan), [(UnitAction::TakenOver, 1)]);
+    assert_eq!((plan.units[0].asked_group, plan.units[0].areas.clone()), (0, areas.clone()));
+    brain.record(1, motor(), 0, 1, &areas);
+    let plan = brain.plan(&[request(0)]).unwrap();
+    assert_eq!(actions(&plan), [(UnitAction::Kept, 1)]);
+    assert!(plan.leaves_areas_as_they_are());
+    brain.stop();
+}
+
+#[test]
+fn two_units_of_one_registration_never_take_the_same_unit() {
+    let (mut brain, _) = brain_and_ids();
+    brain.register(2, &[request(0), request(1)]);
+    let first = brain.make_unit(request(2));
+    // One is there for two: the other is made
+    let plan = brain.plan(&[request(0), request(1)]).unwrap();
+    assert_eq!(actions(&plan), [(UnitAction::TakenOver, 2), (UnitAction::Made, 3)]);
+    let second = brain.make_unit(request(3));
+    let plan = brain.plan(&[request(0), request(1)]).unwrap();
+    assert_eq!(actions(&plan), [(UnitAction::TakenOver, 2), (UnitAction::TakenOver, 3)]);
+    assert_eq!((plan.units[0].areas.clone(), plan.units[1].areas.clone()), (first, second));
+    // A unit another one asks for is left to that one, and so is one another session uses
+    let plan = brain.plan(&[request(0), request(3)]).unwrap();
+    assert_eq!(actions(&plan), [(UnitAction::TakenOver, 2), (UnitAction::TakenOver, 3)]);
+    let used = plan.units[0].areas.clone();
+    brain.designer.note_areas_used_by_agent(9, used);
+    let plan = brain.plan(&[request(0)]).unwrap();
+    assert_eq!(actions(&plan), [(UnitAction::TakenOver, 3)]);
+    brain.stop();
+}
+
+#[test]
+fn an_unowned_area_of_another_size_in_the_way_of_a_lost_place_moves_the_unit() {
+    let (mut brain, _) = brain_and_ids();
+    let own = brain.register(1, &[request(2)]).concat();
+    let changes = request(2).with_frames(Frames::Incremental);
+    brain.make_unit(changes.with_channel_size(0, [1, 1, 20]).unwrap());
+    let plan = brain.plan(&[changes]).unwrap();
+    assert_eq!(actions(&plan), [(UnitAction::Made, 0)]);
+    assert_eq!(plan.delete, own);
+    brain.stop();
+}
+
+#[test]
+fn an_area_that_is_there_and_cannot_be_connected_is_refused_before_anything_changes() {
+    let (mut brain, ids) = brain_and_ids();
+    let areas = brain.register(1, &[request(0), vision(64)]);
+    // As a loaded brain may have it: the area of a unit with neurons that nothing from outside reaches
+    let neurons = brain.designer.cortical_areas[&ids.power].0.neurogenesis.clone();
+    brain.designer.cortical_areas.get_mut(&areas[1][0]).unwrap().0.neurogenesis = neurons;
+    let plan = block_on_thread(brain.designer.plan_registration(&Registration {
+        owner: owner(1),
+        label: owner_label("camera"),
+        units: &[request(0), vision(64)],
+        stimulated: &[],
+        ending: &[],
+    }));
+    assert!(matches!(plan, Err(RegistrationRefused::NotSupportedYet { unit: 1, area: 0 })), "{plan:?}");
     brain.stop();
 }
 
 //region Room for the whole change of a registration
 
 /// A brain with what `before` registers for owner 1, with a connection into each of its areas, ready to be loaded again
-fn brain_to_load(before: &[CorticalUnitSpawnRequest]) -> Vec<u8> {
+fn brain_to_load(before: &[CorticalUnitSpawnRequest], wire: Wire) -> Vec<u8> {
     let (mut brain, ids) = brain_and_ids();
     let areas = brain.register(1, before);
     for area in areas.iter().flatten() {
         brain.replace(ids.a, *area, &[rule(1.0)]).unwrap();
     }
+    wire(&mut brain, &ids, &areas);
     let bytes = brain.saved();
     brain.stop();
     bytes
 }
 
+type Wire = fn(&mut TestBrain, &Ids, &[Vec<CorticalIdentifier>]);
+
 /// The smallest memory limit at which the registration is planned, and what stands in the way one byte below it
 fn room_of(before: &[CorticalUnitSpawnRequest], asked: &[CorticalUnitSpawnRequest]) {
-    let bytes = brain_to_load(before);
+    room_of_wired(before, asked, |_, _, _| {});
+}
+
+fn room_of_wired(before: &[CorticalUnitSpawnRequest], asked: &[CorticalUnitSpawnRequest], wire: Wire) {
+    let bytes = brain_to_load(before, wire);
     let load = |most_bytes: u64| {
         let GenomeStorageLiteOrFull::Lite(genome) = GenomeStorageLiteOrFull::<F>::from_file_bytes(&bytes).unwrap() else {
             unreachable!()
@@ -4720,6 +4802,26 @@ fn a_change_that_makes_and_resizes_needs_the_room_that_is_said() {
 fn a_change_with_two_resizes_needs_the_room_that_is_said() {
     let touch = |side: u32| CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::MiscInput)).with_channel_size(0, [side, side, 1]).unwrap();
     room_of(&[vision(64), touch(16)], &[vision(128), touch(32)]);
+}
+
+#[test]
+fn two_resized_areas_wired_to_each_other_and_into_a_third_need_no_more_room_than_said() {
+    let touch = |side: u32| CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::MiscInput)).with_channel_size(0, [side, side, 1]).unwrap();
+    room_of_wired(&[vision(16), touch(4)], &[vision(32), touch(8)], |brain, ids, areas| {
+        let (seen, felt) = (areas[0][0], areas[1][0]);
+        brain.replace(seen, felt, &[rule(1.0)]).unwrap();
+        brain.replace(felt, seen, &[rule(1.0)]).unwrap();
+        brain.replace(seen, ids.d, &[rule(1.0)]).unwrap();
+        brain.replace(felt, ids.d, &[rule(1.0)]).unwrap();
+    });
+}
+
+#[test]
+fn new_areas_that_use_up_freed_places_need_the_room_that_is_said() {
+    // Deleting leaves places behind that the first new areas take
+    room_of_wired(&[], &[vision(64), request(0), request(1), midi()], |brain, ids, _| {
+        brain.delete(&[ids.s]).unwrap();
+    });
 }
 
 #[test]

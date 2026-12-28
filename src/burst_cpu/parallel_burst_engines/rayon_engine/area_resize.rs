@@ -76,7 +76,7 @@ pub(super) fn properties_of<FIQ: FeagiIndexQuantization, NMK: RayonNeuronModel>(
 }
 
 /// The bytes an area of this many neurons takes in the visualization
-fn visualization_bytes<FIQ: FeagiIndexQuantization>(neurons: usize) -> usize {
+pub(super) fn visualization_bytes<FIQ: FeagiIndexQuantization>(neurons: usize) -> usize {
     RayonPhase3Visualization::<FIQ>::bytes_of_area(neurons, RayonVisualizedAreaKind::EveryNeuron)
 }
 

@@ -1,6 +1,7 @@
 //! What a whole registration would do to the brain, worked out and checked without a change (design 107). Nothing calls it
 //! yet: the apply will, which works the plan out again in the same call that carries it out
 
+use super::connectable::{asks_changes_of_on_off, can_be_connected, is_supported};
 use super::unit_owners::{area_fits, Locks, OwnedUnit, OwnerLabel, UnitFound};
 use super::{CreateCorticalUnitError, DeleteCorticalAreasError, ForgettingMemoryArea, GenomeConnectomeEditError, GenomeDesigner, ResizeCorticalAreaError};
 use crate::basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
@@ -28,7 +29,6 @@ pub(in crate::feagi_genome) struct Registration<'a> {
     pub stimulated: &'a [CorticalIdentifier],
     /// The numbers of the questions of its own older sessions, which end before anything is changed
     pub ending: &'a [u32],
-    pub is_supported: fn(&UnitArea) -> bool,
 }
 
 /// What happens to a unit that is asked for. A unit of which areas are made and others resized is `Completed`
@@ -157,7 +157,19 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             if !seen.insert((request.unit(), request.group())) {
                 return Err(Refused::UnitAskedTwice { unit });
             }
-            request.check().map_err(|error| Refused::Request { unit, error })?;
+            let checked = request.check().map_err(|error| Refused::Request { unit, error })?;
+            // Whatever can't be connected is refused here, before the change
+            if asks_changes_of_on_off(request) {
+                return Err(Refused::NotSupportedYet { unit, area: 0 });
+            }
+            if let Some(new) = checked.areas(0).find(|new| !is_supported(&new.unit_area())) {
+                return Err(Refused::NotSupportedYet { unit, area: new.unit_area().area() });
+            }
+        }
+        // A registration without units says nothing of the agent's areas (design 107, rule 7)
+        if asked.units.is_empty() {
+            let plan = RegistrationPlan { label: asked.label.clone(), units: Vec::new(), delete: Vec::new(), without_driver: Vec::new(), forgetting: Vec::new() };
+            return Ok((plan, Vec::new()));
         }
 
         let locks = Locks { ending: asked.ending, owner: Some(asked.owner) };
@@ -171,6 +183,10 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         for (unit, request) in asked.units.iter().enumerate() {
             let (kind, asked_group) = (request.unit(), request.group());
             if let Some(own) = self.own_unit(&asked.owner, kind, asked_group) {
+                if self.is_own_place_lost(asked, *request, own) {
+                    displaced.push(unit);
+                    continue;
+                }
                 units[unit] = Some(self.plan_own_unit(asked, unit, own, &mut taken, &mut steps)?);
                 continue;
             }
@@ -185,13 +201,20 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                     units[unit] = Some(self.plan_new_unit(asked, unit, asked_group, &mut taken, &mut steps)?);
                 }
                 UnitFound::Fits(ids) | UnitFound::ChannelsNotTold(ids) => {
-                    units[unit] = Some(self.plan_taken_unit(asked, &checked, ids)?);
+                    chosen.insert((kind, asked_group));
+                    units[unit] = Some(self.plan_taken_unit(asked, &checked, asked_group, ids)?);
                 }
                 UnitFound::LeftOut | UnitFound::OtherCodingOnly | UnitFound::Differs(_) => displaced.push(unit),
             }
         }
         for unit in displaced {
             let kind = asked.units[unit].unit();
+            // A unit without an owner keeps its wiring, so it is taken before a new one is made
+            if let Some((group, ids)) = self.lowest_free_fitting(asked, asked.units[unit], &chosen) {
+                chosen.insert((kind, group));
+                units[unit] = Some(self.plan_taken_unit(asked, &checked_in(asked.units[unit], group), asked.units[unit].group(), ids)?);
+                continue;
+            }
             let group = lowest_free_group(|group| {
                 chosen.contains(&(kind, group)) || self.is_group_held(kind, group) || self.has_areas_in_group(kind, group)
             })
@@ -200,6 +223,15 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             units[unit] = Some(self.plan_new_unit(asked, unit, group, &mut taken, &mut steps)?);
         }
         let units: Vec<PlannedUnit> = units.into_iter().flatten().collect();
+        // And those that are there, which may have been edited by hand
+        for (unit, planned) in units.iter().enumerate() {
+            for (area, _) in planned.areas.iter().filter_map(|id| self.cortical_areas.get(id)) {
+                if !can_be_connected(area) {
+                    let area = area.unit_area.map_or(0, |there| there.area());
+                    return Err(Refused::NotSupportedYet { unit, area });
+                }
+            }
+        }
 
         let mut forgetting: Vec<ForgettingMemoryArea> = Vec::new();
         let mut layouts = Vec::new();
@@ -253,18 +285,59 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             .any(|(area, _)| area.unit_area.is_some_and(|there| there.unit() == kind && there.group() == group))
     }
 
-    fn check_new_area(
+    /// The lowest group with a unit without an owner that fits, which no other unit of the registration asks for
+    fn lowest_free_fitting(
         &self,
         asked: &Registration,
+        request: CorticalUnitSpawnRequest,
+        chosen: &HashSet<(Unit, u16)>,
+    ) -> Option<(u16, Vec<CorticalIdentifier>)> {
+        let kind = request.unit();
+        let mut groups: Vec<u16> = self
+            .cortical_areas
+            .values()
+            .filter_map(|(area, _)| area.unit_area.filter(|there| there.unit() == kind).map(|there| there.group()))
+            .collect();
+        groups.sort_unstable();
+        groups.dedup();
+        let is_asked = |group| asked.units.iter().any(|other| other.unit() == kind && other.group() == group);
+        groups
+            .into_iter()
+            .filter(|group| !chosen.contains(&(kind, *group)) && !self.is_group_held(kind, *group) && !is_asked(*group))
+            .find_map(|group| match self.compare_unit(&checked_in(request, group), |id| self.owner_of(id).is_none()).found {
+                UnitFound::Fits(ids) | UnitFound::ChannelsNotTold(ids) if !ids.iter().any(|id| self.is_used_besides(id, asked.ending)) => {
+                    Some((group, ids))
+                }
+                _ => None,
+            })
+    }
+
+    /// If nothing of its own unit is where the request wants it, and something that can't complete it is
+    fn is_own_place_lost(&self, asked: &Registration, request: CorticalUnitSpawnRequest, own: &OwnedUnit) -> bool {
+        let mut is_blocked = false;
+        for new in checked_in(request, own.group).areas(0) {
+            let wanted = new.unit_area();
+            for (id, (area, _)) in &self.cortical_areas {
+                if !area.unit_area.is_some_and(|there| there.occupies_same_place(&wanted)) {
+                    continue;
+                }
+                if own.areas.contains(id) {
+                    return false;
+                }
+                is_blocked |= self.owner_of(id).is_some_and(|owner| owner != asked.owner) || !area_fits(area, &new);
+            }
+        }
+        is_blocked
+    }
+
+    fn check_new_area(
+        &self,
         unit: usize,
         new: &NewArea,
         taken: &mut HashSet<GenomeObjectCoordinate3D>,
         steps: &mut Vec<RoomStep<FIQ>>,
     ) -> Result<u8, RegistrationRefused<FIQ>> {
         let area = new.unit_area().area();
-        if !(asked.is_supported)(&new.unit_area()) {
-            return Err(RegistrationRefused::NotSupportedYet { unit, area });
-        }
         // Built as it will be, so that whatever stands in the way of that is found now, and the engine is asked about it
         let (_, container) = self
             .new_unit_area(new, self.root_place(), None, taken, None)
@@ -284,14 +357,20 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let request = asked.units[unit];
         let mut plan = planned(request.unit(), request.group(), group, UnitAction::Made);
         for new in checked_in(request, group).areas(0) {
-            plan.make.push(self.check_new_area(asked, unit, &new, taken, steps)?);
+            plan.make.push(self.check_new_area(unit, &new, taken, steps)?);
         }
         Ok(plan)
     }
 
     /// A unit without an owner that fits
-    fn plan_taken_unit(&self, asked: &Registration, checked: &CheckedUnit, ids: Vec<CorticalIdentifier>) -> Result<PlannedUnit, RegistrationRefused<FIQ>> {
-        let mut plan = planned(checked.unit(), checked.group(), checked.group(), UnitAction::TakenOver);
+    fn plan_taken_unit(
+        &self,
+        asked: &Registration,
+        checked: &CheckedUnit,
+        asked_group: u16,
+        ids: Vec<CorticalIdentifier>,
+    ) -> Result<PlannedUnit, RegistrationRefused<FIQ>> {
+        let mut plan = planned(checked.unit(), asked_group, checked.group(), UnitAction::TakenOver);
         for new in checked.areas(0) {
             let wanted = new.unit_area();
             for id in &ids {
@@ -344,7 +423,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 },
             };
             let Some((id, area)) = found else {
-                plan.make.push(self.check_new_area(asked, unit, &new, taken, steps)?);
+                plan.make.push(self.check_new_area(unit, &new, taken, steps)?);
                 continue;
             };
             plan.areas.push(id);

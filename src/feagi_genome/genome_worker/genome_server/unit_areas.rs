@@ -8,6 +8,8 @@ use crate::feagi_genome::basis::cortical_area::foundation::signal::CoreSignal;
 use crate::feagi_genome::basis::cortical_area::foundation::CorticalIdentifierFoundation;
 use crate::feagi_genome::basis::cortical_unit::{AreaCoding, CorticalUnitSpawnRequest, CreationFailure, Frames, Unit, UnitArea, UnitAreaRole};
 use crate::feagi_genome::data::containers::cortical_area::CorticalAreaContainer;
+use crate::feagi_genome::data::genomes::designer::connectable::{asks_changes_of_on_off, is_supported, size_and_layout};
+pub(in crate::feagi_genome) use crate::feagi_genome::data::genomes::designer::connectable::NotStimulated;
 use crate::feagi_genome::data::genomes::designer::{GenomeDesigner, NotMade};
 use crate::feagi_connectome::connectome_basis::visualization::VisualizationStructureChangeCounter;
 use std::collections::HashMap;
@@ -171,19 +173,6 @@ impl<FIQ: FeagiIndexQuantization> FoundStimulatedArea<FIQ> {
         let voxel = CorticalAreaVoxelCoordinates::new_from_usizes_unchecked(voxel.map(|axis| axis as usize));
         is_inside.then(|| self.layout.voxel_neuron_to_index(&voxel, QuantizedElementBase::QUANT_ZERO))
     }
-}
-
-/// Why an area can't be stimulated. Follows the name of the area in a sentence
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub(in crate::feagi_genome) enum NotStimulated {
-    #[error("does not exist")]
-    Missing,
-    #[error("is a memory area, which can't be stimulated")]
-    Memory,
-    #[error("is Power, which can't be stimulated, as it fires in every burst")]
-    Power,
-    #[error("is of a kind that can't be stimulated yet")]
-    NotSupportedYet,
 }
 
 /// `unit` is the place of the unit in the question, and `place` the one of the stimulated area
@@ -539,8 +528,7 @@ fn find_unit_areas<FIQ: FeagiIndexQuantization>(
     for (unit, request) in units.iter().enumerate() {
         let unit = unit as u8;
         let checked = request.check().map_err(|_| UnitAreasError::UnitRefused { unit })?;
-        // An on/off area doesn't say whether changes were asked for, so only the request can
-        if request.unit().definition().coder == CoderRule::Boolean && request.frames() == Frames::Incremental {
+        if asks_changes_of_on_off(request) {
             return Err(UnitAreasError::NotSupportedYet { unit, area: 0 });
         }
         // Where a new unit would go doesn't matter here
@@ -635,48 +623,4 @@ pub(in crate::feagi_genome) fn find_stimulated_area<FIQ: FeagiIndexQuantization>
         engine_index: context.cortical_area_index,
         layout,
     })
-}
-
-/// An error if input from outside can't reach the neurons, or voxels have several of them
-fn size_and_layout<FIQ: FeagiIndexQuantization>(
-    container: &CorticalAreaContainer<FIQ, NMNeurogenesisGeneratorTag<FIQ>>,
-) -> Result<([u32; 3], NeuronLayoutVoxel<FIQ>), NotStimulated> {
-    let neurogenesis: NMEnum<NMNeurogenesisStorageOrGeneratorTag<FIQ>> = container
-        .neurogenesis
-        .copy_neurogenesis_as_generator::<FIQ>()
-        .into_storage_or_generator::<FIQ>()
-        .into();
-    let generator = match neurogenesis {
-        NMEnum::FeagiLegacy(NMFeagiLegacyQuantEnum::Standard32Bit(NeurogenesisStorageOrGenerator::Generator(generator))) => generator,
-        NMEnum::ExclusivePower(_) => return Err(NotStimulated::Power),
-        NMEnum::FeagiLegacyMemory(_) => return Err(NotStimulated::Memory),
-        _ => return Err(NotStimulated::NotSupportedYet),
-    };
-    let layout = generator.neuron_layout;
-    let [x, y, z, density] = layout.get_cortical_layout_context().as_slice().map(|side| side.quant_to_usize() as u32);
-    if density == 1 {
-        Ok(([x, y, z], layout))
-    } else {
-        Err(NotStimulated::NotSupportedYet)
-    }
-}
-
-/// Not connected yet: pictures and grids that say what changed since the last frame, which has to be added up, and text
-/// that the brain gives. A sensor's percentages may be changes: the newest frame replaces the one before, and nothing is added up
-fn is_supported(unit_area: &UnitArea) -> bool {
-    match (unit_area.unit(), unit_area.coding()) {
-        (_, AreaCoding::Boolean) => true,
-        (Unit::Sensor(_), AreaCoding::Percentage { .. }) => true,
-        (Unit::Sensor(sensor), AreaCoding::Picture { frames } | AreaCoding::Grid { frames }) => {
-            let coder = sensor.definition().coder;
-            frames == Frames::Absolute && matches!(coder, CoderRule::Picture | CoderRule::Grid | CoderRule::Text | CoderRule::Spectrum | CoderRule::Midi)
-        }
-        (Unit::Motor(_), AreaCoding::Percentage { .. }) => true,
-        (Unit::Motor(motor), AreaCoding::Picture { frames } | AreaCoding::Grid { frames }) => {
-            let coder = motor.definition().coder;
-            frames == Frames::Absolute && matches!(coder, CoderRule::Picture | CoderRule::Grid | CoderRule::Spectrum | CoderRule::Midi)
-        }
-        (Unit::Motor(_), AreaCoding::Pose { frames, .. }) => frames == Frames::Absolute,
-        _ => false,
-    }
 }
