@@ -728,7 +728,8 @@ impl FeagiAgent {
     }
 
     /// Waits for the next thing to happen, for about as long as `wait`. An attempt to connect can take some
-    /// seconds longer. A slow program waits in it, not in a sleep: commands that wait unread for 0.45 s are dropped
+    /// seconds longer. A slow program waits in it, not in a sleep: commands that wait unread for 0.45 s are dropped.
+    /// With a servo that reports, report again after a long wait, before you read.
     pub fn next_event(&mut self, wait: Duration) -> AgentEvent {
         let end = Instant::now() + wait;
         loop {

@@ -89,6 +89,8 @@ pub struct Slot {
     reports: bool,
     /// The newest report and when it came. None once a newer start position was set
     reported: Option<(f32, Duration)>,
+    /// A value of this move was given. Until then a report is where it starts
+    started: bool,
 }
 
 impl Slot {
@@ -108,6 +110,7 @@ impl Slot {
             commanded: false,
             reports: false,
             reported: None,
+            started: false,
         }
     }
 
@@ -234,6 +237,7 @@ impl Slot {
         }
         // Steps that did not fit are dropped for good
         (self.position, self.given) = (Some(next), Some(next));
+        self.started = true;
         next
     }
 
@@ -255,7 +259,17 @@ impl Slot {
     fn set_position(&mut self, position: f32) {
         (self.position, self.given) = (Some(position), Some(position));
         (self.target, self.progress, self.changed_at, self.held_since, self.rest) = (None, None, None, None, None);
-        self.reach = None;
+        (self.reach, self.started) = (None, false);
+    }
+
+    /// A move that has given no value starts from this report instead. Its target stays, as do the steps not taken
+    fn start_from(&mut self, report: f32) {
+        let (Some(position), Some(given)) = (self.position, self.given) else {
+            return;
+        };
+        self.position = Some((report + (position - given)).clamp(0.0, 1.0));
+        self.given = Some(report);
+        (self.progress, self.changed_at) = (None, None);
     }
 }
 
@@ -370,6 +384,8 @@ where
             }
         } else if !slot.commanded {
             slot.set_position(position);
+        } else if slot.speed_limit != SpeedLimit::ByController && !slot.started {
+            slot.start_from(position);
         } else if slot.speed_limit != SpeedLimit::ByController && slot.is_stuck(position, now) {
             slot.hold(position, now);
         }
@@ -422,7 +438,7 @@ where
                     SpeedLimit::Cautious | SpeedLimit::TopSpeed(_) => slot.position.and(slot.given),
                 };
             }
-            (slot.target, slot.commanded, slot.reach) = (None, false, None);
+            (slot.target, slot.commanded, slot.reach, slot.started) = (None, false, None, false);
         }
     }
 
@@ -714,6 +730,28 @@ mod tests {
         assert_eq!(value(&mut gate, 0, 3000), None);
     }
 
+    /// Reported at 0.5, then a command, and only after it the report that the joint is at 0.1 by now, as after a long
+    /// wait for a slow brain. No value of this move is given yet, so it starts from that report
+    #[test]
+    fn a_report_before_the_first_value_of_a_move_is_its_start() {
+        for (limit, most) in [(SpeedLimit::Cautious, READ), (SpeedLimit::TopSpeed(0.5), 0.025)] {
+            for (command, expected) in [(Command::Absolute(1.0), 0.1 + most), (Command::Step(0.002), 0.102)] {
+                let mut gate = new_gate();
+                gate.set_speed_limit(0, limit).unwrap();
+                gate.report_position(0, 0.5, ms(0)).unwrap();
+                gate.add(0, command);
+                gate.report_position(0, 0.1, ms(10_000)).unwrap();
+                let first = value(&mut gate, 0, 10_000);
+                assert!(close(first, expected), "{limit:?} {command:?}: {first:?}");
+                // After the first value a report changes nothing
+                gate.report_position(0, 0.3, ms(10_010)).unwrap();
+                let second = value(&mut gate, 0, 10_050);
+                let on = if matches!(command, Command::Step(_)) { expected } else { expected + most };
+                assert!(close(second, on), "{limit:?} {command:?}: {second:?}");
+            }
+        }
+    }
+
     #[test]
     fn a_servo_without_reports_keeps_its_position_over_ended_moves() {
         let mut gate = gate();
@@ -966,7 +1004,8 @@ mod tests {
                         // Only a position that was taken tells where the joint is
                         let was_held = gate.is_held(0);
                         // Also taken: a report before the first command
-                        let waited = !gate.slots[0].commanded;
+                        // And before the first value of a move, which then starts there
+                        let waited = !gate.slots[0].started;
                         if turn % 2 == 0 {
                             gate.set_start_position(0, reported).unwrap();
                         } else {

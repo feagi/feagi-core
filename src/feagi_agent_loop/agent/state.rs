@@ -1513,7 +1513,8 @@ mod tests {
     }
 
     /// The loop of a slow program: read the joint, report it, look, read the servo, every 2 s. The joint also sags between
-    /// the passes, and each value starts from where it was just reported
+    /// the passes, and each value starts from where it was just reported. At 100 bursts a second this goes round the queue
+    /// of 64 waiting frames: every frame is read here
     #[test]
     fn a_slow_loop_that_reports_before_it_looks_moves_its_servo() {
         for bursts_a_second in [30, 100] {

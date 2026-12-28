@@ -571,11 +571,13 @@ impl FeagiAgent {
     ///
     /// Moves also end when the program didn't look (`next_event`) for 0.45 s. After any of these a servo that was ever
     /// reported goes on from its newest report if that is younger than 0.45 s, and else waits for a new one. So go on
-    /// reporting it, also in a pause. In each pass call `next_event`, report, read. A loop slower than 0.45 s reads the
-    /// servo, reports it, then calls `next_event` and read: reporting after `next_event` it would lose every command.
+    /// reporting it, also in a pause. Report before the first `send`, `allow_motion` or `next_event` of a pass, and again
+    /// before you read. In a loop slower than 0.45 s with a fast brain the waiting data frames can all be old: call
+    /// `next_event` twice before reading, or set a lower motor rate.
     /// One that never reported goes on from its last value only with [`SpeedLimit::Cautious`] and
     /// [`SpeedLimit::TopSpeed`]: it has to keep its power and must not be moved by hand. With
-    /// [`SpeedLimit::ByController`] a commanded servo always needs a new report or start position.
+    /// [`SpeedLimit::ByController`] a commanded servo always needs a new report or start position, so without reports also
+    /// after a pause or 0.45 s without a look. After `Lost`, its known position is the last value given.
     ///
     /// While it is held as stuck, the position its joint was found at. A limited servo moves slower when it is read fewer than 20 times a
     /// second. A full push moves the described step size (0.002 of the range without one), and a speed limit cuts larger steps.
