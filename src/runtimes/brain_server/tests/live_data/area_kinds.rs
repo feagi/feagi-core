@@ -205,14 +205,10 @@ fn sensors_of_changes_give_each_change_once() {
     let force = unit(Unit::Sensor(SensorUnit::Force)).with_channels(2.try_into().unwrap()).with_frames(Frames::Incremental);
     let sensors = [encoder(0), encoder(1).with_frames(Frames::Incremental), force];
     let size = |unit: &CorticalUnitSpawnRequest| unit.check().expect("a unit").areas(0).next().expect("an area").size();
-    let size_of = |unit: &CorticalUnitSpawnRequest| {
-        let [x, y, z] = size(unit);
-        [x * u32::from(unit.channels().get()), y, z]
-    };
     let mut units = sensors.to_vec();
     units.extend(sensors.iter().enumerate().map(|(group, sensor)| {
         let motor = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::MiscOutput)).with_group(group as u16);
-        motor.with_channel_size(0, size_of(sensor)).expect("an area")
+        motor.with_channel_size(0, size(sensor)).expect("an area")
     }));
 
     let zenoh = free_address();

@@ -5348,3 +5348,38 @@ fn a_new_record_and_a_forgotten_one_change_the_number_that_saving_looks_at() {
 }
 
 //endregion
+
+fn projector() -> NewMappingRule {
+    NewMappingRule::fixed(ConnectivityRuleIdentifier::Projector, 1.0, SynapticDelay::SHORTEST)
+}
+
+/// A sensor and a motor of these channels, of 4 neurons each
+fn sensor_and_motor(brain: &mut TestBrain, from: u16, onto: u16) -> (CorticalIdentifier, CorticalIdentifier) {
+    let unit = |kind, channels: u16| CorticalUnitSpawnRequest::new(kind).with_group(5).with_channels(channels.try_into().unwrap()).with_channel_size(0, [1, 1, 4]).unwrap();
+    let sensor = brain.make_unit(unit(Unit::Sensor(SensorUnit::Proximity), from))[0];
+    (sensor, brain.make_unit(unit(Unit::Motor(MotorUnit::CountOutput), onto))[0])
+}
+
+#[test]
+fn a_projector_onto_fewer_channels_keeps_every_source_connected() {
+    let (mut brain, _, _, _) = brain_with_owned_motor();
+    let (sensor, motor) = sensor_and_motor(&mut brain, 2, 2);
+    let synapses = brain.engine_counts().1;
+    brain.replace(sensor, motor, &[projector()]).unwrap();
+    assert_eq!(brain.engine_counts().1, synapses + 8);
+    block_on_thread(brain.designer.resize_cortical_area(&motor, [1, 1, 4], NonZeroU16::new(1), None, None, ResizeMemories::Forget)).unwrap();
+    assert_eq!(brain.engine_counts().1, synapses + 8);
+    brain.check_loads_the_same();
+    brain.stop();
+}
+
+#[test]
+fn a_connection_made_for_other_sizes_is_refused_not_built() {
+    // B has 3 x 1 x 2 neurons
+    let (mut builder, ids) = builder_without_mappings(false, &[0]);
+    map_all_to_all(&mut builder, ids.a, [2, 2, 2], ids.b, [4, 1, 2]);
+    let Err(error) = TestBrain::load(builder.export_as_storage_genome_lite(), None) else {
+        panic!("loaded");
+    };
+    assert!(format!("{error:?}").contains("InvalidSynaptogenesis"), "{error:?}");
+}

@@ -3,6 +3,7 @@
 //! slots of the whole destination area, and every synapse already entering it has to be pointed to its
 //! new one. Mappings added together move them once
 
+use crate::connectome_basis::neuron_layout::NeuronLayoutParameters;
 use crate::burst_cpu::parallel_burst_engines::rayon_engine::allocator::{AxonBundleDetails, CorticalAreaDetails, RayonConnectomeAllocator};
 use crate::burst_cpu::parallel_burst_engines::rayon_engine::connectome::{
     with_neuron_model, with_synaptogenesis, RayonConnectome, RayonDataAxonBundleModelElement, RayonDataSynapseModelElement, RayonNeuronModel, RayonSynapseElement, RayonSynapseModel,
@@ -95,7 +96,6 @@ pub(super) struct InputSlotsPlan {
 impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
     /// Adds axon bundles and their synapses, then lays out each destination once. Everything that can fail is checked first, so an
     /// error that isn't corruption changed nothing
-    // TODO check the layouts of the mapper are those of the areas
     fn add_mapping_entries(
         &mut self,
         mappings: Vec<ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd<FIQ>>,
@@ -170,10 +170,16 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
         if matches!(self.area_details(&source_index)?.neuron_model, NMKind::FeagiLegacyMemory(_)) {
             return Err(ConnectomeReshapeError::MappingSourceIsMemory(source_index));
         }
-        self.area_details(&destination_index)?;
+        // A rule made for other sizes would name neurons that the areas don't have
+        let rule = synaptogenesis.connectivity_rule();
+        if rule.source_layout().get_number_neurons_to_allocate_for().quant_to_usize() != number_neurons(self.area_details(&source_index)?)
+            || rule.destination_layout().get_number_neurons_to_allocate_for().quant_to_usize() != number_neurons(self.area_details(&destination_index)?)
+        {
+            return Err(ConnectomeReshapeError::InvalidSynaptogenesis);
+        }
 
         // The vectors per synapse model are never longer than these, so always fit too
-        let number_synapses = synaptogenesis.connectivity_rule().number_of_neuron_pairs().quant_to_usize();
+        let number_synapses = rule.number_of_neuron_pairs().quant_to_usize();
         // Slots of removed axon bundles are taken first
         let earlier = adding.definitions.len();
         let is_slot_reused = earlier < self.number_free_axon_bundles();
