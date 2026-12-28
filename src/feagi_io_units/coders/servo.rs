@@ -45,12 +45,14 @@ impl ServoState {
         }
     }
 
-    /// The target position, 0 to 1.
+    /// The target position, 0 to 1. It is 0.5 until the absolute or incremental area fired for the channel, which
+    /// is not a position the brain asked for.
     pub const fn target(&self) -> f32 {
         self.target
     }
 
-    /// The speed limit, 0 to 1. It is 0 until the channel has had any activity.
+    /// The speed limit, 0 to 1: the brain's only if `speed_was_set`, and then 0 allows no move. Otherwise it is 1
+    /// once the channel had activity and the unit has a speed area, else 0.
     pub const fn speed(&self) -> f32 {
         self.speed
     }
