@@ -51,9 +51,8 @@ fn resolved_id(zenoh: SocketAddr, schema: PoseSchema) -> CorticalIdBytes {
 }
 
 /// Registers a schema that has its area already
-fn assert_reused(zenoh: SocketAddr, schema: PoseSchema) {
-    let agent = connection(zenoh, "reuses", &[pose(schema)]).unwrap();
-    assert!(agent.registration().created.is_empty(), "{schema:?}");
+fn assert_reused(zenoh: SocketAddr, name: &str, schema: PoseSchema) {
+    let agent = connection_once_free(zenoh, name, &[pose(schema)]).unwrap();
     assert_eq!(agent.registration().areas[0].size, size_of(pose(schema)));
     agent.close();
 }
@@ -66,15 +65,16 @@ fn each_pose_schema_gets_an_area_of_its_own() {
     let mut known = areas(rest);
     let mut made = Vec::new();
 
-    for schema in [PoseSchema::HumanBody, PoseSchema::Custom] {
-        let agent = connection(zenoh, "makes", &[pose(schema)]).unwrap();
-        assert_eq!(agent.registration().created.len(), 1, "{schema:?}");
+    let agents = [("body", PoseSchema::HumanBody), ("custom", PoseSchema::Custom)];
+    for (name, schema) in agents {
+        let agent = connection(zenoh, name, &[pose(schema)]).unwrap();
         assert_eq!(agent.registration().areas[0].size, size_of(pose(schema)));
-        made.push(agent.registration().created[0].1);
         agent.close();
 
         let now = areas(rest);
-        assert_eq!(now.len(), known.len() + 1, "{schema:?}");
+        let new: Vec<_> = now.keys().filter(|id| !known.contains_key(*id)).cloned().collect();
+        assert_eq!(new.len(), 1, "{schema:?}");
+        made.extend(new);
         for (id, area) in &known {
             assert_eq!(now.get(id), Some(area), "{schema:?} changed an area that was there");
         }
@@ -82,9 +82,8 @@ fn each_pose_schema_gets_an_area_of_its_own() {
     }
     assert_ne!(made[0], made[1]);
 
-    for (schema, id) in [PoseSchema::HumanBody, PoseSchema::Custom].into_iter().zip(made) {
-        assert_reused(zenoh, schema);
-        assert_eq!(resolved_id(zenoh, schema), id, "{schema:?}");
+    for (name, schema) in agents {
+        assert_reused(zenoh, name, schema);
     }
     assert_eq!(areas(rest), known);
     stop_brain(worker);
@@ -96,7 +95,7 @@ fn without_creation_a_pose_schema_is_not_given_the_area_of_another() {
     for (there, asked) in [(PoseSchema::HumanBody, PoseSchema::Custom), (PoseSchema::Custom, PoseSchema::HumanBody)] {
         let genome = connected_genome(BURSTS_PER_SECOND, &[proximity(), count_motor(), pose(there)], &[(0, 1)]);
         let brain = Brain::start_with_genome(genome);
-        assert_reused(brain.zenoh, there);
+        assert_reused(brain.zenoh, "reuses", there);
         let before = areas_of(&brain);
         let id = resolved_id(brain.zenoh, there);
 
@@ -109,7 +108,7 @@ fn without_creation_a_pose_schema_is_not_given_the_area_of_another() {
         }
 
         assert_eq!(areas_of(&brain), before, "{asked:?} refused");
-        assert_reused(brain.zenoh, there);
+        assert_reused(brain.zenoh, "reuses", there);
         assert_eq!(resolved_id(brain.zenoh, there), id);
         brain.stop();
     }

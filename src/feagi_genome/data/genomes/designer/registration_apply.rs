@@ -1,4 +1,4 @@
-//! Carries out a registration: the plan is worked out again, and then made in one pause (design 107). Nothing calls it yet
+//! Carries out a registration: the plan is worked out again, and then made in one pause (design 107)
 
 use super::registration_plan::{checked_in, PlannedUnit, Registration, RegistrationPlan, RegistrationRefused, UnitAction};
 use super::unit_owners::{OwnedUnit, OwnerRecord, WrongOwnerRecord};

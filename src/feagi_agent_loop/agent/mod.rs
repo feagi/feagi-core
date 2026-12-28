@@ -57,8 +57,13 @@ pub enum AgentEvent {
         groups: heapless::Vec<u16, MAX_UNITS_OF_AGENT>,
         /// The motor units that the brain made, resized, took over or completed since motion was last allowed, as
         /// [`FeagiAgent::changed_motors`] gives them. Their wiring may now drive other joints than before: if there is
-        /// one, don't allow motion by itself, let a person look first
+        /// one, don't allow motion by itself, let a person look first.
+        ///
+        /// These motors changed. They may now move differently, so make sure the embodiment is safe before you allow movement
         changed_motors: UnitSet,
+        /// Units the brain deleted since motion was last allowed, as they were not asked for any more. Their names are
+        /// in the brain's log and over REST
+        deleted_units: u8,
     },
     /// Could not register. Is tried again by itself
     NotConnected(ConnectionError),
@@ -596,6 +601,10 @@ pub struct FeagiAgent {
     groups: heapless::Vec<u16, MAX_UNITS_OF_AGENT>,
     /// Since motion was last allowed
     changed_motors: UnitSet,
+    /// Since motion was last allowed
+    deleted_units: u8,
+    /// Since when the brain says that this agent is connected elsewhere
+    elsewhere_since: Option<Instant>,
     /// `Connected` was not given to the program yet, as it came while a value was waited for
     tell_connected: bool,
     /// A body died, in a burst that was not given as it came with a pause: the next burst given says so
@@ -644,6 +653,8 @@ impl FeagiAgent {
             pending: None,
             groups: heapless::Vec::new(),
             changed_motors: UnitSet::default(),
+            deleted_units: 0,
+            elsewhere_since: None,
             tell_connected: false,
             death_unsaid: false,
             refused_unsaid: None,
@@ -680,6 +691,7 @@ impl FeagiAgent {
 
     /// Ends the wait after [`LostReason::Replaced`]. It is refused as long as the other program is connected
     pub fn connect_again(&mut self) {
+        self.elsewhere_since = None;
         self.state.connect_again(Instant::now());
     }
 
@@ -731,6 +743,7 @@ impl FeagiAgent {
         let is_allowed = !self.tell_connected && self.state.shown.is_none() && self.state.motion.allow(now);
         if is_allowed {
             self.changed_motors = UnitSet::default();
+            self.deleted_units = 0;
         }
         is_allowed
     }
@@ -784,7 +797,7 @@ impl FeagiAgent {
         if !core::mem::take(&mut self.tell_connected) || !self.state.link.is_registered() {
             return None;
         }
-        Some(AgentEvent::Connected { groups: self.groups.clone(), changed_motors: self.changed_motors })
+        Some(self.connected_event())
     }
 
     fn told(&mut self, event: AgentEvent) -> AgentEvent {
@@ -1032,19 +1045,49 @@ impl FeagiAgent {
                 for unit in registered.registration.changed_motors.iter() {
                     self.changed_motors.insert(unit);
                 }
+                self.deleted_units = self.deleted_units.saturating_add(registered.registration.deleted_units);
+                self.elsewhere_since = None;
                 self.tell_connected = true;
                 self.state.registered(registered, Instant::now());
                 self.take_description();
-                AgentEvent::Connected { groups: self.groups.clone(), changed_motors: self.changed_motors }
+                self.connected_event()
             }
             Err(error) => {
                 // The network itself failed. A new node at the next attempt
                 if matches!(error, ConnectionError::Worker(_) | ConnectionError::Channel(_)) {
                     self.node = None;
                 }
-                self.not_connected(error)
+                let is_elsewhere = matches!(error, ConnectionError::Refused(crate::feagi_agent_loop::registration::RegistrationRefusal::AgentElsewhere));
+                let event = self.not_connected(error);
+                if is_elsewhere {
+                    self.give_up_if_elsewhere_for_long(Instant::now());
+                }
+                event
             }
         }
+    }
+
+    fn connected_event(&self) -> AgentEvent {
+        AgentEvent::Connected {
+            groups: self.groups.clone(),
+            changed_motors: self.changed_motors,
+            deleted_units: self.deleted_units,
+        }
+    }
+
+    /// The brain gives up a program it lost after the lease time. Still refused after that, another program really has
+    /// this UUID, and taking turns with it would change the brain's areas each time
+    fn give_up_if_elsewhere_for_long(&mut self, now: Instant) {
+        let since = *self.elsewhere_since.get_or_insert(now);
+        if now.saturating_duration_since(since) >= self.state.link.lease() + PAST_THE_LEASE {
+            self.elsewhere_since = None;
+            self.state.disconnect(None);
+        }
+    }
+
+    /// If the agent no longer tries to connect by itself: another program has its UUID. [`Self::connect_again`] tries again
+    pub fn has_stopped_connecting(&self) -> bool {
+        !self.state.link.is_registered() && self.state.link.wake_at().is_none()
     }
 
     /// The names and servo steps that went with the registration. What [`Self::describe`] says later waits for the next one
@@ -1085,6 +1128,9 @@ impl FeagiAgent {
         }
     }
 }
+
+/// Longer than the lease before giving up an agent that is connected elsewhere, for the brain to have seen the loss
+const PAST_THE_LEASE: Duration = Duration::from_secs(2);
 
 #[cfg(test)]
 mod tests {
@@ -1228,6 +1274,14 @@ mod tests {
         let elsewhere = ConnectionError::Refused(RegistrationRefusal::AgentElsewhere);
         assert!(matches!(agent.finish_attempt(Err(elsewhere)), AgentEvent::NotConnected(_)));
         assert!(agent.state.attempt_is_due(Instant::now() + Duration::from_secs(1)));
+        // Only for a lease and a little: then another program has the UUID
+        let lease = agent.state.link.lease();
+        agent.give_up_if_elsewhere_for_long(Instant::now() + lease);
+        assert!(!agent.has_stopped_connecting());
+        agent.give_up_if_elsewhere_for_long(Instant::now() + lease + PAST_THE_LEASE);
+        assert!(agent.has_stopped_connecting());
+        agent.connect_again();
+        assert!(!agent.has_stopped_connecting());
 
         let mut changed = UnitSet::default();
         changed.insert(0);
@@ -1238,15 +1292,15 @@ mod tests {
             areas: Default::default(),
             stimulated_areas: Default::default(),
             has_death_signal: false,
-            created: Default::default(),
             skipped_kinds: 0,
             groups: heapless::Vec::from_slice(&[3]).unwrap(),
             changed_motors: changed,
+            deleted_units: 0,
         };
         let registered = Registered { sensor_key: sensor_key(node, node), brain_keys: brain_frame_keys(node, node), registration };
         let event = agent.finish_attempt(Ok(registered));
         assert!(
-            matches!(&event, AgentEvent::Connected { groups, changed_motors } if groups[..] == [3] && *changed_motors == changed),
+            matches!(&event, AgentEvent::Connected { groups, changed_motors, .. } if groups[..] == [3] && *changed_motors == changed),
             "{event:?}"
         );
         assert!(!agent.may_move());
@@ -1268,10 +1322,10 @@ mod tests {
                 areas: Default::default(),
                 stimulated_areas: Default::default(),
                 has_death_signal: false,
-                created: Default::default(),
                 skipped_kinds: 0,
                 groups: heapless::Vec::from_slice(&[3]).unwrap(),
                 changed_motors,
+                deleted_units: 0,
             },
         };
         let mut changed = UnitSet::default();

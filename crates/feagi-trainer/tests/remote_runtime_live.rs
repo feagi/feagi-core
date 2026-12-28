@@ -275,7 +275,7 @@ impl Onlooker {
         let mut network = ZenohConfigurationBuilder::new();
         network.set_ws_client_target(address);
         let name = FeagiAgentIdentifier::try_new("onlooker").unwrap();
-        let units = heapless::Vec::from_slice(&[count_output()]).unwrap();
+        let units = heapless::Vec::from_slice(&[count_output().with_group(1)]).unwrap();
         let connection = Connection::open(network.build().unwrap(), uuid_of(name.as_str()), &name, &units, &heapless::Vec::new()).unwrap();
         let (sender, outputs) = channel();
         thread::spawn(move || {
@@ -711,24 +711,18 @@ fn what_this_feagi_cannot_do_is_refused_before_the_run() {
 }
 
 #[test]
-fn a_sensor_another_program_feeds_is_refused_until_it_leaves() {
+fn a_second_program_gets_areas_of_its_own() {
     let address = free_address();
     let brain = start_brain(address);
     let units = || vec![count_input(), count_output()];
 
     let mut other = connect_as("other-program", address, units(), &[]).unwrap();
-    let error = connect(address, units()).err().expect("the sensor is in use");
-    println!("sensor in use: {error}");
-    let text = error.to_string();
-    assert!(
-        text.contains("The program \"other-program\" already feeds this run's input (Count Input, unit 0)"),
-        "{text}"
-    );
-    assert!(text.contains("Stop that program, or give the run its own input area."), "{text}");
+    let mut runtime = connect(address, units()).unwrap();
     other.step(1).unwrap();
+    runtime.step(1).unwrap();
 
     other.shutdown().unwrap();
-    connect(address, units()).unwrap().shutdown().unwrap();
+    runtime.shutdown().unwrap();
     stop_brain(brain);
 }
 

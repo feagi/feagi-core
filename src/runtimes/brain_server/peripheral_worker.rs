@@ -27,7 +27,6 @@ use crate::feagi_agent_loop::registration::{
 };
 use crate::feagi_agent_loop::registry::{AgentArea, AgentRegistry, AreaDirection, RegisterError, RegisteredAgent, MAX_AGENTS};
 use crate::basis::feagi_id::feagi_id::FeagiID;
-use crate::basis::feagi_info;
 use crate::basis::feagi_message::request::feagi_request_message_category::{FeagiCategoryRequester, FeagiCategoryResponder, FeagiRequestCategory};
 use crate::basis::neurons::CorticalAreaNeuronLocalIndex;
 use crate::basis::observability::component;
@@ -56,7 +55,7 @@ use crate::feagi_io_units::{AreaCoder, UnitCoder};
 use crate::basis::feagi_warn;
 use crate::feagi_genome::genome_worker::genome_server::change_hashes::PartHash;
 use crate::feagi_genome::genome_worker::genome_server::unit_areas::{
-    is_above_burst_rate, CreationLimits, FoundStimulatedArea, FoundUnitArea, SizeConflict as GenomeSizeConflict, Stimuli, UnitAreasAnswer,
+    is_above_burst_rate, AskingAgent, Changes, FoundStimulatedArea, FoundUnitArea, SizeConflict as GenomeSizeConflict, Stimuli, UnitAreasAnswer,
     UnitAreasAnswerKind, UnitAreasError, UnitAreasQuestion, UnitAreasQuestionKind, UnitAreasRequester,
 };
 use crate::feagi_interop::node::feagi_node_id::FeagiNodeID;
@@ -67,7 +66,8 @@ use crate::feagi_interop::transport::zenoh::zenoh_worker_requests::{
 };
 use crate::feagi_io_units::GivenName;
 use crate::feagi_agent_loop::description::{Description, DescriptionRecord, ReadDescriptionError, UnitDescription, UnreadablePart};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
+use crate::feagi_interop::node::agent_uuid::AgentUuidBytes;
 use std::time::{Instant, SystemTime};
 
 /// Of every voxel that fired in an area that only cares if one did
@@ -76,6 +76,7 @@ const STRENGTH: f32 = 1.0;
 /// How many frames of all agents can wait for this worker. Newer ones are dropped when it is full
 const SENSOR_FRAME_CAPACITY: usize = 256;
 const REGISTRATION_CAPACITY: usize = 16;
+const MAX_UNTOLD_CHANGES: usize = 256;
 const NODE_CHANGE_CAPACITY: usize = 256;
 /// Of each category of questions about the agents
 const QUESTION_CAPACITY: usize = 4;
@@ -207,8 +208,22 @@ struct QueuedRegistration {
     skipped_kinds: u32,
 }
 
+/// How far a registration is
+#[derive(PartialEq, Eq)]
+enum Phase {
+    /// Asked, and nothing has changed
+    Checking,
+    /// Areas will change, and the burst loop still has to let go of what is replaced
+    Ending,
+    /// Asked to change them. The answer is waited for
+    Applying,
+}
+
 /// A registration that waits for the genome manager
 struct WaitingRegistration {
+    phase: Phase,
+    /// What the genome manager was asked
+    question: UnitAreasQuestion,
     /// Of the registration, if it comes to one. The genome manager notes its areas under this number too
     session: NonZeroU32,
     since: Instant,
@@ -224,7 +239,20 @@ const KEEP_CAPACITY: usize = 1;
 
 /// A registration over REST to keep
 #[derive(Default)]
-pub(super) struct KeptRegistration(pub(super) Option<StoredAgent>);
+pub(super) struct KeptRegistration(pub(super) Option<StoredAgent>, pub(super) Option<(AgentUuidBytes, Changed)>);
+
+/// What the brain changed for an agent
+#[derive(Default)]
+pub(super) struct Changed {
+    pub(super) motors: Vec<(Unit, u16)>,
+    pub(super) deleted_units: u8,
+}
+
+impl Changed {
+    fn is_empty(&self) -> bool {
+        self.motors.is_empty() && self.deleted_units == 0
+    }
+}
 
 /// The registration can be read now
 #[derive(Default)]
@@ -312,6 +340,8 @@ pub struct PeripheralWorkerHandler<FIQ: FeagiIndexQuantization> {
     waiting_registrations: Vec<WaitingRegistration>,
     /// Read and not started yet. All are read at once, so that those of a node that left are dropped
     queued_registrations: VecDeque<QueuedRegistration>,
+    /// Motor units the brain changed for an agent that didn't show yet that it got the reply which said so
+    untold_changes: HashMap<AgentUuidBytes, Changed>,
     /// Of the agents with a motor rate
     motor_gates: Vec<MotorGate>,
     deaths: Vec<Death<FIQ>>,
@@ -394,6 +424,7 @@ pub async fn start_peripheral_worker<FIQ: FeagiIndexQuantization>(
         stored_agents: AgentStore::default(),
         waiting_registrations: Vec::new(),
         queued_registrations: VecDeque::new(),
+        untold_changes: HashMap::new(),
         motor_gates: Vec::new(),
         deaths: Vec::new(),
         ended_sessions: Vec::new(),
@@ -437,6 +468,8 @@ async fn run_peripheral_worker<FIQ: FeagiIndexQuantization>(
         busy |= handler.receive_registrations();
         busy |= handler.finish_registrations();
         busy |= handler.receive_sensor_frames();
+        // Before more input is passed on, so that senders can't hold it off
+        busy |= handler.ask_for_changes();
         busy |= handler.pass_input_on();
         busy |= handler.release_areas();
         busy |= handler.send_brain_frames();
@@ -535,8 +568,10 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
     async fn keep_registrations(&mut self) -> bool {
         let Some(keeper) = &self.questions.keeper else { return false };
         let (stored, agents) = (&mut self.stored_agents, &self.agents);
-        keeper
-            .try_process_next(async |KeptRegistration(agent)| {
+        let mut changed = None;
+        let kept = keeper
+            .try_process_next(async |KeptRegistration(agent, changes)| {
+                changed = changes;
                 if let Some(agent) = agent {
                     let connected = agents.agents();
                     stored.keep(agent, |key| connected.iter().any(|agent| key_of(agent) == *key));
@@ -544,7 +579,11 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 Kept
             })
             .await
-            .is_ok()
+            .is_ok();
+        if let Some((owner, changed)) = changed {
+            self.keep_changes(owner, &changed);
+        }
+        kept
     }
 
     /// Answers what programs ask about the agents. An empty or closed channel just has nothing to answer
@@ -707,8 +746,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             let is_replaced = |agent: &&RegisteredAgent<AreaLink<FIQ>>| agent.uuid() == request.agent_uuid || agent.node_id() == request.agent_node_id;
             // What is away stands in nobody's way
             let others = self.agents.agents().iter().filter(|agent| !is_replaced(agent) && !self.is_away(agent));
-            let other_agents: Vec<u32> = others.map(|agent| agent.session().get()).collect();
-            if other_agents.len() >= MAX_AGENTS {
+            if others.count() >= MAX_AGENTS {
                 reply(&query, &AgentRegistrationReply::Refused(RegistrationRefusal::TooManyAgents));
                 continue;
             }
@@ -719,27 +757,33 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 .flat_map(|unit| unit.areas(0))
                 .map(|area| area.size().iter().fold(1u32, |voxels, side| voxels.saturating_mul(*side)))
                 .fold(0, u32::saturating_add);
-            let creation = self.creates_missing_areas.then(|| CreationLimits {
+            let session = new_session();
+            // Ignored by the check: the replaced agents, and those whose release is on its way
+            let replaced = self.agents.agents().iter().filter(is_replaced).map(|agent| agent.session());
+            let ending = replaced.chain(self.ended_sessions.iter().copied()).map(NonZeroU32::get).collect();
+            let changes = self.creates_missing_areas.then(|| Changes {
                 motor_rate_hz: request.motor_rate_hz.map(f32::from),
                 max_stimulated_voxels: u32::try_from(MAX_VOXELS_OF_AGENT).unwrap_or(u32::MAX).saturating_sub(unit_voxels),
-                other_agents,
+                ending,
+                is_ready: false,
             });
-            let session = new_session();
             let question = UnitAreasQuestion {
                 number: session.get(),
                 kind: UnitAreasQuestionKind::Find,
                 units: request.units.to_vec(),
                 unit_names,
                 stimulated_areas: request.stimulated_areas.to_vec(),
-                creation,
+                agent: Some(AskingAgent { uuid: request.agent_uuid, name: request.agent_id.clone(), changes }),
             };
-            if self.unit_areas.questions.try_send(question).is_err() {
+            if self.unit_areas.questions.try_send(question.clone()).is_err() {
                 reply(&query, &AgentRegistrationReply::Refused(RegistrationRefusal::BrainNotReady));
                 continue;
             }
             self.waiting_registrations.push(WaitingRegistration {
                 session,
                 since: Instant::now(),
+                phase: Phase::Checking,
+                question,
                 query,
                 request,
                 description,
@@ -766,6 +810,11 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 self.stimulate_by_hand(&answer.stimuli);
                 continue;
             }
+            // Also when nobody waits for it any more
+            if let Some(owner) = answer.owner {
+                let changed = Changed { motors: answer.changed_motors.clone(), deleted_units: answer.deleted_units };
+                self.keep_changes(owner, &changed);
+            }
             // None if it took too long, or the agent left. Its areas are released already
             let Some(index) = self
                 .waiting_registrations
@@ -774,6 +823,10 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             else {
                 continue;
             };
+            if answer.is_change_needed {
+                self.end_replaced(index);
+                continue;
+            }
             let WaitingRegistration {
                 session,
                 query,
@@ -783,21 +836,8 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 ..
             } = self.waiting_registrations.remove(index);
             let outcome = match answer.refused {
-                Some(error) => {
-                    // Nothing was noted as used, so there is nothing to release
-                    Err(match error {
-                        UnitAreasError::SensorInUse { unit, area, agent } => {
-                            let used_by = self.agents.agents().iter().find(|other| other.session().get() == agent);
-                            // Gone in the meantime. It asks again
-                            used_by.map_or(RegistrationRefusal::BrainNotReady, |other| RegistrationRefusal::SensorInUse {
-                                unit,
-                                area,
-                                used_by: other.id().cloned(),
-                            })
-                        }
-                        error => refusal_of(error, &answer.size_conflicts),
-                    })
-                }
+                // Nothing was noted as used, so there is nothing to release
+                Some(error) => Err(refusal_of(error, &answer.size_conflicts)),
                 None => self.register(session, request, description, skipped_kinds, answer),
             };
             reply(
@@ -810,13 +850,76 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
         }
         let too_late = self
             .waiting_registrations
-            .extract_if(.., |waiting| waiting.since.elapsed() >= MAX_WAIT_FOR_AREAS);
+            // Once areas change, the answer is waited for
+            .extract_if(.., |waiting| waiting.phase != Phase::Applying && waiting.since.elapsed() >= MAX_WAIT_FOR_AREAS);
         for waiting in too_late {
             reply(&waiting.query, &AgentRegistrationReply::Refused(RegistrationRefusal::BrainNotReady));
             // The areas may be found later, or were found and the answer got lost. Released after either
             self.ended_sessions.push(waiting.session);
         }
         busy
+    }
+
+    /// Ends what the new registration replaces, as its areas are about to change
+    fn end_replaced(&mut self, index: usize) {
+        let waiting = &mut self.waiting_registrations[index];
+        waiting.phase = Phase::Ending;
+        let (uuid, node_id) = (waiting.request.agent_uuid, waiting.request.agent_node_id);
+        let replaced = self.agents.remove_replaced(uuid, node_id);
+        self.away.retain(|(away, _)| replaced.iter().all(|agent| agent.node_id() != *away));
+        self.end_as_replaced(&replaced);
+    }
+
+    fn end_as_replaced(&mut self, replaced: &[RegisteredAgent<AreaLink<FIQ>>]) {
+        for agent in replaced {
+            self.send_last_frame(agent, BrainState::Replaced);
+            let session = agent.session();
+            self.waiting_input.forget_session(session);
+            self.waiting_frames.retain(|(of_session, _)| *of_session != session);
+        }
+        self.forget(replaced);
+        self.kept_motors.clear();
+    }
+
+    /// Asks for the change once the burst loop has let go of what was replaced: it was told what to watch, all of that
+    /// was taken, and the areas are released
+    fn ask_for_changes(&mut self) -> bool {
+        if self.outputs_changed || !self.ended_sessions.is_empty() || !self.neuron_io.input.is_empty() {
+            return false;
+        }
+        let Some(waiting) = self.waiting_registrations.iter_mut().find(|waiting| waiting.phase == Phase::Ending) else {
+            return false;
+        };
+        let mut question = waiting.question.clone();
+        if let Some(changes) = question.agent.as_mut().and_then(|agent| agent.changes.as_mut()) {
+            changes.ending.clear();
+            changes.is_ready = true;
+        }
+        // Tried again if there is no room
+        if self.unit_areas.questions.try_send(question).is_err() {
+            return false;
+        }
+        waiting.phase = Phase::Applying;
+        true
+    }
+
+    fn keep_changes(&mut self, owner: AgentUuidBytes, changed: &Changed) {
+        if changed.is_empty() {
+            return;
+        }
+        // Far more than can be connected. One that never shows that it heard is given up for a newer one
+        if self.untold_changes.len() >= MAX_UNTOLD_CHANGES && !self.untold_changes.contains_key(&owner) {
+            if let Some(other) = self.untold_changes.keys().next().copied() {
+                self.untold_changes.remove(&other);
+            }
+        }
+        let kept = self.untold_changes.entry(owner).or_default();
+        for unit in &changed.motors {
+            if !kept.motors.contains(unit) {
+                kept.motors.push(*unit);
+            }
+        }
+        kept.deleted_units = kept.deleted_units.saturating_add(changed.deleted_units);
     }
 
     /// Agents hear of an asked for pause at once: a body must not go on until the next frame
@@ -880,7 +983,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             stimulated_areas: stimulated,
             death_signal,
             bursts_per_second,
-            created: made_places,
+            groups: found_groups,
             ..
         } = answer;
         let is_too_fast = request.motor_rate_hz.is_some_and(|rate| is_above_burst_rate(rate, bursts_per_second));
@@ -910,12 +1013,19 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
         let stimulated_links = stimulated.into_iter().map(stimulated_link);
         // Framed like a motor area. Its number comes after all others
         let has_death_signal = death_signal.is_some();
-        // Units are found by the group they ask for, and only made ones change, until the whole difference is applied
-        let groups = request.units.iter().map(|unit| unit.group()).collect();
+        let groups = if found_groups.len() == request.units.len() {
+            found_groups.iter().copied().collect()
+        } else {
+            request.units.iter().map(|unit| unit.group()).collect()
+        };
         let mut changed_motors = UnitSet::default();
-        for (place, _) in &made_places {
-            if let Some(area) = found.get(usize::from(*place)).filter(|area| matches!(area.unit_area.role(), UnitAreaRole::Motor { .. })) {
-                changed_motors.insert(area.unit);
+        let mut deleted_units = 0;
+        if let Some(changed) = self.untold_changes.get(&request.agent_uuid) {
+            deleted_units = changed.deleted_units;
+            for (place, unit) in (0u8..).zip(&request.units) {
+                if changed.motors.contains(&(unit.unit(), unit.group())) {
+                    changed_motors.insert(place);
+                }
             }
         }
         let death_link = death_signal.map(|area| AgentArea {
@@ -953,7 +1063,6 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             units: request.units.to_vec(),
             description,
         };
-        let kept_name = kept.name.clone();
         self.make_way(&request, &links);
         let is_away = |node| self.away.iter().any(|(away, _)| *away == node);
         let replaced = match self.agents.register(request.agent_uuid, request.agent_id, request.agent_node_id, session, links, is_away) {
@@ -966,14 +1075,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 });
             }
         };
-        for agent in &replaced {
-            self.send_last_frame(agent, BrainState::Replaced);
-            let session = agent.session();
-            self.waiting_input.forget_session(session);
-            self.waiting_frames.retain(|(of_session, _)| *of_session != session);
-        }
-        self.forget(&replaced);
-        self.kept_motors.clear();
+        self.end_as_replaced(&replaced);
         let agents = self.agents.agents();
         self.stored_agents.keep(kept, |key| agents.iter().any(|agent| key_of(agent) == *key));
         if let Some(rate) = request.motor_rate_hz {
@@ -986,25 +1088,10 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
         if let Some((number, area)) = death {
             self.deaths.push(Death { session, area, number, fired_in: None, said_at_ms: None });
         }
-        let mut created = heapless::Vec::new();
-        for (place, id) in made_places {
-            if let Some(registered) = areas.get(usize::from(place)) {
-                let RegisteredArea { unit, area, size } = registered;
-                let id_text = id.to_base_64();
-                let id_text = id_text.as_str();
-                let name = &kept_name;
-                feagi_info!(
-                    component::GENOME,
-                    "Made area {area} of unit {unit} with {size:?} voxels for agent {name:?}: {id_text}"
-                );
-                // As long as the list of areas
-                let _ = created.push((place, id.to_bytes()));
-            }
-        }
         Ok(AcceptedRegistration {
             groups,
             changed_motors,
-            created,
+            deleted_units,
             session,
             time_ms: self.now_ms(),
             areas,
@@ -1066,6 +1153,12 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             // The agent hears about a refused frame with the next brain frame. Nobody is there to hear about one of an
             // agent that isn't registered
             let Ok((session, header)) = received else { continue };
+            // Only an agent that got the reply knows its session
+            if !self.untold_changes.is_empty() {
+                if let Some(agent) = self.agents.agents().iter().find(|agent| agent.session() == session) {
+                    self.untold_changes.remove(&agent.uuid());
+                }
+            }
             let sequence = header.sequence;
             match self.waiting_frames.iter_mut().find(|(of_session, _)| *of_session == session) {
                 Some((_, newest)) => *newest = sequence,
@@ -1657,8 +1750,14 @@ fn refusal_of(error: UnitAreasError, size_conflicts: &[GenomeSizeConflict]) -> R
         UnitAreasError::NotCreated { unit, area, reason } => RegistrationRefusal::CreationRefused { unit, area, reason },
         UnitAreasError::MotorRateRefused => RegistrationRefusal::MotorRateRefused,
         UnitAreasError::TooManyVoxels => RegistrationRefusal::TooManyVoxels,
-        // Turned into one with the name of the agent before
-        UnitAreasError::SensorInUse { .. } => RegistrationRefusal::BrainNotReady,
+        UnitAreasError::PlaceTaken { unit } => RegistrationRefusal::PlaceTaken { unit },
+        UnitAreasError::AreaInUse => RegistrationRefusal::AreaInUse,
+        UnitAreasError::StimulatedAreaDeleted { place } => RegistrationRefusal::StimulatedAreaDeleted { place },
+        UnitAreasError::ChangeRefused { reason } => RegistrationRefusal::ChangeRefused { reason },
+        UnitAreasError::ChangedInPart => RegistrationRefusal::ChangedInPart,
+        UnitAreasError::StaysPaused => RegistrationRefusal::BrainStaysPaused,
+        UnitAreasError::NoFreeGroup { unit } => RegistrationRefusal::NoFreeGroup { unit },
+        UnitAreasError::NoRoom { reason } => RegistrationRefusal::NoRoom { reason },
     }
 }
 

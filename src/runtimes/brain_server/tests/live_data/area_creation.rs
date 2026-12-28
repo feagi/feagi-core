@@ -1,6 +1,7 @@
 //! An agent that registers gets the areas the genome lacks, all of them or none
 
 use super::*;
+use super::genome::connected_genome;
 use crate::runtimes::brain_server::old_formats::registration::LegacyRegistration;
 use crate::runtimes::brain_server::agent_unit::AgentUnit;
 use crate::feagi_genome::basis::cortical_unit::{MotorUnit, SensorUnit};
@@ -12,15 +13,16 @@ use std::net::TcpStream;
 
 struct Brain {
     zenoh: SocketAddr,
+    rest: SocketAddr,
     worker: DesignerBrainServerWorker,
 }
 
 impl Brain {
     fn start() -> Self {
-        let zenoh = free_address();
+        let (zenoh, rest) = (free_address(), free_address());
         let genome = sensor_to_motor_genome(BURSTS_PER_SECOND);
-        let worker = start_brain_that(zenoh, free_address(), genome, true);
-        Self { zenoh, worker }
+        let worker = start_brain_that(zenoh, rest, genome, true);
+        Self { zenoh, rest, worker }
     }
 }
 
@@ -32,16 +34,12 @@ fn infrared() -> CorticalUnitSpawnRequest {
 fn missing_areas_are_made_once() {
     let brain = Brain::start();
     let units = [proximity(), infrared(), servo().with_group(1)];
-    let first = connection(brain.zenoh, "first", &units).unwrap();
-    let accepted = first.registration();
-    // All but the one of the proximity sensor, which the genome has
-    let missing = (0u8..).zip(&accepted.areas).filter(|(_, area)| area.unit != 0).map(|(place, _)| place);
-    let made: Vec<u8> = accepted.created.iter().map(|(place, _)| *place).collect();
-    assert_eq!(made, missing.collect::<Vec<_>>());
-    first.close();
-
-    let again = connection(brain.zenoh, "again", &units).unwrap();
-    assert!(again.registration().created.is_empty());
+    let before = area_count(brain.rest);
+    connection(brain.zenoh, "first", &units).unwrap().close();
+    let made = area_count(brain.rest);
+    assert!(made > before, "the genome has only the proximity sensor's area");
+    let again = connection_once_free(brain.zenoh, "first", &units).unwrap();
+    assert_eq!(area_count(brain.rest), made);
     again.close();
     stop_brain(brain.worker);
 }
@@ -49,20 +47,14 @@ fn missing_areas_are_made_once() {
 #[test]
 fn nothing_is_made_for_a_registration_that_is_refused() {
     let brain = Brain::start();
-    let refused = |units: &[CorticalUnitSpawnRequest]| match connection(brain.zenoh, "refused", units) {
-        Err(ConnectionError::Refused(refusal)) => refusal,
-        Err(other) => panic!("{other}"),
-        Ok(_) => panic!("accepted"),
-    };
-    let feeds = connection(brain.zenoh, "feeds", &[proximity()]).unwrap();
-    assert!(matches!(refused(&[infrared(), proximity()]), RegistrationRefusal::SensorInUse { unit: 1, .. }));
-    let shorter = proximity().with_channel_size(0, [1, 1, 10]).unwrap();
-    assert!(matches!(refused(&[infrared(), shorter]), RegistrationRefusal::SizeDiffers(_)));
-    // Had one of the refused made it, it would not be listed here
-    let after = connection(brain.zenoh, "after", &[infrared()]).unwrap();
-    assert_eq!(after.registration().created.len(), 1);
-    after.close();
-    feeds.close();
+    let before = area_count(brain.rest);
+    let nowhere = [*b"nowhere!"];
+    let refused = stimulating_connection(brain.zenoh, "refused", &[infrared()], &nowhere);
+    assert!(matches!(
+        refused.map(Connection::close),
+        Err(ConnectionError::Refused(RegistrationRefusal::StimulatedAreaMissing { place: 0 }))
+    ));
+    assert_eq!(area_count(brain.rest), before);
     stop_brain(brain.worker);
 }
 
@@ -78,11 +70,107 @@ fn many_areas_are_made_within_the_wait_of_an_agent() {
             ]
         })
         .collect();
+    let before = area_count(brain.rest);
     let start = Instant::now();
     let many = connection(brain.zenoh, "many", &units).unwrap();
-    println!("{} areas made in {:?}", many.registration().created.len(), start.elapsed());
-    assert_eq!(many.registration().created.len(), 32);
+    println!("32 areas made in {:?}", start.elapsed());
+    assert_eq!(area_count(brain.rest), before + 32);
     many.close();
+    stop_brain(brain.worker);
+}
+
+fn areas(rest: SocketAddr) -> serde_json::Map<String, Value> {
+    let (status, body) = call(rest, "GET", "/v1/cortical_area/cortical_area/geometry", None);
+    assert_eq!(status, 200, "{body}");
+    body.as_object().unwrap().clone()
+}
+
+/// The groups it got, one per unit asked for. It leaves again
+fn groups_of(zenoh: SocketAddr, name: &str, units: &[CorticalUnitSpawnRequest]) -> Vec<u16> {
+    let agent = connection_once_free(zenoh, name, units).unwrap();
+    let groups = agent.registration().groups.to_vec();
+    agent.close();
+    groups
+}
+
+/// The areas of an agent are those of the units it asks for: nothing of another is touched
+#[test]
+fn the_areas_of_an_agent_follow_the_units_it_asks_for() {
+    let brain = Brain::start();
+    let genome = areas(brain.rest);
+    // The genome's proximity sensor has no owner, so it is taken as it is
+    assert_eq!(groups_of(brain.zenoh, "first", &[proximity()]), [0]);
+    assert_eq!(areas(brain.rest), genome);
+
+    groups_of(brain.zenoh, "first", &[proximity(), infrared()]);
+    let with_infrared = areas(brain.rest);
+    assert_eq!(with_infrared.len(), genome.len() + 1);
+
+    // A unit that is added leaves the others as they are
+    groups_of(brain.zenoh, "first", &[proximity(), infrared(), servo()]);
+    let with_servo = areas(brain.rest);
+    assert!(with_servo.len() > with_infrared.len());
+    assert!(with_infrared.iter().all(|(id, area)| with_servo.get(id) == Some(area)));
+
+    // A unit that is left out goes
+    groups_of(brain.zenoh, "first", &[proximity(), servo()]);
+    assert_eq!(areas(brain.rest).len(), with_servo.len() - 1);
+    stop_brain(brain.worker);
+}
+
+#[test]
+fn an_agent_that_comes_back_with_other_sizes_has_its_area_resized() {
+    let (zenoh, rest) = (free_address(), free_address());
+    let wide = |channels: u16| proximity().with_channels(channels.try_into().unwrap());
+    // As many channels as the sensor, as the engine can't project more channels onto fewer
+    let motor = |channels: u16| count_motor().with_channels(channels.try_into().unwrap());
+    let genome = connected_genome(BURSTS_PER_SECOND, &[wide(64), motor(64)], &[(0, 1)]);
+    let worker = start_brain_that(zenoh, rest, genome, true);
+    groups_of(zenoh, "eye", &[wide(64), motor(64)]);
+    let before = areas(rest);
+
+    assert_eq!(groups_of(zenoh, "eye", &[wide(128), motor(128)]), [0, 0]);
+    let after = areas(rest);
+    assert_eq!(after.len(), before.len());
+    assert_eq!(after.iter().filter(|(id, area)| before.get(*id) != Some(*area)).count(), 2);
+
+    // The wiring is kept: the sensor still moves the motor
+    let start = Instant::now();
+    let units = [wide(128), motor(128)];
+    let mut agent = FeagiAgent::new(network(zenoh), test_uuid("eye"), id("eye"), &units, SafeStop::LeftToController).unwrap();
+    next_burst(&mut agent);
+    agent.set_sensor(PROXIMITY, 0, 0, &[1.0]).unwrap();
+    agent.send();
+    while motor_value(&agent, MOTOR) == 0.0 {
+        next_burst(&mut agent);
+        assert!(start.elapsed() < LIMIT, "the motor never moved");
+    }
+    agent.disconnect();
+    stop_brain(worker);
+}
+
+#[test]
+fn every_uuid_gets_areas_of_its_own() {
+    let brain = Brain::start();
+    let first = connection(brain.zenoh, "first", &[infrared()]).unwrap();
+    let count = area_count(brain.rest);
+    // The same group, and the same name with another UUID
+    let units = heapless::Vec::from_slice(&[infrared()]).unwrap();
+    let twin = Connection::open(network(brain.zenoh), test_uuid("twin"), &id("first"), &units, &heapless::Vec::new()).unwrap();
+    assert_ne!(first.registration().groups, twin.registration().groups);
+    assert_eq!(area_count(brain.rest), count + 1);
+    first.close();
+    twin.close();
+    stop_brain(brain.worker);
+}
+
+#[test]
+fn a_registration_without_units_changes_nothing() {
+    let brain = Brain::start();
+    groups_of(brain.zenoh, "first", &[infrared()]);
+    let before = areas(brain.rest);
+    let _ = connection_once_free(brain.zenoh, "first", &[]).map(Connection::close);
+    assert_eq!(areas(brain.rest), before);
     stop_brain(brain.worker);
 }
 
@@ -240,22 +328,23 @@ fn old_registrations_over_rest_make_areas_and_are_kept() {
     let before = area_count(rest);
 
     let first = old_devices(&[("Infrared", 3, 10)]);
-    let body = json!({"agent_id": "rest-agent", "capabilities": {"device_registrations": first, "motor": {"rate_hz": 10.0}}});
+    let body = json!({"agent_id": uuid_text("rest"), "capabilities": {"device_registrations": first, "motor": {"rate_hz": 10.0}}});
     let (status, reply) = call(rest, "POST", "/v1/agent/register", Some(&body));
     assert_eq!((status, &reply["success"]), (200, &json!(true)), "{reply}");
     let made = reply["created"].as_array().unwrap().len();
     assert!(made > 0, "{reply}");
     assert_eq!(area_count(rest), before + made);
-    assert_kept(rest, "rest-agent", &first);
+    assert_kept(rest, &uuid_text("rest"), &first);
 
     let second = old_devices(&[("Infrared", 4, 10)]);
     let body = json!({"device_registrations": second});
-    let (status, reply) = call(rest, "POST", "/v1/agent/rest-agent/device_registrations", Some(&body));
+    let (status, reply) = call(rest, "POST", &format!("/v1/agent/{}/device_registrations", uuid_text("rest")), Some(&body));
     assert_eq!((status, &reply["success"]), (200, &json!(true)), "{reply}");
     let made_again = reply["created"].as_array().unwrap().len();
     assert!(made_again > 0, "{reply}");
-    assert_eq!(area_count(rest), before + made + made_again);
-    assert_kept(rest, "rest-agent", &second);
+    // The areas of the agent are those it asks for now, so the ones of the first call are gone
+    assert_eq!(area_count(rest), before + made_again);
+    assert_kept(rest, &uuid_text("rest"), &second);
 
     // What programs use of the old form comes back, also after being edited and saved again. As a window saves it, for
     // an agent that is connected, which capabilities/all lists
@@ -285,18 +374,18 @@ fn old_registrations_over_rest_make_areas_and_are_kept() {
         let (_, read) = call(rest, "GET", &format!("/v1/agent/{}/device_registrations", uuid_text("wired")), None);
         named = read["device_registrations"].clone();
     }
-    wired.close();
-    // The other agent's is as it was
-    assert_kept(rest, "rest-agent", &second);
-
-    // The first sensor has another size than its area, and the second one has no area
-    let wrong = old_devices(&[("Infrared", 3, 20), ("Shock", 1, 10)]);
+    // Nothing changes for an agent that is connected. The first sensor has another size than its area, and the
+    // second one has no area
+    let wrong = old_devices(&[("Infrared", 4, 20), ("Shock", 1, 10)]);
     let body = json!({"device_registrations": wrong});
-    let (status, reply) = call(rest, "POST", "/v1/agent/rest-agent/device_registrations", Some(&body));
+    let (status, reply) = call(rest, "POST", &format!("/v1/agent/{}/device_registrations", uuid_text("wired")), Some(&body));
     assert_eq!(status, 409, "{reply}");
     assert!(!reply["error_data"].as_array().unwrap().is_empty(), "{reply}");
-    assert_eq!(area_count(rest), before + made + made_again);
-    assert_kept(rest, "rest-agent", &second);
+    assert_eq!(area_count(rest), before + made_again);
+    assert_read_back(rest, &uuid_text("wired"), &named);
+    wired.close();
+    // The other agent's is as it was
+    assert_kept(rest, &uuid_text("rest"), &second);
     stop_brain(worker);
 }
 
@@ -307,7 +396,7 @@ fn a_motor_rate_of_no_brain_is_refused_over_rest_and_makes_nothing() {
     // A unit whose area the brain doesn't have
     let unit = AgentUnit { request: proximity(), name: None, step: None, described_channels: Vec::new() };
     for rate in [-1, 0] {
-        let body = json!({"agent_id": "trial", "units": [unit], "motor_rate_hz": rate});
+        let body = json!({"agent_id": uuid_text("trial"), "units": [unit], "motor_rate_hz": rate});
         let (status, reply) = call(rest, "POST", "/v1/agent/register", Some(&body));
         assert_ne!(status, 200, "{reply}");
         assert!(reply.to_string().contains("The motor rate must be above zero and at most the FEAGI refresh rate"), "{reply}");
@@ -322,7 +411,7 @@ fn areas_made_over_rest_are_called_as_the_program_named_the_unit() {
     let register = |group, name| {
         let mut devices = old_devices(&[("Infrared", group, 10)]);
         devices["input_units_and_encoder_properties"]["Infrared"][0][0]["friendly_name"] = json!(name);
-        let body = json!({"agent_id": "names", "capabilities": {"device_registrations": devices}});
+        let body = json!({"agent_id": uuid_text("names"), "capabilities": {"device_registrations": devices}});
         let (status, reply) = call(rest, "POST", "/v1/agent/register", Some(&body));
         assert_eq!(status, 200, "{reply}");
         reply["created"][0]["name"].clone()
@@ -418,7 +507,7 @@ fn a_saved_agent_keeps_the_sizes_the_old_form_cannot_say() {
 /// Sixteen sensors of each of two kinds, none of which the genome has
 fn many_sensors(agent: &str) -> Value {
     let sensors: Vec<_> = (1..=16).flat_map(|group| [("Infrared", group, 10), ("Shock", group, 10)]).collect();
-    json!({"agent_id": agent, "capabilities": {"device_registrations": old_devices(&sensors)}})
+    json!({"agent_id": uuid_text(agent), "capabilities": {"device_registrations": old_devices(&sensors)}})
 }
 
 fn start_rest_brain() -> (SocketAddr, SocketAddr, DesignerBrainServerWorker) {

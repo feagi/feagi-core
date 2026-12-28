@@ -2926,7 +2926,7 @@ fn every_area_of_an_agent_with_another_size_is_told_at_once_and_nothing_changes(
         units: units.iter().map(|unit| unit.with_channels(2.try_into().unwrap())).collect(),
         unit_names: Vec::new(),
         stimulated_areas: Vec::new(),
-        creation: None,
+        agent: None,
     };
     requester.questions.try_send(question).unwrap();
     assert!(block_on_thread(responder.answer_next(&mut brain.designer)));
@@ -3350,7 +3350,7 @@ use crate::feagi_genome::genome_worker::genome_server::brain_access::BrainAccess
 use crate::feagi_genome::genome_worker::genome_server::genome_copy::{answer_genome_copy, create_genome_copy_channels, GenomeCopyQuestion, GenomeCopyRequester, GenomeCopyResponder};
 use crate::feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{CorticalAreaEdit, CorticalAreaRequests, CorticalAreaResponses, EditCorticalAreaFeagiRequestMessage, OwnCorticalAreaChanges};
 use crate::feagi_genome::genome_worker::genome_server::requests::category_structs::GenomeManagerRequesters;
-use crate::feagi_genome::genome_worker::genome_server::unit_areas::{create_unit_areas_channels, CreationLimits, UnitAreasAnswerKind, UnitAreasQuestion, UnitAreasQuestionKind, UnitAreasRequester};
+use crate::feagi_genome::genome_worker::genome_server::unit_areas::{create_unit_areas_channels, AskingAgent, Changes, UnitAreasAnswerKind, UnitAreasQuestion, UnitAreasQuestionKind, UnitAreasRequester};
 use crate::feagi_genome::genome_worker::genome_server::worker_builder::GenomeManagerWorkerBuilder;
 use crate::feagi_genome::basis::cortical_unit::{CorticalUnitSpawnRequest, SensorUnit, Unit};
 use core::future::Future;
@@ -3808,7 +3808,7 @@ fn keeps_learned_forms_an_edit_and_a_registration_sent_during_a_copy_are_answere
         units: vec![CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::Infrared))],
         unit_names: Vec::new(),
         stimulated_areas: Vec::new(),
-        creation: Some(CreationLimits::default()),
+        agent: Some(AskingAgent { uuid: crate::feagi_agent_loop::registration::test_uuid("saver"), name: None, changes: Some(Changes { is_ready: true, ..Changes::default() }) }),
     };
     brain.unit_areas.questions.try_send(registration).unwrap();
     assert!(keeps_learned_forms_polled(&mut copy).is_none(), "the copy is held in the engine");

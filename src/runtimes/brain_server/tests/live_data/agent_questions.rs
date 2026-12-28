@@ -162,18 +162,18 @@ fn programs_register_over_rest_in_the_old_form() {
     let sends = connection(brain.zenoh, "sends", &[proximity()]).unwrap();
     let registered = ask(&brain, &format!("/v1/agent/{}/device_registrations", uuid_text("sends")))["device_registrations"].clone();
     let body = json!({ "device_registrations": registered }).to_string();
-    let (status, reply) = brain.call("POST", "/v1/agent/by_hand/device_registrations", &body);
+    let (status, reply) = brain.call("POST", &format!("/v1/agent/{}/device_registrations", uuid_text("by_hand")), &body);
     assert_eq!(status, 200, "{reply}");
     wait_for(
         &brain,
-        "/v1/agent/by_hand/device_registrations",
-        json!({ "device_registrations": registered, "agent_id": "by_hand" }),
+        &format!("/v1/agent/{}/device_registrations", uuid_text("by_hand")),
+        json!({ "device_registrations": registered, "agent_id": uuid_text("by_hand") }),
     );
     // Claimed nothing and connected nobody
     assert_eq!(ask(&brain, LIST), json!([uuid_text("sends")]));
 
     let capabilities = json!({ "device_registrations": registered, "motor": { "rate_hz": 100_000.0 } });
-    let body = json!({ "agent_id": "too_fast", "capabilities": capabilities }).to_string();
+    let body = json!({ "agent_id": uuid_text("too_fast"), "capabilities": capabilities }).to_string();
     let (status, reply) = brain.call("POST", "/v1/agent/register", &body);
     assert_eq!(status, 400, "{reply}");
 
@@ -183,7 +183,7 @@ fn programs_register_over_rest_in_the_old_form() {
         .unwrap()
         .push(registered["input_units_and_encoder_properties"]["Proximity"][0][0]["device_grouping"][0].clone());
     let body = json!({ "device_registrations": wider }).to_string();
-    let (status, reply) = brain.call("POST", "/v1/agent/wider/device_registrations", &body);
+    let (status, reply) = brain.call("POST", &format!("/v1/agent/{}/device_registrations", uuid_text("wider")), &body);
     assert_eq!(status, 409, "{reply}");
     sends.close();
     brain.stop();
@@ -246,9 +246,9 @@ fn the_health_check_counts_the_agents_and_says_when_they_change() {
     // A registration over REST connects nobody
     let registered = ask(&brain, &format!("/v1/agent/{}/device_registrations", uuid_text("sends")))["device_registrations"].clone();
     let body = json!({ "device_registrations": registered }).to_string();
-    let (status, reply) = brain.call("POST", "/v1/agent/by_hand/device_registrations", &body);
+    let (status, reply) = brain.call("POST", &format!("/v1/agent/{}/device_registrations", uuid_text("by_hand")), &body);
     assert_eq!(status, 200, "{reply}");
-    wait_for(&brain, "/v1/agent/by_hand/device_registrations", json!({ "device_registrations": registered, "agent_id": "by_hand" }));
+    wait_for(&brain, &format!("/v1/agent/{}/device_registrations", uuid_text("by_hand")), json!({ "device_registrations": registered, "agent_id": uuid_text("by_hand") }));
     assert_eq!(agents_in_health(&brain), (0, nobody));
     brain.stop();
 }

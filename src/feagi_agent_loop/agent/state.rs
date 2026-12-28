@@ -442,7 +442,7 @@ mod tests {
             assert_eq!(confirmation.take(burst(None)), ControlFlow::Continue(true), "round {round}");
         }
         assert_eq!(confirmation.take(AgentEvent::Nothing), ControlFlow::Continue(false));
-        assert_eq!(confirmation.take(AgentEvent::Connected { groups: Default::default(), changed_motors: Default::default() }), ControlFlow::Continue(true));
+        assert_eq!(confirmation.take(AgentEvent::Connected { groups: Default::default(), changed_motors: Default::default(), deleted_units: 0 }), ControlFlow::Continue(true));
         assert!(matches!(confirmation.take(burst(Some(8))), ControlFlow::Break(Outcome::Used(_))));
         let mut refused = Confirmation::new(Some(7));
         let report = BurstReport {
@@ -538,9 +538,9 @@ mod tests {
                 areas: self.areas.iter().copied().collect(),
                 stimulated_areas: Default::default(),
                 has_death_signal: false,
-                created: Default::default(),
                 groups: Default::default(),
                 changed_motors: Default::default(),
+                deleted_units: 0,
             };
             let node = FeagiNodeID::new_random();
             let (sensor_key, brain_keys) = (sensor_key(node, node), brain_frame_keys(node, node));

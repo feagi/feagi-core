@@ -96,13 +96,6 @@ fn edits() -> Vec<Case> {
             let (place, request) = (root_place(brain), CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::Gaze)));
             block_on_thread(brain.test.designer.create_cortical_unit(request, place, None, ResizeMemories::Refuse, None)).is_ok()
         }),
-        ("add missing units", brain, |brain| {
-            let units = [
-                CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::Infrared)).with_group(1),
-                CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::RotaryMotor)).with_group(1),
-            ];
-            block_on_thread(brain.test.designer.create_missing_unit_areas(&units, &[], |_| true)).is_ok()
-        }),
         ("add block", brain, |brain| {
             let block = brain.test.designer.to_storage().into_region(&brain.ids.region).unwrap();
             let request = AdditionRequest {

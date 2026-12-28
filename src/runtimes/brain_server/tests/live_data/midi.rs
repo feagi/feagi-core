@@ -107,12 +107,12 @@ fn missing_areas_of_instruments_are_made_once_and_used_again() {
     let places: Vec<(u8, u8)> = accepted.areas.iter().map(|area| (area.unit, area.area)).collect();
     // Notes and controls of each instrument, and all of them new
     assert_eq!(places, [(0, 0), (0, 1), (1, 0), (1, 1), (2, 0), (2, 1), (3, 0), (3, 1)]);
-    let made: Vec<usize> = accepted.created.iter().map(|(place, _)| usize::from(*place)).collect();
-    assert_eq!(made, (0..places.len()).collect::<Vec<_>>());
+    let groups = accepted.groups.clone();
     first.close();
 
-    let again = connection(zenoh, "again", &units).unwrap();
-    assert!(again.registration().created.is_empty());
+    // The same agent again gets the areas it has
+    let again = connection_once_free(zenoh, "first", &units).unwrap();
+    assert_eq!(again.registration().groups, groups);
     assert_eq!(again.registration().areas.len(), places.len());
     again.close();
     stop_brain(brain);

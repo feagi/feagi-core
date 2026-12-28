@@ -55,8 +55,8 @@ const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(5);
 /// Pause between two tries to register.
 const REGISTRATION_RETRY_PAUSE: Duration = Duration::from_millis(100);
 
-/// How long an agent that the brain still counts as connected is tried again: longer than the brain keeps one that left
-const ELSEWHERE_TIMEOUT: Duration = Duration::from_secs(20);
+/// A little over the time the brain keeps a program it lost. Refused for longer, another program has the UUID
+const ELSEWHERE_TIMEOUT: Duration = Duration::from_secs(12);
 
 /// Connection and timing parameters for [`RemoteFeagiRuntime`].
 #[derive(Debug, Clone)]
@@ -413,7 +413,7 @@ impl RemoteFeagiRuntime {
 
         let deadline = Instant::now() + config.registration_timeout;
         // An earlier run that ended without saying so holds its UUID until the brain gives it up
-        let elsewhere_deadline = deadline.max(Instant::now() + ELSEWHERE_TIMEOUT);
+        let elsewhere_deadline = Instant::now() + ELSEWHERE_TIMEOUT;
         let connection = loop {
             match Connection::open(network(config.server)?, config.agent_uuid, &agent, &units, &rewards.areas) {
                 Ok(connection) => break connection,
@@ -795,10 +795,10 @@ mod tests {
                 stimulated_areas: heapless::Vec::from_slice(&[[1, 1, 1], [2, 1, 1]]).unwrap(),
                 has_death_signal: false,
                 time_ms: 0,
-                created: Default::default(),
                 skipped_kinds: 0,
                 groups: Default::default(),
                 changed_motors: Default::default(),
+                deleted_units: 0,
             },
         }
     }

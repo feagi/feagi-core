@@ -556,13 +556,13 @@ fn the_largest_registration_fits_and_is_read_back() {
         stimulated_areas: heapless::Vec::from_slice(&[[u32::MAX; 3]; MAX_STIMULATED_AREAS_OF_AGENT]).unwrap(),
         has_death_signal: true,
         time_ms: u32::MAX,
-        created: heapless::Vec::from_slice(&[(u8::MAX, [u8::MAX; 8]); MAX_AREAS_OF_AGENT]).unwrap(),
         groups: heapless::Vec::from_slice(&[u16::MAX; MAX_UNITS_OF_AGENT]).unwrap(),
         changed_motors: (0..MAX_UNITS_OF_AGENT as u8).fold(UnitSet::default(), |mut units, unit| {
             units.insert(unit);
             units
         }),
         skipped_kinds: u32::MAX,
+        deleted_units: u8::MAX,
     };
     let first = MAX_AREAS_OF_AGENT as u16;
     assert_eq!(accepted.number_of_stimulated_area(0), Some(first));

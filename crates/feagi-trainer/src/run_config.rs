@@ -103,6 +103,10 @@ pub struct RunConfig {
     /// tasks use their own settings, other tasks emit no verdict.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verdict: Option<crate::contracts::VerdictRequest>,
+    /// The brain keeps the areas of the run's agent by this UUID, so the same units go with the same one. Read by the
+    /// command line, whose argument goes before it. Not part of run provenance
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_uuid: Option<String>,
 }
 
 impl RunConfig {
@@ -478,10 +482,6 @@ pub struct AgentIdentity {
     pub auth_token: [u8; 32],
 }
 
-/// Of the command line's own runs, made once
-#[cfg(feature = "remote-runtime")]
-const COMMAND_LINE_UUID: &str = "8f0c2a4e-6d1b-4f7a-9c35-2b8e1d704a93";
-
 #[cfg(feature = "remote-runtime")]
 impl RemoteConnection {
     /// The address in [`registration_endpoint`](Self::registration_endpoint).
@@ -554,13 +554,13 @@ impl RunConfig {
         manifest: &DatasetManifest,
         samples: &PlannedSamples,
         connection: &RemoteConnection,
+        agent_uuid: feagi_core::interop::node::agent_uuid::AgentUuidBytes,
     ) -> Result<(crate::contracts::RunSummary, crate::contracts::Scorecard), TrainerError> {
         // CLI convenience: the same assembly as the observed path, but events are dropped and the
         // run is never cancelled. Keeps a single assembly path (DRY) so the CLI and the desktop
         // host (ADR-011) cannot diverge.
         let identity = AgentIdentity {
-            agent_uuid: feagi_core::interop::node::agent_uuid::AgentUuidBytes::from_uuid_text(COMMAND_LINE_UUID)
-                .expect("a UUID that was made for this"),
+            agent_uuid,
             manufacturer: "feagi-trainer".to_string(),
             agent_name: "trainer-cli".to_string(),
             agent_version: 1,
@@ -967,6 +967,7 @@ mod tests {
             },
             audio_imitation: None,
             verdict: None,
+            agent_uuid: None,
         }
     }
 
@@ -1297,7 +1298,7 @@ mod tests {
     #[cfg(feature = "remote-runtime")]
     fn agent_identity() -> AgentIdentity {
         AgentIdentity {
-            agent_uuid: feagi_core::interop::node::agent_uuid::AgentUuidBytes::from_uuid_text(COMMAND_LINE_UUID).expect("a UUID"),
+            agent_uuid: feagi_core::interop::node::agent_uuid::AgentUuidBytes::from_uuid_text("8f0c2a4e-6d1b-4f7a-9c35-2b8e1d704a93").expect("a UUID"),
             manufacturer: "feagi-trainer".to_string(),
             agent_name: "feagi-trainer-test".to_string(),
             agent_version: 1,

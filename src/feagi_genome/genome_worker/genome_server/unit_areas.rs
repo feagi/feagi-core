@@ -6,12 +6,17 @@ use crate::feagi_genome::basis::cortical_area::cortical_identifiers::inner::Cort
 use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::feagi_genome::basis::cortical_area::foundation::signal::CoreSignal;
 use crate::feagi_genome::basis::cortical_area::foundation::CorticalIdentifierFoundation;
-use crate::feagi_genome::basis::cortical_unit::{AreaCoding, CorticalUnitSpawnRequest, CreationFailure, Frames, Unit, UnitArea, UnitAreaRole};
+use crate::feagi_genome::basis::cortical_unit::{CorticalUnitSpawnRequest, CreationFailure, Unit, UnitArea, UnitAreaRole};
 use crate::feagi_genome::data::containers::cortical_area::CorticalAreaContainer;
 use crate::feagi_genome::data::genomes::designer::connectable::{asks_changes_of_on_off, is_supported, size_and_layout};
 pub(in crate::feagi_genome) use crate::feagi_genome::data::genomes::designer::connectable::NotStimulated;
-use crate::feagi_genome::data::genomes::designer::{GenomeDesigner, NotMade};
-use crate::feagi_connectome::connectome_basis::visualization::VisualizationStructureChangeCounter;
+use crate::feagi_genome::data::genomes::designer::{
+    owner_label, AppliedRegistration, GenomeDesigner, Registration, RegistrationFailed, RegistrationRefused, UnitAction,
+};
+use crate::basis::feagi_info;
+use crate::basis::observability::component;
+use crate::feagi_interop::node::agent_uuid::{AgentUuidBytes, AGENT_UUID_TEXT_LENGTH};
+use crate::feagi_agent_loop::registration::FeagiAgentIdentifier;
 use std::collections::HashMap;
 use crate::basis::neurons::CorticalAreaNeuronLocalIndex;
 use crate::basis::parallelism::feagi_channel::base_channels::base_channels::FeagiChannelBuilder;
@@ -56,7 +61,7 @@ pub enum UnitAreasQuestionKind {
 }
 
 /// Asks for the areas of these units, or says they are not used any more
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct UnitAreasQuestion {
     /// Given back with the answer
     pub number: u32,
@@ -67,18 +72,30 @@ pub struct UnitAreasQuestion {
     pub unit_names: Vec<Option<GivenName>>,
     /// Only for `Find`. The IDs of areas of any kind that will get extra charge
     pub stimulated_areas: Vec<[u8; 8]>,
-    /// Only for `Find`. Areas of the units that the genome doesn't have are made, all of them or none
-    pub creation: Option<CreationLimits>,
+    /// Only for `Find`. Who the units are of
+    pub agent: Option<AskingAgent>,
 }
 
-/// What has to hold before areas are made, as nothing is made for a registration that is refused anyway
-#[derive(Debug, Default)]
-pub struct CreationLimits {
+/// The agent a `Find` is for. Its own units are found first, in the group each is in
+#[derive(Debug, Clone)]
+pub struct AskingAgent {
+    pub uuid: AgentUuidBytes,
+    /// None: the name the brain knows it by stays
+    pub name: Option<FeagiAgentIdentifier>,
+    /// None if nothing may be made, resized, taken or deleted for it
+    pub changes: Option<Changes>,
+}
+
+/// Makes the areas of the agent exactly the units asked for, all checked before anything is changed
+#[derive(Debug, Clone, Default)]
+pub struct Changes {
     pub motor_rate_hz: Option<f32>,
     /// What the stimulated areas may have together
     pub max_stimulated_voxels: u32,
-    /// The numbers of the questions of the agents that stay. A sensor one of them feeds is not for this one
-    pub other_agents: Vec<u32>,
+    /// The numbers of the questions of the agent's own sessions that end with this
+    pub ending: Vec<u32>,
+    /// Whether whoever asks is ready for areas to change. If not and one would, the answer says so and nothing changes
+    pub is_ready: bool,
 }
 
 /// What an answer says
@@ -116,6 +133,17 @@ pub struct UnitAreasAnswer<FIQ: FeagiIndexQuantization> {
     pub size_conflicts: Vec<SizeConflict>,
     /// The places in `areas` of those that were made for this question
     pub created: Vec<(u8, CorticalIdentifier)>,
+    /// Nothing changed, and nothing else is said: ask again once ready, see [`Changes::is_ready`]
+    pub is_change_needed: bool,
+    /// The group of each unit of the question, in its order
+    pub groups: Vec<u16>,
+    /// The agent the question was for
+    pub owner: Option<AgentUuidBytes>,
+    /// Its motor units that were made, resized, taken over or completed, by kind and the group asked for. Also after a
+    /// change that was made in part
+    pub changed_motors: Vec<(Unit, u16)>,
+    /// Units of its record that were deleted
+    pub deleted_units: u8,
     /// Only for `Stimulate`
     pub stimuli: Stimuli<FIQ>,
 }
@@ -192,24 +220,29 @@ pub enum UnitAreasError {
     StimulatedAreaMissing { place: u8 },
     #[error("Stimulated area {place} is of a kind that can't be stimulated")]
     StimulatedAreaNotSupported { place: u8 },
+    #[error("A cortical area where part of unit {unit} belongs has another size or belongs to another agent. Delete it, or ask for another group")]
+    PlaceTaken { unit: u8 },
+    #[error("A cortical area that would change is in use by another agent. Stop that agent's program first")]
+    AreaInUse,
+    #[error("This change would delete a cortical area that the agent asks to stimulate. Take it out of the areas to stimulate")]
+    StimulatedAreaDeleted { place: u8 },
+    /// Nothing changed
+    #[error("The brain could not change the areas of this agent: {reason}")]
+    ChangeRefused { reason: CreationFailure },
+    #[error("The change was only partly made, and the brain is paused. Make the embodiment safe, then load your last saved brain")]
+    ChangedInPart,
+    #[error("The brain is paused after an earlier failure and can't be changed. Load the brain again, or restart FEAGI")]
+    StaysPaused,
+    #[error("No group is free for another unit {unit}. Delete areas of this kind that you don't need")]
+    NoFreeGroup { unit: u8 },
+    #[error("There is no room for this change: {reason}. Ask for smaller sizes or fewer units. Nothing was changed")]
+    NoRoom { reason: CreationFailure },
     #[error("Area {area} of unit {unit} is missing and was not made: {reason}")]
     NotCreated { unit: u8, area: u8, reason: CreationFailure },
     #[error("The motor rate is above the burst rate")]
     MotorRateRefused,
     #[error("The areas have too many voxels")]
     TooManyVoxels,
-    /// `agent` is the number of the question of the agent that feeds it
-    #[error("Area {area} of unit {unit} is a sensor another agent feeds")]
-    SensorInUse { unit: u8, area: u8, agent: u32 },
-}
-
-impl From<NotMade> for UnitAreasError {
-    fn from(not_made: NotMade) -> Self {
-        match not_made {
-            NotMade::NotSupportedYet { unit, area } => Self::NotSupportedYet { unit, area },
-            NotMade::Failed { unit, area, reason } => Self::NotCreated { unit, area, reason },
-        }
-    }
 }
 
 impl Recyclable for UnitAreasQuestion {
@@ -221,7 +254,7 @@ impl Recyclable for UnitAreasQuestion {
         self.units.clear();
         self.unit_names.clear();
         self.stimulated_areas.clear();
-        self.creation = None;
+        self.agent = None;
     }
 }
 
@@ -237,6 +270,11 @@ impl<FIQ: FeagiIndexQuantization> Recyclable for UnitAreasAnswer<FIQ> {
             refused: None,
             size_conflicts: Vec::new(),
             created: Vec::new(),
+            is_change_needed: false,
+            groups: Vec::new(),
+            owner: None,
+            changed_motors: Vec::new(),
+            deleted_units: 0,
             stimuli: Stimuli::default(),
         }
     }
@@ -250,6 +288,11 @@ impl<FIQ: FeagiIndexQuantization> Recyclable for UnitAreasAnswer<FIQ> {
         self.refused = None;
         self.size_conflicts.clear();
         self.created.clear();
+        self.is_change_needed = false;
+        self.groups.clear();
+        self.owner = None;
+        self.changed_motors.clear();
+        self.deleted_units = 0;
         self.stimuli.areas.clear();
         self.stimuli.signals.clear();
     }
@@ -281,10 +324,8 @@ pub type UnitAreasAsker<FIQ> = FeagiRequesterAlloc<UnitAreasQuestion, UnitAreasA
 pub struct UnitAreasResponder<FIQ: FeagiIndexQuantization> {
     questions: Receiver<UnitAreasQuestion>,
     answers: Transmitter<UnitAreasAnswer<FIQ>>,
-    /// The sensor areas noted for each question
-    sensors: HashMap<u32, Vec<CorticalIdentifier>>,
-    /// What was last refused for memory, and the genome it was refused for. Agents ask again several times a second
-    refused_for_memory: Option<(Vec<CorticalUnitSpawnRequest>, VisualizationStructureChangeCounter, UnitAreasError)>,
+    /// The agent of each question whose areas are noted as used
+    owners: HashMap<u32, AgentUuidBytes>,
     /// One more that asks, and gets each answer in reply to its question
     asker: Option<FeagiResponderAlloc<UnitAreasQuestion, UnitAreasAnswer<FIQ>>>,
     /// A hold or release that had no room yet
@@ -308,8 +349,7 @@ pub fn create_unit_areas_channels<FIQ: FeagiIndexQuantization>() -> (UnitAreasRe
         UnitAreasResponder {
             questions: questions_receiver,
             answers,
-            sensors: HashMap::new(),
-            refused_for_memory: None,
+            owners: HashMap::new(),
             asker: None,
             untold_hold: Cell::new(None),
         },
@@ -358,36 +398,49 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
     async fn answer(&mut self, genome: &mut GenomeDesigner<FIQ>, question: &UnitAreasQuestion, answer: &mut UnitAreasAnswer<FIQ>) {
         if question.kind == UnitAreasQuestionKind::Release {
             genome.release_areas_used_by_agent(question.number);
-            self.sensors.remove(&question.number);
+            self.owners.remove(&question.number);
             return;
         }
         if question.kind == UnitAreasQuestionKind::AreasChangedSeen {
             return;
         }
-        let mut looked = find_unit_areas(genome, &question.units, &mut answer.size_conflicts);
-        let mut made = Vec::new();
-        if let (Err(UnitAreasError::AreaMissing { .. }), Some(limits)) = (&looked, &question.creation) {
-            looked = match self.create_missing(genome, question, limits).await {
-                Ok(ids) => {
-                    made = ids;
-                    find_unit_areas(genome, &question.units, &mut answer.size_conflicts)
-                }
-                Err(error) => Err(error),
-            };
-        }
-        let found = looked
-            .and_then(|(areas, ids)| Ok((areas, ids, find_stimulated_areas(genome, &question.stimulated_areas)?)));
         answer.number = question.number;
         answer.bursts_per_second = genome.get_target_frequency().tick_frequency();
+        answer.owner = question.agent.as_ref().map(|agent| agent.uuid);
+        let mut made = Vec::new();
+        let mut units = question.units.clone();
+        if let Some(agent) = &question.agent {
+            let changes = agent.changes.as_ref().filter(|changes| !self.is_connected_besides(agent.uuid, &changes.ending));
+            if let Some(changes) = changes {
+                match self.change(genome, question, agent, changes, answer).await {
+                    Ok(Some(done)) => made = done.made,
+                    Ok(None) => {
+                        answer.is_change_needed = true;
+                        return;
+                    }
+                    Err(error) => {
+                        answer.refused = Some(error);
+                        return;
+                    }
+                }
+            }
+            for unit in &mut units {
+                if let Some(own) = genome.own_unit(&agent.uuid, unit.unit(), unit.group()) {
+                    *unit = unit.with_group(own.group);
+                }
+            }
+        }
+        let looked = find_unit_areas(genome, &units, &mut answer.size_conflicts);
+        let found = looked
+            .and_then(|(areas, ids)| Ok((areas, ids, find_stimulated_areas(genome, &question.stimulated_areas)?)));
         match found {
             Ok((areas, mut ids, (stimulated_areas, stimulated_ids))) => {
                 // `ids` is in the order of `areas` here
                 answer.created = (0u8..).zip(ids.iter().copied()).filter(|(_, id)| made.contains(id)).collect();
-                let sensors = areas
-                    .iter()
-                    .zip(&ids)
-                    .filter(|(area, _)| matches!(area.unit_area.role(), UnitAreaRole::Sensor { .. }));
-                self.sensors.insert(question.number, sensors.map(|(_, id)| *id).collect());
+                if let Some(agent) = &question.agent {
+                    self.owners.insert(question.number, agent.uuid);
+                }
+                answer.groups = units.iter().map(|unit| unit.group()).collect();
                 ids.extend(stimulated_ids);
                 // Whoever reads a motor is told when the brain dies
                 if areas.iter().any(|area| matches!(area.unit_area.role(), UnitAreaRole::Motor { .. })) {
@@ -429,56 +482,78 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
         }
     }
 
-    /// Makes what is missing, if nothing else stands in the way of the registration
-    async fn create_missing(
-        &mut self,
+    /// If a session of this agent that does not end with the question uses areas
+    fn is_connected_besides(&self, uuid: AgentUuidBytes, ending: &[u32]) -> bool {
+        self.owners.iter().any(|(number, owner)| *owner == uuid && !ending.contains(number))
+    }
+
+    /// Makes the areas of the agent those it asks for. None if areas would change and whoever asks is not ready
+    async fn change(
+        &self,
         genome: &mut GenomeDesigner<FIQ>,
         question: &UnitAreasQuestion,
-        limits: &CreationLimits,
-    ) -> Result<Vec<CorticalIdentifier>, UnitAreasError> {
-        let (stimulated, _) = find_stimulated_areas(genome, &question.stimulated_areas)?;
+        agent: &AskingAgent,
+        changes: &Changes,
+        answer: &mut UnitAreasAnswer<FIQ>,
+    ) -> Result<Option<AppliedRegistration>, UnitAreasError> {
+        let (stimulated, stimulated_ids) = find_stimulated_areas(genome, &question.stimulated_areas)?;
         let voxels = |size: &[u32; 3]| size.iter().fold(1u32, |voxels, side| voxels.saturating_mul(*side));
-        if stimulated.iter().fold(0u32, |sum, area| sum.saturating_add(voxels(&area.size))) > limits.max_stimulated_voxels {
+        if stimulated.iter().fold(0u32, |sum, area| sum.saturating_add(voxels(&area.size))) > changes.max_stimulated_voxels {
             return Err(UnitAreasError::TooManyVoxels);
         }
         let bursts_per_second = genome.get_target_frequency().tick_frequency();
-        if limits.motor_rate_hz.is_some_and(|rate| is_above_burst_rate(rate, bursts_per_second)) {
+        if changes.motor_rate_hz.is_some_and(|rate| is_above_burst_rate(rate, bursts_per_second)) {
             return Err(UnitAreasError::MotorRateRefused);
         }
-        for (unit, request) in question.units.iter().enumerate() {
-            let checked = request.check().expect("was checked when the areas were looked for");
-            for asked in checked.areas(0).map(|new| new.unit_area()) {
-                if !matches!(asked.role(), UnitAreaRole::Sensor { .. }) {
-                    continue;
-                }
-                let there = genome
-                    .get_cortical_areas()
-                    .iter()
-                    .find(|(_, (container, _))| container.get_unit_area().is_some_and(|other| other.occupies_same_place(&asked)));
-                let Some((id, _)) = there else { continue };
-                let feeds_it = |agent: &&u32| self.sensors.get(*agent).is_some_and(|sensors| sensors.contains(id));
-                if let Some(&agent) = limits.other_agents.iter().find(feeds_it) {
-                    return Err(UnitAreasError::SensorInUse {
-                        unit: unit as u8,
-                        area: asked.area(),
-                        agent,
-                    });
-                }
+        let label = match &agent.name {
+            Some(name) => owner_label(name.as_str()),
+            None => genome.label_of_owner(&agent.uuid),
+        };
+        let asked = Registration {
+            owner: agent.uuid,
+            label,
+            units: &question.units,
+            stimulated: &stimulated_ids,
+            unit_names: &question.unit_names,
+            ending: &changes.ending,
+        };
+        if !changes.is_ready {
+            let plan = genome.plan_registration(&asked).await.map_err(|error| refusal(genome, &error, &stimulated_ids))?;
+            if !plan.leaves_areas_as_they_are() {
+                return Ok(None);
             }
         }
-        if let Some((units, version, error)) = &self.refused_for_memory {
-            if *units == question.units && *version == genome.structure_version() {
-                return Err(*error);
+        let left_out = genome.units_left_out(&agent.uuid, &question.units);
+        let applied = genome.apply_registration(&asked).await;
+        match &applied {
+            Ok(done) | Err(RegistrationFailed::ChangedInPart { done, .. }) | Err(RegistrationFailed::NotResumed { done, .. })
+                if !done.deleted.is_empty() =>
+            {
+                answer.deleted_units = left_out;
             }
+            _ => {}
         }
-        let made = genome.create_missing_unit_areas(&question.units, &question.unit_names, is_supported).await;
-        made.map_err(|not_made| {
-            let error = UnitAreasError::from(not_made);
-            if matches!(error, UnitAreasError::NotCreated { reason: CreationFailure::NotEnoughMemory { .. }, .. }) {
-                self.refused_for_memory = Some((question.units.clone(), genome.structure_version(), error));
+        match applied {
+            Ok(done) => {
+                say_done(&agent.uuid, &asked.label, &done);
+                answer.changed_motors = changed_motors(&done);
+                Ok(Some(done))
             }
-            error
-        })
+            Err(RegistrationFailed::Refused(error)) => Err(refusal(genome, &error, &stimulated_ids)),
+            // Nothing changed
+            Err(RegistrationFailed::Step(step)) => Err(UnitAreasError::ChangeRefused { reason: genome.failure_of_step(&step) }),
+            Err(RegistrationFailed::ChangedInPart { done, .. }) => {
+                say_done(&agent.uuid, &asked.label, &done);
+                answer.changed_motors = changed_motors(&done);
+                Err(UnitAreasError::ChangedInPart)
+            }
+            Err(RegistrationFailed::NotResumed { done, .. }) => {
+                say_done(&agent.uuid, &asked.label, &done);
+                answer.changed_motors = changed_motors(&done);
+                Err(UnitAreasError::StaysPaused)
+            }
+            Err(RegistrationFailed::FailedAndNotResumed { .. }) => Err(UnitAreasError::StaysPaused),
+        }
     }
 
     /// Says that all areas found so far can't be used any more. To be called when the whole genome was replaced, before the next
@@ -512,6 +587,63 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
         answer.kind = UnitAreasAnswerKind::Stimulate;
         answer.stimuli = stimuli;
         self.answers.try_send(answer).is_ok()
+    }
+}
+
+fn changed_motors(done: &AppliedRegistration) -> Vec<(Unit, u16)> {
+    let changed = done.units.iter().filter(|unit| unit.action != UnitAction::Kept && matches!(unit.kind, Unit::Motor(_)));
+    changed.map(|unit| (unit.kind, unit.asked_group)).collect()
+}
+
+/// Every area that was made, resized, taken or deleted for an agent goes into the log
+fn say_done(uuid: &AgentUuidBytes, name: &str, done: &AppliedRegistration) {
+    let mut buffer = [0; AGENT_UUID_TEXT_LENGTH];
+    let uuid = uuid.write_uuid_text(&mut buffer);
+    let changes = [
+        ("Made", &done.made),
+        ("Resized", &done.resized),
+        ("Took over", &done.taken_over),
+        ("Completed", &done.completed),
+        ("Deleted", &done.deleted),
+    ];
+    for (what, ids) in changes {
+        for id in ids {
+            let id = id.to_base_64();
+            feagi_info!(component::GENOME, "{} area {} for agent {:?} ({})", what, id.as_str(), name, uuid);
+        }
+    }
+    for (memory, count) in &done.forgotten {
+        let id = memory.to_base_64();
+        feagi_info!(component::GENOME, "Memory area {} forgot {} memories for agent {:?} ({})", id.as_str(), count, name, uuid);
+    }
+}
+
+/// Why a registration is refused, as whoever asks is told
+fn refusal<FIQ: FeagiIndexQuantization>(
+    genome: &GenomeDesigner<FIQ>,
+    error: &RegistrationRefused<FIQ>,
+    stimulated: &[CorticalIdentifier],
+) -> UnitAreasError {
+    use RegistrationRefused as Refused;
+    // A registration has no more units than a byte counts
+    let place = |unit: usize| u8::try_from(unit).unwrap_or(u8::MAX);
+    let failed = UnitAreasError::ChangeRefused { reason: CreationFailure::Failed };
+    match error {
+        Refused::EngineDamaged => UnitAreasError::StaysPaused,
+        Refused::UnitAskedTwice { unit } | Refused::Request { unit, .. } => UnitAreasError::UnitRefused { unit: place(*unit) },
+        Refused::NotSupportedYet { unit, area } => UnitAreasError::NotSupportedYet { unit: place(*unit), area: *area },
+        Refused::PlaceTaken { unit, .. } => UnitAreasError::PlaceTaken { unit: place(*unit) },
+        Refused::AreaUsedByAgent(_) => UnitAreasError::AreaInUse,
+        Refused::Create { unit, error } => UnitAreasError::NotCreated { unit: place(*unit), area: 0, reason: genome.failure_of_create(error) },
+        Refused::StimulatedAreaDeleted(id) => UnitAreasError::StimulatedAreaDeleted {
+            place: place(stimulated.iter().position(|asked| asked == id).unwrap_or_default()),
+        },
+        Refused::Room(error) => match genome.failure_of(error) {
+            reason @ CreationFailure::NotEnoughMemory { .. } => UnitAreasError::NoRoom { reason },
+            reason => UnitAreasError::ChangeRefused { reason },
+        },
+        Refused::NoFreeGroup { unit } => UnitAreasError::NoFreeGroup { unit: place(*unit) },
+        Refused::Resize { .. } | Refused::Delete(_) => failed,
     }
 }
 

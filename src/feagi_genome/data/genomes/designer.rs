@@ -101,10 +101,7 @@ mod resize;
 #[cfg(all(test, feature = "std", feature = "burst-cpu"))]
 mod tests;
 mod units;
-// Its callers come with the registration
-#[cfg_attr(not(test), allow(dead_code))]
 mod registration_apply;
-#[cfg_attr(not(test), allow(dead_code))]
 mod registration_plan;
 pub(in crate::feagi_genome) mod connectable;
 #[cfg_attr(not(test), allow(dead_code))]
@@ -129,8 +126,9 @@ pub(in crate::feagi_genome) use ports::{EditRegionPortsError, RegionPortView, Re
 pub(in crate::feagi_genome) use regions::{DeleteBrainRegionAndMembersError, EditBrainRegionError, MemberRelocation, RegionMember};
 pub(in crate::feagi_genome) use regions::MoveReport;
 pub(in crate::feagi_genome) use resize::{voxel_dimensions, ForgettingMemoryArea, ResizeCorticalAreaError, ResizeMemories, ResizeNeeded, ResizedForMemories, MOST_AREAS_PER_RESIZE};
-pub(in crate::feagi_genome) use missing_units::NotMade;
-pub(in crate::feagi_genome) use unit_owners::{check_owner_record, NotForgotten, OwnedUnit, OwnerLabel, OwnerRecord, OwnerRecords, WrongOwnerRecord};
+pub(in crate::feagi_genome) use registration_apply::{AppliedRegistration, FailedStep, RegistrationFailed};
+pub(in crate::feagi_genome) use registration_plan::{Registration, RegistrationRefused, UnitAction};
+pub(in crate::feagi_genome) use unit_owners::{owner_label, check_owner_record, NotForgotten, OwnedUnit, OwnerLabel, OwnerRecord, OwnerRecords, WrongOwnerRecord};
 pub(in crate::feagi_genome) use units::{CreateCorticalUnitError, NewUnitPlace, UnitAreasMade};
 
 pub(in crate::feagi_genome) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {

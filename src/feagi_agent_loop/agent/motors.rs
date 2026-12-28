@@ -890,9 +890,9 @@ pub(super) mod tests {
             areas: (0..).zip(sizes).map(|(area, &size)| RegisteredArea { unit: 0, area, size }).collect(),
             stimulated_areas: Default::default(),
             has_death_signal: false,
-            created: Default::default(),
             groups: Default::default(),
             changed_motors: Default::default(),
+            deleted_units: 0,
         };
         let registered = Registered {
             sensor_key: sensor_key(node, node),
@@ -1052,9 +1052,9 @@ pub(super) mod tests {
             areas,
             stimulated_areas: Default::default(),
             has_death_signal: false,
-            created: Default::default(),
             groups: Default::default(),
             changed_motors: Default::default(),
+            deleted_units: 0,
         };
         let registered = Registered {
             sensor_key: sensor_key(node, node),

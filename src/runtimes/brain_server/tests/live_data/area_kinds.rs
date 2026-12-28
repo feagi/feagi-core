@@ -218,7 +218,6 @@ fn sensors_of_changes_give_each_change_once() {
     let zenoh = free_address();
     let brain = start_brain_with_genome(zenoh, free_address(), connected_genome(BURSTS_PER_SECOND, &units, &[(0, 3), (1, 4), (2, 5)]));
     let found = connection(zenoh, "matched", &units).expect("accepted");
-    assert!(found.registration().created.is_empty(), "the areas of the brain are used");
     found.close();
 
     // One program sends the sensors, another reads what fires behind them

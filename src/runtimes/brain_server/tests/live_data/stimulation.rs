@@ -261,6 +261,11 @@ fn stimulating_agent(stand: &Stand, name: String) -> Connection {
         refused: None,
         size_conflicts: Vec::new(),
         created: Vec::new(),
+        is_change_needed: false,
+        groups: Vec::new(),
+        owner: None,
+        changed_motors: Vec::new(),
+        deleted_units: 0,
         stimuli: Stimuli::default(),
     };
     FeagiChannelTransmitter::try_send(&stand.answers, answer).ok().unwrap();

@@ -238,6 +238,18 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         self.unit_owners.get(owner)?.units.iter().find(|unit| unit.kind == kind && unit.asked_group == asked_group)
     }
 
+    /// How many units of the owner's record are not among these
+    pub(in crate::feagi_genome) fn units_left_out(&self, owner: &AgentUuidBytes, asked: &[crate::feagi_genome::basis::cortical_unit::CorticalUnitSpawnRequest]) -> u8 {
+        let is_asked = |own: &OwnedUnit| asked.iter().any(|unit| unit.unit() == own.kind && unit.group() == own.asked_group);
+        let left_out = self.unit_owners.get(owner).map_or(0, |record| record.units.iter().filter(|own| !is_asked(own)).count());
+        u8::try_from(left_out).unwrap_or(u8::MAX)
+    }
+
+    /// Empty if the brain has no record of the owner
+    pub(in crate::feagi_genome) fn label_of_owner(&self, owner: &AgentUuidBytes) -> OwnerLabel {
+        self.unit_owners.get(owner).map(|record| record.label.clone()).unwrap_or_default()
+    }
+
     pub(in crate::feagi_genome) fn owner_of(&self, area: &CorticalIdentifier) -> Option<AgentUuidBytes> {
         self.unit_owners
             .iter()

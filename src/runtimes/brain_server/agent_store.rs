@@ -7,18 +7,13 @@ use crate::feagi_interop::node::agent_uuid::{AgentUuidBytes, AGENT_UUID_TEXT_LEN
 /// More than can be registered at once, so there is always one that left to give up
 const MAX_STORED_AGENTS: usize = 256;
 
-/// What programs find an agent by: its UUID, or the ID it gave over REST. A name is only a label
+/// What programs find an agent by: its UUID. A name is only a label
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct AgentKey(String);
 
 impl AgentKey {
     pub(super) fn of_uuid(uuid: AgentUuidBytes) -> Self {
         Self(uuid.write_uuid_text(&mut [0; AGENT_UUID_TEXT_LENGTH]).to_owned())
-    }
-
-    /// An agent that registered over REST, by the ID it gave
-    pub(super) fn of(id: String) -> Self {
-        Self(id)
     }
 
     pub(super) fn as_str(&self) -> &str {

@@ -232,6 +232,11 @@ impl<Link> Default for AgentRegistry<Link> {
 }
 
 impl<Link> AgentRegistry<Link> {
+    /// Takes out what a registration of this agent from this node would replace
+    pub fn remove_replaced(&mut self, uuid: AgentUuidBytes, node_id: FeagiNodeID) -> Vec<RegisteredAgent<Link>> {
+        self.agents.extract_if(.., |agent| agent.uuid == uuid || agent.node_id == node_id).collect()
+    }
+
     pub fn agents(&self) -> &[RegisteredAgent<Link>] {
         &self.agents
     }

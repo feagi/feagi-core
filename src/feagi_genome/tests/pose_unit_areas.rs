@@ -7,8 +7,9 @@ use common::real_brain::{genome, RealBrain};
 use common::FIQ;
 use crate::basis::parallelism::block_on_thread;
 use crate::feagi_genome::genome_worker::genome_server::unit_areas::{
-    create_unit_areas_channels, CreationLimits, UnitAreasAnswer, UnitAreasAsker, UnitAreasError, UnitAreasQuestion, UnitAreasQuestionKind,
+    create_unit_areas_channels, AskingAgent, Changes, UnitAreasAnswer, UnitAreasAsker, UnitAreasError, UnitAreasQuestion, UnitAreasQuestionKind,
 };
+use crate::feagi_agent_loop::registration::test_uuid;
 use crate::feagi_io_units::{CorticalUnitSpawnRequest, Frames, MotorUnit, PoseSchema, Unit};
 use std::num::NonZeroU16;
 
@@ -37,15 +38,15 @@ fn start() -> (RealBrain, UnitAreasAsker<FIQ>) {
     (RealBrain::start_with_unit_areas(genome, responder), asker)
 }
 
-fn find(asker: &mut UnitAreasAsker<FIQ>, number: u32, unit: CorticalUnitSpawnRequest, may_create: bool) -> UnitAreasAnswer<FIQ> {
+fn find(asker: &mut UnitAreasAsker<FIQ>, number: u32, agent: &str, unit: CorticalUnitSpawnRequest, may_create: bool) -> UnitAreasAnswer<FIQ> {
     let question = UnitAreasQuestion {
         number,
         kind: UnitAreasQuestionKind::Find,
         units: vec![unit],
-        creation: may_create.then(|| CreationLimits {
-            motor_rate_hz: None,
-            max_stimulated_voxels: 0,
-            other_agents: Vec::new(),
+        agent: Some(AskingAgent {
+            uuid: test_uuid(agent),
+            name: None,
+            changes: may_create.then(|| Changes { is_ready: true, ..Changes::default() }),
         }),
         ..UnitAreasQuestion::default()
     };
@@ -57,11 +58,11 @@ fn every_schema_gets_an_area_only_when_areas_may_be_made_and_then_reuses_it() {
     for schema in SCHEMAS {
         let (brain, mut asker) = start();
 
-        let denied = find(&mut asker, 1, pose(schema, 1), false);
+        let denied = find(&mut asker, 1, "one", pose(schema, 1), false);
         assert_eq!(denied.refused, Some(UnitAreasError::AreaMissing { unit: 0, area: 0 }), "{schema:?}");
         assert!(denied.created.is_empty() && denied.areas.is_empty());
 
-        let made = find(&mut asker, 2, pose(schema, 1), true);
+        let made = find(&mut asker, 2, "one", pose(schema, 1), true);
         assert_eq!(made.refused, None, "{schema:?}");
         assert_eq!(made.created.len(), 1);
         let size = pose(schema, 1).check().unwrap().areas(0).next().unwrap().size();
@@ -69,7 +70,7 @@ fn every_schema_gets_an_area_only_when_areas_may_be_made_and_then_reuses_it() {
 
         // A motor may be read by any number, with or without the permission to make areas
         for (number, may_create) in [(3, false), (4, true)] {
-            let reused = find(&mut asker, number, pose(schema, 1), may_create);
+            let reused = find(&mut asker, number, "one", pose(schema, 1), may_create);
             assert_eq!(reused.refused, None, "{schema:?}");
             assert!(reused.created.is_empty());
             assert!(reused.areas[0].engine_index == made.areas[0].engine_index);
@@ -81,15 +82,15 @@ fn every_schema_gets_an_area_only_when_areas_may_be_made_and_then_reuses_it() {
 #[test]
 fn an_area_of_another_size_is_refused_and_never_replaced() {
     let (brain, mut asker) = start();
-    let made = find(&mut asker, 1, pose(PoseSchema::HumanBody, 1), true);
+    let made = find(&mut asker, 1, "one", pose(PoseSchema::HumanBody, 1), true);
     assert_eq!(made.refused, None);
 
     for may_create in [false, true] {
-        let refused = find(&mut asker, 2, pose(PoseSchema::HumanBody, 2), may_create);
+        let refused = find(&mut asker, 2, "one", pose(PoseSchema::HumanBody, 2), may_create);
         assert_eq!(refused.refused, Some(UnitAreasError::SizeDiffers));
         assert!(refused.created.is_empty() && refused.areas.is_empty());
     }
-    let kept = find(&mut asker, 3, pose(PoseSchema::HumanBody, 1), false);
+    let kept = find(&mut asker, 3, "one", pose(PoseSchema::HumanBody, 1), false);
     assert_eq!(kept.areas[0].size, made.areas[0].size);
     brain.stop();
 }
@@ -97,23 +98,23 @@ fn an_area_of_another_size_is_refused_and_never_replaced() {
 #[test]
 fn custom_does_not_take_the_human_body_area_of_the_same_depth() {
     let (brain, mut asker) = start();
-    let human = find(&mut asker, 1, pose(PoseSchema::HumanBody, 1), true);
+    let human = find(&mut asker, 1, "human", pose(PoseSchema::HumanBody, 1), true);
     assert_eq!(human.refused, None);
 
-    let denied = find(&mut asker, 2, pose(PoseSchema::Custom, 1), false);
+    let denied = find(&mut asker, 2, "human", pose(PoseSchema::Custom, 1), false);
     assert_eq!(denied.refused, Some(UnitAreasError::AreaMissing { unit: 0, area: 0 }));
 
-    let custom = find(&mut asker, 3, pose(PoseSchema::Custom, 1), true);
+    let custom = find(&mut asker, 3, "custom", pose(PoseSchema::Custom, 1), true);
     assert_eq!(custom.refused, None);
     assert_eq!(custom.created.len(), 1);
     assert!(custom.areas[0].engine_index != human.areas[0].engine_index);
 
-    let reused = find(&mut asker, 5, pose(PoseSchema::Custom, 1), false);
+    let reused = find(&mut asker, 5, "custom", pose(PoseSchema::Custom, 1), false);
     assert_eq!(reused.refused, None);
     assert!(reused.created.is_empty());
     assert!(reused.areas[0].engine_index == custom.areas[0].engine_index);
 
-    let kept = find(&mut asker, 4, pose(PoseSchema::HumanBody, 1), false);
+    let kept = find(&mut asker, 4, "human", pose(PoseSchema::HumanBody, 1), false);
     assert!(kept.areas[0].engine_index == human.areas[0].engine_index);
     brain.stop();
 }
@@ -121,7 +122,7 @@ fn custom_does_not_take_the_human_body_area_of_the_same_depth() {
 #[test]
 fn a_pose_unit_of_changes_is_refused_as_its_kind_does_not_allow_it() {
     let (brain, mut asker) = start();
-    let refused = find(&mut asker, 1, pose(PoseSchema::Custom, 1).with_frames(Frames::Incremental), true);
+    let refused = find(&mut asker, 1, "one", pose(PoseSchema::Custom, 1).with_frames(Frames::Incremental), true);
     assert_eq!(refused.refused, Some(UnitAreasError::UnitRefused { unit: 0 }));
     assert!(refused.created.is_empty());
     brain.stop();

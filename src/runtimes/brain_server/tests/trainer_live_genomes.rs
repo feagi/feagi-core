@@ -100,12 +100,17 @@ fn count_in_count_out() -> GenomeStorageLiteOrFull<Fiq> {
     };
     let (sensor, motor) = (add(count_input()), add(count_output()));
     add(misc_changes_input());
+    // Fires what the other fired, one burst later, for a second program that watches what fires: no program can read another's areas
+    let watched = add(count_output().with_group(1));
 
     let layout = || {
         let size = [usize::from(CLASSES), 1, BINS as usize, 1];
         NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(DimensionalCorticalAreaDimensions::new_from_usizes_unchecked(size))
     };
     let sensor_to_motor = ConnectivityRuleMapperProjector::init_generator(layout(), layout(), ())
+        .unwrap()
+        .into_enum();
+    let onwards = ConnectivityRuleMapperProjector::init_generator(layout(), layout(), ())
         .unwrap()
         .into_enum();
     let pleasure = CSTFoundationSignal::new_default_spawning_request_for::<Fiq, NMFeagiLegacyQuantStandard32Bit>(CoreSignal::Pleasure);
@@ -117,15 +122,16 @@ fn count_in_count_out() -> GenomeStorageLiteOrFull<Fiq> {
     let pleasure_to_motor = ConnectivityRuleMapperFirstToLast::init_generator(one_neuron, layout(), ())
         .unwrap()
         .into_enum();
-    for (entry, from, rule, mapper) in [
-        (1, sensor, ConnectivityRuleIdentifier::Projector, sensor_to_motor),
-        (2, pleasure, ConnectivityRuleIdentifier::FirstToLast, pleasure_to_motor),
+    for (entry, from, to, rule, mapper) in [
+        (1, sensor, motor, ConnectivityRuleIdentifier::Projector, sensor_to_motor),
+        (2, pleasure, motor, ConnectivityRuleIdentifier::FirstToLast, pleasure_to_motor),
+        (3, motor, watched, ConnectivityRuleIdentifier::Projector, onwards),
     ] {
         let synapses = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper).into_storage_or_generator_enum();
         builder
             .add_cortical_mapping_entry_voxel_to_voxel(
                 from,
-                motor,
+                to,
                 rule,
                 SMV2VMultiplierQuantEnum::Float32(synapses).into(),
                 Some(MappingEntryID::from_id_bytes([entry; 8])),

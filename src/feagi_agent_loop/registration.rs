@@ -208,8 +208,6 @@ pub struct AcceptedRegistration {
     pub stimulated_areas: heapless::Vec<[u32; 3], MAX_STIMULATED_AREAS_OF_AGENT>,
     /// If brain frames say when the Death area fires. So for an agent with a motor, if the brain has that area
     pub has_death_signal: bool,
-    /// The areas the brain made for this registration: the place of each in `areas`, and its ID
-    pub created: heapless::Vec<(u8, CorticalIdBytes), MAX_AREAS_OF_AGENT>,
     /// The parts of the description the brain doesn't know and left out, a bit for the number of each kind
     pub skipped_kinds: u32,
     /// The group each unit has in the brain, in the order of the request. It can differ from the one asked for
@@ -217,6 +215,9 @@ pub struct AcceptedRegistration {
     /// The motor units that the brain made, resized, took over or completed for this registration. Their wiring may now
     /// drive other joints than before, so a person should look before motion is allowed
     pub changed_motors: UnitSet,
+    /// Units that the brain deleted since the agent last showed that it heard, as they were not asked for any more. Their
+    /// names are in the log and over REST
+    pub deleted_units: u8,
 }
 
 impl AcceptedRegistration {
@@ -304,19 +305,19 @@ pub enum RegistrationRefusal {
     #[error("This agent's UUID is all zeros. Make a UUID once and give it to this agent")]
     NoAgentUuid,
     /// Also for a while after the agent crashed, so asking again helps
-    #[error("This agent is still connected from somewhere else. Stop the other program, or wait a moment if it just ended")]
+    #[error("A program with this agent's UUID is already connected. If this is another embodiment, give it its own UUID. If not, stop the other program, or wait a moment if it just ended")]
     AgentElsewhere,
     #[error("The units have too many areas")]
     TooManyAreas,
     #[error("The areas have too many voxels")]
     TooManyVoxels,
-    #[error("Unit {unit} asks for something its kind does not allow")]
+    #[error("Unit {unit} can't be set up as asked")]
     UnitRefused { unit: u8 },
     #[error("The brain has no area {area} for unit {unit} of this agent (both counted from 0). Add it to the brain, or remove the unit from the agent")]
     AreaMissing { unit: u8, area: u8 },
     #[error("The brain has other sizes or numbers of channels than the agent asks for: {0}. Change one of them so that both match")]
     SizeDiffers(SizeConflicts),
-    #[error("Area {area} of unit {unit} is of a kind that can't be connected yet")]
+    #[error("Unit {unit} can't be connected yet. Remove it from the agent")]
     NotSupportedYet { unit: u8, area: u8 },
     /// Only one agent at a time can give values to a sensor. Any number can read a motor
     #[error("Area {area} of unit {unit} is a sensor that already gets its values from {}. Disconnect that agent first", AgentInUse(used_by.as_ref()))]
@@ -331,6 +332,24 @@ pub enum RegistrationRefusal {
     CreationRefused { unit: u8, area: u8, reason: CreationFailure },
     #[error(transparent)]
     Description(ReadDescriptionError),
+    #[error("A cortical area where part of unit {unit} belongs has another size or belongs to another agent. Delete it, or ask for another group")]
+    PlaceTaken { unit: u8 },
+    #[error("A cortical area that would change is in use by another agent. Stop that agent's program first")]
+    AreaInUse,
+    #[error("This change would delete a cortical area that the agent asks to stimulate. Take it out of the areas to stimulate")]
+    StimulatedAreaDeleted { place: u8 },
+    /// Nothing changed
+    #[error("The brain could not change the areas of this agent: {reason}")]
+    ChangeRefused { reason: CreationFailure },
+    #[error("The change was only partly made, and the brain is paused. Make the embodiment safe, then load your last saved brain")]
+    ChangedInPart,
+    #[error("The brain is paused after an earlier failure and can't be changed. Load the brain again, or restart FEAGI")]
+    BrainStaysPaused,
+    #[error("No group is free for another unit {unit}. Delete areas of this kind that you don't need")]
+    NoFreeGroup { unit: u8 },
+    /// Nothing changed
+    #[error("There is no room for this change: {reason}. Ask for smaller sizes or fewer units. Nothing was changed")]
+    NoRoom { reason: CreationFailure },
 }
 
 /// The same name gives the same agent

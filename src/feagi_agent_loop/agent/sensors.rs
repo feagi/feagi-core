@@ -741,9 +741,9 @@ mod picture_tests {
             areas: Default::default(),
             stimulated_areas: Default::default(),
             has_death_signal: false,
-            created: Default::default(),
             groups: Default::default(),
             changed_motors: Default::default(),
+            deleted_units: 0,
             skipped_kinds: 0,
         };
         agent.finish_attempt(Ok(Registered { sensor_key: sensor_key(node, node), brain_keys: brain_frame_keys(node, node), registration }));

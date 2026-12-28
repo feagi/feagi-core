@@ -16,7 +16,7 @@ use crate::basis::parallelism::feagi_channel::base_channels::implementations::al
 use crate::feagi_connectome::connectome_burst::burst_basis::neuron_io::{create_neuron_io_channels, BurstLoopNeuronIo};
 use crate::runtimes::brain_server::peripheral_worker::{create_agent_question_channels, start_peripheral_worker, PeripheralWorker};
 use crate::feagi_genome::genome_worker::genome_server::unit_areas::{
-    FoundStimulatedArea, FoundUnitArea, Stimuli, UnitAreasAnswer, UnitAreasAnswerKind, UnitAreasQuestion, UnitAreasQuestionKind, UnitAreasRequester,
+    FoundStimulatedArea, FoundUnitArea, Stimuli, UnitAreasAnswer, UnitAreasAnswerKind, UnitAreasError, UnitAreasQuestion, UnitAreasQuestionKind, UnitAreasRequester,
 };
 use crate::feagi_interop::node::feagi_role::{FeagiRole, FeagiRoles};
 use crate::feagi_interop::transport::zenoh::zenoh_worker_builder::ZenohStdWorker;
@@ -143,6 +143,11 @@ impl Stand {
             refused: None,
             size_conflicts: Vec::new(),
             created: Vec::new(),
+            is_change_needed: false,
+            groups: Vec::new(),
+            owner: None,
+            changed_motors: Vec::new(),
+            deleted_units: 0,
             stimuli: Stimuli::default(),
         };
         FeagiChannelTransmitter::try_send(&self.answers, answer).ok().expect("room");
@@ -154,6 +159,146 @@ impl Stand {
         block_on_thread(self.zenoh.stop()).unwrap();
         self.zenoh.join().unwrap();
     }
+}
+
+/// An answer that has nothing but its number
+fn bare_answer(number: u32) -> UnitAreasAnswer<Fiq> {
+    UnitAreasAnswer {
+        number,
+        kind: UnitAreasAnswerKind::Find,
+        areas: Vec::new(),
+        stimulated_areas: Vec::new(),
+        death_signal: None,
+        bursts_per_second: BURSTS_PER_SECOND,
+        refused: None,
+        size_conflicts: Vec::new(),
+        created: Vec::new(),
+        is_change_needed: false,
+        groups: Vec::new(),
+        owner: None,
+        changed_motors: Vec::new(),
+        deleted_units: 0,
+        stimuli: Stimuli::default(),
+    }
+}
+
+impl Stand {
+    fn send_answer(&self, answer: UnitAreasAnswer<Fiq>) {
+        FeagiChannelTransmitter::try_send(&self.answers, answer).ok().expect("room");
+    }
+
+    /// Answers the check that areas would change, and gives the number of the question that then asks for it
+    fn let_areas_change(&mut self) -> u32 {
+        let number = self.next_of_kind(UnitAreasQuestionKind::Find);
+        self.send_answer(UnitAreasAnswer { is_change_needed: true, ..bare_answer(number) });
+        let start = Instant::now();
+        loop {
+            // As the burst loop does. The area question follows once it has taken what it was told
+            while self.burst_loop.input.try_recv_ref().is_ok() {}
+            assert!(start.elapsed() < LIMIT, "areas never asked to change");
+            // The release of a replaced session comes first
+            let Ok(question) = FeagiChannelReceiver::try_recv(&self.questions) else {
+                std::thread::sleep(Duration::from_millis(1));
+                continue;
+            };
+            if question.kind == UnitAreasQuestionKind::Find {
+                let changes = question.agent.and_then(|agent| agent.changes).expect("may change areas");
+                assert!(changes.is_ready && changes.ending.is_empty());
+                return question.number;
+            }
+        }
+    }
+
+    /// Voxels of agents that reached the burst loop within a short while, or as soon as some did
+    fn voxels_used(&mut self, is_expected: bool) -> usize {
+        let (start, mut voxels) = (Instant::now(), 0);
+        let wait = if is_expected { LIMIT } else { Duration::from_millis(200) };
+        while start.elapsed() < wait && !(is_expected && voxels > 0) {
+            while let Ok(input) = self.burst_loop.input.try_recv_ref() {
+                voxels += input.signals.len();
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        voxels
+    }
+}
+
+/// Connected with the proximity sensor of the answer
+fn connected_sensor(stand: &Stand, name: &'static str) -> Connection {
+    let address = stand.address;
+    let agent = std::thread::spawn(move || connection(address, name, &[proximity()]));
+    stand.answer_with_areas(&[proximity()], BURSTS_PER_SECOND);
+    agent.join().unwrap().expect("accepted")
+}
+
+#[test]
+fn a_refused_change_leaves_the_old_session_as_it_was() {
+    let mut stand = Stand::start_with(4, true);
+    let mut agent = connected_sensor(&stand, "keeps");
+    agent.begin_again(test_uuid("keeps"), &[servo()]);
+    let number = stand.next_of_kind(UnitAreasQuestionKind::Find);
+    let refused = Some(UnitAreasError::PlaceTaken { unit: 0 });
+    stand.send_answer(UnitAreasAnswer { refused, ..bare_answer(number) });
+    agent.send_sensor_frame(&sensor_frame(&agent, 1, 0, 0));
+    assert_eq!(stand.voxels_used(true), 1);
+    assert_eq!(stand.connected(), [uuid_text("keeps")]);
+    agent.close();
+    stand.stop();
+}
+
+#[test]
+fn what_is_sent_while_areas_change_reaches_no_area() {
+    let mut stand = Stand::start_with(4, true);
+    let mut agent = connected_sensor(&stand, "changes");
+    agent.send_sensor_frame(&sensor_frame(&agent, 1, 0, 0));
+    assert_eq!(stand.voxels_used(true), 1);
+
+    agent.begin_again(test_uuid("changes"), &[servo()]);
+    let number = stand.let_areas_change();
+    assert!(stand.connected().is_empty(), "the old session has ended");
+    agent.send_sensor_frame(&sensor_frame(&agent, 2, 0, 0));
+    assert_eq!(stand.voxels_used(false), 0);
+    stand.send_answer(bare_answer(number));
+    agent.close();
+    stand.stop();
+}
+
+/// Once areas change, the answer is waited for, however long it takes. The changed motors are told until the agent
+/// shows that it heard: by sending in its new session
+#[test]
+fn a_change_is_waited_for_and_told_until_heard() {
+    let mut stand = Stand::start_with(4, true);
+    let register = |address| std::thread::spawn(move || connection(address, "waits", &[proximity(), count_motor()]));
+
+    let agent = register(stand.address);
+    let number = stand.let_areas_change();
+    // Longer than a check that changes nothing may take
+    std::thread::sleep(Duration::from_millis(3500));
+    assert!(!agent.is_finished(), "refused while areas change");
+    let changed_motors = vec![(count_motor().unit(), count_motor().group())];
+    let owner = Some(test_uuid("waits"));
+    stand.send_answer(UnitAreasAnswer { owner, changed_motors, ..bare_answer(number) });
+    let first = agent.join().unwrap().expect("accepted");
+    assert!(first.registration().changed_motors.contains(1));
+    first.close();
+    stand.next_of_kind(UnitAreasQuestionKind::Release);
+
+    // As if the reply had got lost: nothing was sent in that session
+    let agent = register(stand.address);
+    stand.answer_with_areas(&[proximity(), count_motor()], BURSTS_PER_SECOND);
+    let second = agent.join().unwrap().expect("accepted");
+    assert!(second.registration().changed_motors.contains(1));
+    second.send_sensor_frame(&sensor_frame(&second, 1, 0, 0));
+    assert_eq!(stand.voxels_used(true), 1);
+    second.close();
+    stand.next_of_kind(UnitAreasQuestionKind::Release);
+
+    let agent = register(stand.address);
+    stand.answer_with_areas(&[proximity(), count_motor()], BURSTS_PER_SECOND);
+    let third = agent.join().unwrap().expect("accepted");
+    assert!(!third.registration().changed_motors.contains(1));
+    third.close();
+    stand.stop();
 }
 
 /// Registers once on a thread of its own, as that waits for the reply
@@ -269,6 +414,11 @@ fn an_agent_registers_again_when_the_areas_changed() {
         refused: None,
         size_conflicts: Vec::new(),
         created: Vec::new(),
+        is_change_needed: false,
+        groups: Vec::new(),
+        owner: None,
+        changed_motors: Vec::new(),
+        deleted_units: 0,
         stimuli: Stimuli::default(),
     };
     let mut agent = FeagiAgent::new(network(stand.address), test_uuid("robot"), id("robot"), &[count_motor()], SafeStop::LeftToController).unwrap();
@@ -347,6 +497,11 @@ fn a_dropped_attempt_waits_for_the_same_reply() {
         refused: None,
         size_conflicts: Vec::new(),
         created: Vec::new(),
+        is_change_needed: false,
+        groups: Vec::new(),
+        owner: None,
+        changed_motors: Vec::new(),
+        deleted_units: 0,
         stimuli: Stimuli::default(),
     };
     FeagiChannelTransmitter::try_send(&stand.answers, answer).ok().unwrap();
@@ -560,6 +715,11 @@ fn answer_without_areas(number: u32, kind: UnitAreasAnswerKind) -> UnitAreasAnsw
         refused: None,
         size_conflicts: Vec::new(),
         created: Vec::new(),
+        is_change_needed: false,
+        groups: Vec::new(),
+        owner: None,
+        changed_motors: Vec::new(),
+        deleted_units: 0,
         stimuli: Stimuli::default(),
     }
 }
