@@ -12,20 +12,17 @@
 
 use std::net::{SocketAddr, TcpListener};
 use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::OnceLock;
 
 const FIRST_PORT: u16 = 20_000;
 const PORTS_PER_PROCESS: u16 = 400;
 const PARTS: u16 = 30;
 
 pub fn free_address() -> SocketAddr {
-    static FIRST: AtomicU16 = AtomicU16::new(0);
+    static FIRST: OnceLock<u16> = OnceLock::new();
     static NEXT: AtomicU16 = AtomicU16::new(0);
-    let mut first = FIRST.load(Ordering::Relaxed);
-    if first == 0 {
-        let claimed = claim_part();
-        // Two tests of the process can come here at once. One part is used, and the other stays unused
-        first = FIRST.compare_exchange(0, claimed, Ordering::Relaxed, Ordering::Relaxed).map_or_else(|other| other, |_| claimed);
-    }
+    // Tests of one process that start together wait here, so that they claim one part and not one each
+    let first = *FIRST.get_or_init(claim_part);
     // Not tried by opening it first: the system can still hold a port for a moment after it was closed, and the server then
     // doesn't start
     let next = NEXT.fetch_add(1, Ordering::Relaxed);
