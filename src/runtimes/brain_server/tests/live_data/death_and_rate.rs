@@ -47,6 +47,44 @@ fn hears_of(connection: &Connection, number: u16) -> bool {
     false
 }
 
+/// Sends one signal to the Death area and waits until the agent with a motor hears of it. False if the brain refused the
+/// signal as too old. Panics if the news doesn't come although it wasn't refused, and says if the brain used the signal
+fn fire_death_once(moving: &Connection, number: u16, sensing: &Connection, area: u16, sequence: u32) -> bool {
+    let mut buffer = [0; 64];
+    let header = SensorHeader {
+        session: sensing.registration().session.get(),
+        sequence,
+        echo_ms: super::time_now(sensing),
+    };
+    let mut writer = FrameWriter::new_sensor(&mut buffer, header).unwrap();
+    writer.start_area(area).unwrap();
+    writer.write_voxel(0, 100.0).unwrap();
+    sensing.send_sensor_frame(writer.finish());
+
+    let (start, mut was_used, mut refused_at) = (Instant::now(), false, None::<Instant>);
+    while start.elapsed() < LIMIT {
+        if moving.read_next(|_, mut areas| areas.any(|area| area.number == number)).expect("connected") == Some(true) {
+            return true;
+        }
+        if let Some((refused, used)) = sensing.read_next(|header, _| (header.refused, header.sensor_note.used())).expect("connected") {
+            was_used |= used == Some(sequence);
+            match refused {
+                Some((of, FrameError::TooOld)) if of == sequence => refused_at = Some(Instant::now()),
+                Some(other) => panic!("the signal was refused: {other:?}"),
+                None => {}
+            }
+        }
+        // One that a late burst used is refused as well, and the news of it still comes
+        if refused_at.is_some_and(|at| at.elapsed() > Duration::from_secs(1)) {
+            assert!(!was_used, "signal {sequence} was used, but the agent with a motor never heard of the death");
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let taken = if was_used { "was used by the brain" } else { "was neither used nor refused, so it got lost on the way" };
+    panic!("the agent with a motor never heard of the death; signal {sequence} {taken}");
+}
+
 #[test]
 fn only_an_agent_with_a_motor_hears_that_the_brain_died() {
     let address = free_address();
@@ -59,21 +97,12 @@ fn only_an_agent_with_a_motor_hears_that_the_brain_died() {
     assert!(!hears_of(&moving, number), "nothing fired it yet");
 
     let area = sensing.registration().number_of_stimulated_area(0).unwrap();
-    // One that comes late on a busy computer is refused for its age, so it is sent again, as a body would do
-    let heard = (1..=5).any(|sequence| {
-        let mut buffer = [0; 64];
-        let header = SensorHeader {
-            session: sensing.registration().session.get(),
-            sequence,
-            echo_ms: super::time_now(&sensing),
-        };
-        let mut writer = FrameWriter::new_sensor(&mut buffer, header).unwrap();
-        writer.start_area(area).unwrap();
-        writer.write_voxel(0, 100.0).unwrap();
-        sensing.send_sensor_frame(writer.finish());
-        hears_of(&moving, number)
-    });
-    assert!(heard);
+    // Only one that the brain refused for its age may be sent again. After any other, the news has to come
+    let mut refusals = 0;
+    while !fire_death_once(&moving, number, &sensing, area, refusals + 1) {
+        refusals += 1;
+        assert!(refusals < 5, "every one of {refusals} signals was refused as too old");
+    }
     // Its frames have no areas at all
     for number in 0..=area + 1 {
         assert!(!hears_of(&sensing, number));
