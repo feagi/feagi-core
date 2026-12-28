@@ -203,7 +203,9 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectome<FIQ> {
             let (first, end) = (query.ages.start.max(1), query.ages.end.min(extent.held.saturating_add(1)));
             let number = end.saturating_sub(first);
             let mut words_read = 0;
-            let mut from = query.from_neuron.quant_to_usize();
+            // If the frame of the age a walk stopped at is gone, the position says nothing about the frame it starts in now
+            let is_same_start = !query.is_oldest_first || end == query.ages.end;
+            let mut from = if is_same_start { query.from_neuron.quant_to_usize() } else { 0 };
             'ages: for step in 0..number {
                 let age = if query.is_oldest_first { end - 1 - step } else { first + step };
                 if words_read >= WORDS_PER_ANSWER {

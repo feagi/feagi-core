@@ -51,6 +51,25 @@ fn call(address: SocketAddr, method: &str, path: &str, body: Option<&Value>) -> 
     (status, serde_json::from_str(&text).unwrap_or(Value::String(text)))
 }
 
+fn upload(address: SocketAddr, file: &[u8]) -> (u16, Value) {
+    let mut stream = TcpStream::connect(address).expect("server accepts connections");
+    write!(
+        stream,
+        "POST /v1/genome/upload HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+        file.len()
+    )
+    .unwrap();
+    stream.write_all(file).unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    let status = response
+        .split(' ')
+        .nth(1)
+        .and_then(|code| code.parse().ok())
+        .expect("response has a status line");
+    (status, Value::String(response))
+}
+
 const REPLY_LIMIT: usize = 20_000;
 /// Power, which fires in every burst
 const POWER: &str = "X19fcG93ZXI=";
@@ -111,6 +130,9 @@ fn all_pages(address: SocketAddr, areas: &str, since: u64, bursts: u64) -> (Fram
 fn fire_history_and_neuron_state_are_read_over_http_while_bursts_run() {
     let frequency = TargetFrequency::new_from_frequency(1000.0).unwrap();
     let genome = GenomeBuilder::<FIQ>::init_essentials_genome(frequency).export_as_storage_genome_lite();
+    let file = GenomeStorageLiteOrFull::Lite(GenomeBuilder::<FIQ>::init_essentials_genome(frequency).export_as_storage_genome_lite())
+        .to_file_bytes()
+        .unwrap();
     let address = free_address();
     let mut zenoh = ZenohConfigurationBuilder::new();
     zenoh.set_ws_server_bind(free_address());
@@ -176,6 +198,14 @@ fn fire_history_and_neuron_state_are_read_over_http_while_bursts_run() {
     {
         assert!(start.elapsed() < Duration::from_secs(60), "the bursts did not go on");
         std::thread::sleep(Duration::from_millis(5));
+    }
+
+    // While bursts run, a burst may drop out of a reply, but one that is in it is never shown as silent
+    for _ in 0..5 {
+        let reply = get(address, &format!("/v1/burst_engine/fire_history?areas={areas}&bursts=20"));
+        for frame in reply["areas"][POWER]["frames"].as_array().unwrap() {
+            assert_eq!(frame["voxels"], json!([[0, 0, 0]]), "burst {}", frame["burst"]);
+        }
     }
 
     // Power fires every burst, and with it all 1,600 neurons it drives. The bursts stop, so the pages read the same ones
@@ -253,6 +283,17 @@ fn fire_history_and_neuron_state_are_read_over_http_while_bursts_run() {
         }
     }
     assert_eq!(seen, 1600);
+    // Few fields, so many neurons, and still below the limit (`get` checks it)
+    for fields in [
+        "membrane_potential",
+        "membrane_potential,threshold",
+        "membrane_potential,threshold,rate_ema",
+    ] {
+        get(
+            address,
+            &format!("/v1/connectome/cortical_area/{}/neuron_state?fields={fields}", encoded(&id)),
+        );
+    }
     let few = get(
         address,
         &format!(
@@ -300,4 +341,15 @@ fn fire_history_and_neuron_state_are_read_over_http_while_bursts_run() {
             "{path}: {error}"
         );
     }
+
+    // A load drops every record
+    let power_size = || {
+        let idx = get(address, &format!("/v1/burst_engine/fire_history?areas={}&bursts=1", encoded(POWER)))["areas"][POWER]["cortical_idx"].clone();
+        format!("/v1/burst_engine/fire_ledger/area/{idx}/window_size")
+    };
+    let size_path = power_size();
+    assert_eq!(get(address, &size_path), json!({"window_size": 1}));
+    let (status, loaded) = upload(address, &file);
+    assert_eq!(status, 200, "{loaded}");
+    assert_eq!(get(address, &size_path), json!({"window_size": 0}));
 }

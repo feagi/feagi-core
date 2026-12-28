@@ -127,6 +127,14 @@ fn what_fired_comes_back_exactly_and_no_more_than_the_window() {
     };
     assert_eq!(list.first().unwrap().0, 8);
 
+    // Resumed at an age that was overwritten since: the position is not carried over to another burst
+    let mut query = all_of(&mut brain, 2);
+    query.ages = 1..10;
+    query.is_oldest_first = true;
+    let whole = page(&mut brain, query.clone()).fired;
+    query.from_neuron = 60;
+    assert_eq!(page(&mut brain, query).fired, whole);
+
     assert_eq!(set(&mut brain, 2, FireRecordingChange::Drop), None);
     let dropped = all_of(&mut brain, 2);
     assert_eq!(page(&mut brain, dropped).record, None);
@@ -247,6 +255,8 @@ fn neuron_state_is_what_the_engine_holds() {
             let neuron = &brain.engine.rayon_data.neuron_model_data.feagi_legacy_32_bit.store()[at];
             assert_eq!(piece.internal[place].refractory_countdown, neuron.internal.refractory_countdown);
             assert_eq!(piece.variance[place].firing_threshold_offset, neuron.variance.firing_threshold_offset);
+            assert_eq!(piece.scratch[place].leak_state.average, neuron.scratch.leak_state.average);
+            assert_eq!(piece.scratch[place].leak_state.drive, neuron.scratch.leak_state.drive);
         }
         first += piece.potentials.len() as u32;
     }

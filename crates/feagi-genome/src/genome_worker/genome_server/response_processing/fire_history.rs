@@ -161,8 +161,11 @@ impl Reader<'_> {
             let rest = if self.is_oldest_first { ages.start..age + 1 } else { age..ages.end };
             let next = self.part(graph, rest, from_neuron).await?;
             all.fired.extend(next.fired);
+            // Bursts went on: a frame overwritten since an earlier answer is left out, or it would look silent or short
+            all.held = all.held.min(next.held);
             all.reached = next.reached;
         }
+        all.fired.retain(|(age, _)| *age <= all.held);
         Some(all)
     }
 }
@@ -229,6 +232,8 @@ async fn read_part<FIQ: FeagiIndexQuantization>(
         loop {
             let part = reader.part(graph, age..age + 1, from_neuron).await?;
             if age > part.held {
+                // Overwritten while it was read: no frame, rather than a short one
+                burst.areas[place] = None;
                 break;
             }
             let frame = if burst.areas[place].is_none() { FRAME_BYTES } else { 0 };

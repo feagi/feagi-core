@@ -22,7 +22,8 @@ use std::collections::BTreeMap;
 const BUDGET_BYTES: usize = 18_000;
 /// What the coordinates and each value of a neuron take in the reply, rounded up
 const COORDINATE_BYTES: usize = 12;
-const VALUE_BYTES: usize = 12;
+/// An f32 is written with the digits of an f64
+const VALUE_BYTES: usize = 24;
 
 /// The fields asked for by name, all of them if none is named. None for an unknown name
 fn fields_of(names: &str) -> Option<Vec<Field>> {
