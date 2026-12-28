@@ -1,5 +1,7 @@
 //! The fires of past bursts, for tools. A reply holds at most about 18 kB, as assistants read them, so it comes in pages. Which areas are
 //! recorded, and when each was last read, is kept here: the engine has no clock of its own for it
+//!
+//! A page is read from a copy the engine holds, as it takes several queries and bursts run between them
 
 use super::cortical_mapping::find_cortical_id;
 use crate::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
@@ -11,7 +13,9 @@ use core::ops::Range;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
 use feagi_basis::{BurstDelta, BurstIndex};
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_burst::burst_basis::fire_record::{ConnectomeEditQueryFireRecord, FireRecordingChange, FiredInBursts};
+use feagi_connectome::connectome_burst::burst_basis::fire_record::{
+    ConnectomeEditHoldFireRecords, ConnectomeEditQueryFireRecord, ConnectomeEditResultantQueryFireRecord, FireRecordingChange, FiredInBursts,
+};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
@@ -90,8 +94,7 @@ fn named_areas<FIQ: FeagiIndexQuantization>(graph: &GenomeDesigner<FIQ>, names: 
     Ok(areas)
 }
 
-/// What the engine holds of an area's record
-#[derive(Clone, Copy)]
+/// The burst the engine is at, and the bursts the record of the area has room for. None for the latter without a record
 struct Probe {
     at: BurstIndex,
     window: Option<u32>,
@@ -113,25 +116,43 @@ async fn probe<FIQ: FeagiIndexQuantization>(graph: &mut GenomeDesigner<FIQ>, id:
     })
 }
 
-/// What one answer of the engine held of an area, by age
+/// The number of a burst, as counted since the brain was loaded
+fn number_of(at: BurstIndex) -> u32 {
+    *BurstDelta::from_burst_indexes(&at, &BurstIndex::HALF_WAY).get_u32()
+}
+
+/// What was read of an area from the copy
 struct Part {
     fired: Vec<(u32, u32)>,
     is_memory: bool,
-    /// How many bursts the record holds at `at`
-    held: u32,
+    /// The ages the copy has of the area. A burst of another age has no frame of it
+    ages: Range<u32>,
     /// The age and position the walk stopped at
     reached: Option<(u32, u64)>,
 }
 
 impl Part {
-    /// Whether all fires of the burst of this age were read. One that is gone counts, as it has none to read
+    fn new<FIQ: FeagiIndexQuantization>(answer: ConnectomeEditResultantQueryFireRecord<FIQ>) -> Self {
+        let (fired, is_memory) = match answer.fired {
+            FiredInBursts::Neurons(list) => (list.iter().map(|(age, neuron)| (*age, neuron.quant_to_u32_unchecked())).collect(), false),
+            FiredInBursts::Memories(list) => (list.iter().copied().collect(), true),
+        };
+        Part {
+            fired,
+            is_memory,
+            ages: answer.record.map_or(1..1, |record| record.first..record.held.saturating_add(1)),
+            reached: answer.reached.map(|(age, neuron)| (age, neuron.quant_to_usize() as u64)),
+        }
+    }
+
+    /// Whether all fires of the burst of this age were read. One the copy has not counts, as it has none to read
     fn is_whole(&self, age: u32, is_oldest_first: bool) -> bool {
         let is_before = |(stopped, _): (u32, u64)| if is_oldest_first { age > stopped } else { age < stopped };
-        age > self.held || self.reached.is_none_or(is_before)
+        !self.ages.contains(&age) || self.reached.is_none_or(is_before)
     }
 }
 
-/// The fires of one area, asked for at one burst
+/// The fires of one area, from the copy held at one burst
 #[derive(Clone, Copy)]
 struct Reader<'a> {
     id: &'a CorticalIdentifier,
@@ -140,46 +161,45 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
-    async fn part<FIQ: FeagiIndexQuantization>(&self, graph: &mut GenomeDesigner<FIQ>, ages: Range<u32>, from_neuron: u64) -> Option<Part> {
-        let area = graph.engine_cortical_index(self.id)?;
-        let query = ConnectomeEditQueryFireRecord {
-            area,
+    fn query<FIQ: FeagiIndexQuantization>(
+        &self,
+        graph: &GenomeDesigner<FIQ>,
+        ages: Range<u32>,
+        from_neuron: u64,
+    ) -> Option<ConnectomeEditQueryFireRecord<FIQ>> {
+        Some(ConnectomeEditQueryFireRecord {
+            area: graph.engine_cortical_index(self.id)?,
             at: Some(self.at),
             ages,
             is_oldest_first: self.is_oldest_first,
             from_neuron: FIQ::NeuronIndexCountQuant::quant_from_usize_unchecked(from_neuron as usize),
-        };
-        let answer = graph.query_fire_record(query).await.ok()?;
-        let (fired, is_memory) = match answer.fired {
-            FiredInBursts::Neurons(list) => (list.iter().map(|(age, neuron)| (*age, neuron.quant_to_u32_unchecked())).collect(), false),
-            FiredInBursts::Memories(list) => (list.iter().copied().collect(), true),
-        };
-        Some(Part {
-            fired,
-            is_memory,
-            held: answer.record.map_or(0, |record| record.held),
-            reached: answer.reached.map(|(age, neuron)| (age, neuron.quant_to_usize() as u64)),
         })
     }
 
-    /// Everything of `ages`, or more than `enough` fires of it, which is more than a reply holds. `reached` then says where it stopped
-    async fn read<FIQ: FeagiIndexQuantization>(&self, graph: &mut GenomeDesigner<FIQ>, ages: Range<u32>, enough: usize) -> Option<Part> {
-        let mut all = self.part(graph, ages.clone(), 0).await?;
+    async fn part<FIQ: FeagiIndexQuantization>(&self, graph: &mut GenomeDesigner<FIQ>, ages: Range<u32>, from_neuron: u64) -> Option<Part> {
+        let query = self.query(graph, ages, from_neuron)?;
+        graph.query_fire_record(query).await.ok().map(Part::new)
+    }
+
+    /// Goes on from the first answer until all of `ages` is read, or more than `enough` fires of it, which is more than a reply holds
+    async fn read_on<FIQ: FeagiIndexQuantization>(
+        &self,
+        graph: &mut GenomeDesigner<FIQ>,
+        all: &mut Part,
+        ages: Range<u32>,
+        enough: usize,
+    ) -> Option<()> {
         while let Some((age, from_neuron)) = all.reached.filter(|_| all.fired.len() <= enough) {
             let rest = if self.is_oldest_first { ages.start..age + 1 } else { age..ages.end };
             let next = self.part(graph, rest, from_neuron).await?;
             all.fired.extend(next.fired);
-            // Bursts went on: a frame overwritten since an earlier answer is left out, or it would look silent or short.
-            // Its fires go at once, so that they don't count toward `enough`
-            all.held = all.held.min(next.held);
-            all.fired.retain(|(age, _)| *age <= all.held);
             all.reached = next.reached;
         }
-        Some(all)
+        Some(())
     }
 }
 
-/// The fires of one burst, per area asked for. None for an area without a record of that burst
+/// The fires of one burst, per area asked for. None for an area without a frame of that burst
 struct Burst {
     number: u32,
     areas: Vec<Option<(Vec<u32>, bool)>>,
@@ -214,6 +234,7 @@ fn skip_of(place: usize, from_neuron: u64) -> u64 {
 async fn read_part<FIQ: FeagiIndexQuantization>(
     graph: &mut GenomeDesigner<FIQ>,
     areas: &[(CorticalIdentifier, String)],
+    parts: &[Part],
     reader: (BurstIndex, u32, u32),
     skip: u64,
     budget: usize,
@@ -225,37 +246,37 @@ async fn read_part<FIQ: FeagiIndexQuantization>(
         areas: areas.iter().map(|_| None).collect(),
     };
     let mut used = 0;
+    // A page that gives nothing of what is left would be asked for again and again
+    let mut has_read = false;
     for (place, (id, _)) in areas.iter().enumerate() {
+        let has_frame = parts[place].ages.contains(&age);
+        if place < first_place {
+            // Delivered by an earlier page, so only the frame is there
+            burst.areas[place] = has_frame.then(|| (vec![], parts[place].is_memory));
+            used += if has_frame { FRAME_BYTES } else { 0 };
+            continue;
+        }
         let reader = Reader {
             id,
             at,
             is_oldest_first: false,
         };
-        if place < first_place {
-            // Delivered by an earlier page, so only the frame is there
-            let part = reader.part(graph, age..age, 0).await?;
-            burst.areas[place] = (age <= part.held).then(|| (vec![], part.is_memory));
-            used += if age <= part.held { FRAME_BYTES } else { 0 };
-            continue;
-        }
-        loop {
-            let part = reader.part(graph, age..age + 1, from_neuron).await?;
-            if age > part.held {
-                // Overwritten while it was read: no frame, rather than a short one
-                burst.areas[place] = None;
-                break;
-            }
-            let frame = if burst.areas[place].is_none() { FRAME_BYTES } else { 0 };
-            let bytes = frame + part.fired.len() * VOXEL_BYTES;
-            if used + bytes > budget && used > 0 {
-                return Some((burst, Some(skip_of(place, from_neuron))));
-            }
-            used += bytes;
-            let (fired, _) = burst.areas[place].get_or_insert_with(|| (vec![], part.is_memory));
-            fired.extend(part.fired.iter().map(|(_, value)| *value));
-            match part.reached {
-                Some((_, position)) => from_neuron = position,
-                None => break,
+        if has_frame {
+            loop {
+                let part = reader.part(graph, age..age + 1, from_neuron).await?;
+                let frame = if burst.areas[place].is_none() { FRAME_BYTES } else { 0 };
+                let bytes = frame + part.fired.len() * VOXEL_BYTES;
+                if used + bytes > budget && has_read {
+                    return Some((burst, Some(skip_of(place, from_neuron))));
+                }
+                used += bytes;
+                has_read = true;
+                let (fired, _) = burst.areas[place].get_or_insert_with(|| (vec![], part.is_memory));
+                fired.extend(part.fired.iter().map(|(_, value)| *value));
+                match part.reached {
+                    Some((_, position)) => from_neuron = position,
+                    None => break,
+                }
             }
         }
         from_neuron = 0;
@@ -263,111 +284,162 @@ async fn read_part<FIQ: FeagiIndexQuantization>(
     Some((burst, None))
 }
 
-/// Asks the engine for bursts until the reply is full or all that were wanted are in
-async fn collect<FIQ: FeagiIndexQuantization>(
-    graph: &mut GenomeDesigner<FIQ>,
-    areas: &[(CorticalIdentifier, String)],
-    at: BurstIndex,
+/// What a request asks for, and what a reply has room for
+struct Wanted {
     bursts: u32,
     since: Option<u32>,
     skip: u64,
+    budget: usize,
+}
+
+/// Has the engine hold what is wanted, and builds the reply that fits from it
+async fn collect<FIQ: FeagiIndexQuantization>(
+    graph: &mut GenomeDesigner<FIQ>,
+    areas: &[(CorticalIdentifier, String)],
+    wanted: Wanted,
 ) -> Option<History> {
+    let Wanted { bursts, since, skip, budget } = wanted;
     let newest_first = since.is_none();
-    // `skip` says where the burst `since` goes on
-    let mut skip = if newest_first { 0 } else { skip };
-    let budget = BUDGET_BYTES.saturating_sub(areas.len() * AREA_BYTES);
-    // What one round asks for: no more than a reply of silent bursts holds
-    let per_round = (budget / (areas.len() * FRAME_BYTES)).max(1) as u32;
-    let current_burst = *BurstDelta::from_burst_indexes(&at, &BurstIndex::HALF_WAY).get_u32();
     let mut history = History {
-        current_burst,
+        current_burst: 0,
         bursts: vec![],
         truncated: false,
         next_since: None,
         next_skip: None,
     };
-    let (first, last) = match since {
-        None => (current_burst.saturating_sub(bursts - 1).max(1), current_burst),
-        Some(since) => (since.max(1), since.saturating_add(bursts - 1).min(current_burst)),
+    // What a reply of silent bursts holds, so no more of an area is shown in one
+    let most = (budget / (areas.len() * FRAME_BYTES)).max(1) as u32;
+    // With `since`, the ages of its bursts are counted from the burst that ran last now
+    let (at, ages) = match since {
+        None => (None, 1..bursts.saturating_add(1)),
+        Some(since) => {
+            let at = probe(graph, &areas[0].0).await?.at;
+            history.current_burst = number_of(at);
+            let (first, last) = (since.max(1), since.saturating_add(bursts - 1).min(history.current_burst));
+            if first > last {
+                return Some(history);
+            }
+            (Some(at), history.current_burst - last + 1..history.current_burst - first + 2)
+        }
     };
-    if first > last {
+    let step = ConnectomeEditHoldFireRecords {
+        at,
+        ages: ages.clone(),
+        most,
+        is_oldest_first: !newest_first,
+    };
+    let held = graph.hold_fire_records(step).await.ok()?;
+    let current_burst = number_of(held.at);
+    history.current_burst = current_burst;
+    // The first and the last burst wanted. A burst `number` is `current_burst - number + 1` bursts old, and no age passes the count
+    let first = since.unwrap_or(current_burst.saturating_sub(bursts - 1)).max(1);
+    let ages = ages.start..ages.end.min(current_burst.saturating_add(1));
+    if ages.is_empty() {
         return Some(history);
     }
-    // A burst `number` is `current_burst - number + 1` bursts old
-    let age_of = |number: u32| current_burst - number + 1;
-    let mut used = 0;
-    let mut left = last - first + 1;
-    let mut next = if newest_first { last } else { first };
-    while left > 0 {
-        let number = next;
-        let round = if skip > 0 { 1 } else { left.min(per_round) };
-        let (low, high) = if newest_first {
-            (number - (round - 1), number)
+    // `skip` says where the burst `since` goes on. That burst is then read by itself, so it is left out of the rest
+    let mut skip = if newest_first { 0 } else { skip };
+    let walked = if skip > 0 { ages.start..ages.end - 1 } else { ages.clone() };
+    let readers: Vec<Reader> = areas
+        .iter()
+        .map(|(id, _)| Reader {
+            id,
+            at: held.at,
+            is_oldest_first: !newest_first,
+        })
+        .collect();
+    let queries = readers
+        .iter()
+        .map(|reader| reader.query(graph, walked.clone(), 0))
+        .collect::<Option<Vec<_>>>()?;
+    let mut parts: Vec<Part> = graph.query_fire_records_ahead(&queries).await.ok()?.into_iter().map(Part::new).collect();
+
+    // The ages shown: with `since` from the oldest burst any area has, and only as far as the copy of that area goes, else from the newest
+    // burst to the oldest any area has
+    let copied = || parts.iter().map(|part| &part.ages).filter(|of| !of.is_empty());
+    let (Some(lowest), Some(highest)) = (
+        if newest_first {
+            copied().map(|of| of.start).min()
         } else {
-            (number, number + (round - 1))
-        };
-        let mut parts = vec![];
-        if skip == 0 {
-            for (id, _) in areas {
-                let reader = Reader {
-                    id,
-                    at,
-                    is_oldest_first: !newest_first,
-                };
-                parts.push(reader.read(graph, age_of(high)..age_of(low) + 1, budget / VOXEL_BYTES).await?);
-            }
-        }
-        for step in 0..round {
-            let number = if newest_first { high - step } else { low + step };
-            let age = age_of(number);
-            let mut burst = Burst {
-                number,
-                areas: parts
-                    .iter()
-                    .map(|part| {
-                        (age <= part.held).then(|| {
-                            let fired = part.fired.iter().filter(|(of, _)| *of == age).map(|(_, value)| *value).collect();
-                            (fired, part.is_memory)
-                        })
+            copied().map(|of| of.start).max()
+        },
+        copied().map(|of| of.end - 1).max(),
+    ) else {
+        // All that was wanted is gone
+        return Some(history);
+    };
+    for (reader, part) in readers.iter().zip(&mut parts) {
+        reader.read_on(graph, part, walked.clone(), budget / VOXEL_BYTES).await?;
+    }
+
+    let mut used = 0;
+    for step in 0..(highest + 1).saturating_sub(lowest) {
+        let age = if newest_first { lowest + step } else { highest - step };
+        let number = current_burst - age + 1;
+        let skip_here = if number == first { core::mem::take(&mut skip) } else { 0 };
+        let mut burst = Burst {
+            number,
+            areas: parts
+                .iter()
+                .map(|part| {
+                    part.ages.contains(&age).then(|| {
+                        let fired = part.fired.iter().filter(|(of, _)| *of == age).map(|(_, value)| *value).collect();
+                        (fired, part.is_memory)
                     })
-                    .collect(),
-            };
-            // A round's read stops early, and `read_part` below may drop a burst whose fires counted toward that stop
-            let is_whole = parts.iter().all(|part| part.is_whole(age, !newest_first));
-            let is_cut = skip > 0 || !is_whole || used + burst.bytes() > budget;
-            if is_cut {
-                if !history.bursts.is_empty() && skip == 0 {
-                    history.truncated = true;
-                    history.next_since = Some(if newest_first { first } else { number });
-                    break;
-                }
-                // One burst alone is too large or not read to its end, or the last page stopped in it
-                let (part, goes_on) = read_part(graph, areas, (at, age, number), skip, budget).await?;
-                burst = part;
-                skip = 0;
-                if let Some(goes_on) = goes_on {
-                    history.truncated = true;
-                    history.next_since = Some(number);
-                    history.next_skip = Some(goes_on);
-                    history.bursts.push(burst);
-                    break;
-                }
-            }
+                })
+                .collect(),
+        };
+        // An area's read stops early, and the burst it stopped in can't be shown from it
+        let is_whole = parts.iter().all(|part| part.is_whole(age, !newest_first));
+        if skip_here == 0 && is_whole && used + burst.bytes() <= budget {
             used += burst.bytes();
             history.bursts.push(burst);
+            continue;
         }
-        if history.truncated {
+        // One burst alone is too large or not read to its end, or the last page stopped in it
+        if !history.bursts.is_empty() {
+            history.truncated = true;
+            history.next_since = Some(if newest_first { first } else { number });
             break;
         }
-        left -= round;
-        if left > 0 {
-            next = if newest_first { low - 1 } else { high + 1 };
+        let (part, goes_on) = read_part(graph, areas, &parts, (held.at, age, number), skip_here, budget).await?;
+        burst = part;
+        used += burst.bytes();
+        history.bursts.push(burst);
+        if let Some(goes_on) = goes_on {
+            history.truncated = true;
+            // Older bursts wanted come first: the pages from there on give this one whole
+            if newest_first && (age < highest || held.is_cut) {
+                history.next_since = Some(first);
+            } else {
+                history.next_since = Some(number);
+                history.next_skip = Some(goes_on);
+            }
+            break;
+        }
+    }
+    if !history.truncated {
+        if newest_first {
+            // Older bursts that are still held did not fit in the copy
+            if held.is_cut {
+                history.truncated = true;
+                history.next_since = Some(first);
+            }
+        } else if lowest > ages.start {
+            // The copy of the area with the oldest burst ends before the last burst wanted
+            history.truncated = true;
+            history.next_since = Some(current_burst - lowest + 2);
         }
     }
     if newest_first {
         history.bursts.reverse();
     }
     Some(history)
+}
+
+/// What a name takes in a reply beyond the room every area has
+fn name_bytes(name: &str) -> usize {
+    name.len() + 5 * name.chars().filter(|sign| *sign == '"' || *sign == '\\' || sign.is_control()).count()
 }
 
 pub(super) async fn read_fire_history<FIQ: FeagiIndexQuantization>(
@@ -385,26 +457,31 @@ pub(super) async fn read_fire_history<FIQ: FeagiIndexQuantization>(
         return Err(Error::InvalidBursts);
     };
     subscriptions.expire(graph).await;
-    let mut windows = vec![];
-    for (id, _) in &areas {
-        // A record only grows here
-        let held = probe(graph, id).await.ok_or(Error::EngineUnavailable)?.window;
-        let change = FireRecordingChange::Keep(held.and_then(NonZeroU32::new).map_or(wanted, |held| held.max(wanted)));
-        let index = graph.engine_cortical_index(id).ok_or(Error::CorticalAreaNotFound)?;
-        windows.push(
-            graph
-                .set_fire_recording(index, change)
-                .await
-                .map_err(|_| Error::EngineUnavailable)?
-                .unwrap_or(0),
-        );
-        subscriptions.touch(*id);
-    }
-    // Every area is read as of this burst, so that they line up
-    let at = probe(graph, &areas[0].0).await.ok_or(Error::EngineUnavailable)?.at;
-    let history = collect(graph, &areas, at, bursts, request.since, request.skip.unwrap_or(0))
+    let indexes = areas
+        .iter()
+        .map(|(id, _)| graph.engine_cortical_index(id))
+        .collect::<Option<Vec<_>>>()
+        .ok_or(Error::CorticalAreaNotFound)?;
+    let windows: Vec<u32> = graph
+        .grow_fire_records(&indexes, wanted)
         .await
-        .ok_or(Error::EngineUnavailable)?;
+        .map_err(|_| Error::EngineUnavailable)?
+        .into_iter()
+        .map(|window| window.unwrap_or(0))
+        .collect();
+    let mut budget = BUDGET_BYTES;
+    for (id, _) in &areas {
+        subscriptions.touch(*id);
+        let name_length = graph.get_cortical_area(id).map_or(0, |(area, _)| name_bytes(&area.metadata.name));
+        budget = budget.saturating_sub(AREA_BYTES + name_length);
+    }
+    let wanted = Wanted {
+        bursts,
+        since: request.since,
+        skip: request.skip.unwrap_or(0),
+        budget,
+    };
+    let history = collect(graph, &areas, wanted).await.ok_or(Error::EngineUnavailable)?;
 
     let mut reply = BTreeMap::new();
     for (place, (id, name)) in areas.iter().enumerate() {

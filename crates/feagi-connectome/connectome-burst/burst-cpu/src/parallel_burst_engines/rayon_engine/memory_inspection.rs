@@ -130,14 +130,17 @@ fn birth_in_slot<FIQ: FeagiIndexQuantization>(data: &RayonConnectome<FIQ>, area:
     }
 }
 
-/// The birth number of the memory that fired in `slot` in the burst `back` bursts before the newest one. None if the slot is empty, or the
-/// memory in it now was born after that burst
-pub(super) fn birth_that_fired<FIQ: FeagiIndexQuantization>(data: &RayonConnectome<FIQ>, area: Area<FIQ>, slot: u32, back: u32) -> Option<u32> {
+/// Names the memory that fired in a slot in the burst `back` bursts before the newest one: its birth number, or None if the slot is empty, or
+/// the memory in it now was born after that burst. None if `area` is no memory area
+pub(super) fn births_then<FIQ: FeagiIndexQuantization>(data: &RayonConnectome<FIQ>, area: Area<FIQ>, back: u32) -> Option<impl Fn(u32) -> Option<u32> + '_> {
     match data.memory_areas.kind_of(area)? {
         NMFeagiLegacyMemoryQuantKind::Standard32Bit(_) => {
             let memories = Memories::<FIQ, NMFeagiLegacyMemoryQuantStandard32Bit>::of(data, area)?;
-            let memory = memories.in_slot(slot)?;
-            memory.was_created_before(memories.counters.clock.wrapping_sub(back)).then_some(memory.birth_number)
+            let then = memories.counters.clock.wrapping_sub(back);
+            Some(move |slot| {
+                let memory = memories.in_slot(slot)?;
+                memory.was_created_before(then).then_some(memory.birth_number)
+            })
         }
     }
 }

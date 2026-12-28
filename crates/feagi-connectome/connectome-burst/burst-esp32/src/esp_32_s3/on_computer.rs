@@ -413,6 +413,8 @@ impl<FIQ: FeagiIndexQuantization> S3ConnectomeFiller<FIQ> {
             // How long a burst may take on the engine that is asked, which says nothing about the brain
             ConnectomeEditEnum::TimeBudget(_) => Ok(()),
             ConnectomeEditEnum::QueryFireRecord(_) | ConnectomeEditEnum::QueryNeuronState(_) => Ok(()),
+            // Copies for a query, and changes nothing of the brain
+            ConnectomeEditEnum::HoldFireRecords(_) => Ok(()),
             ConnectomeEditEnum::SetFireRecording(_) => Err(S3FillingError::UnsupportedEdit),
             ConnectomeEditEnum::CorticalAreaProperties(_) => Err(S3FillingError::UnsupportedEdit),
             ConnectomeEditEnum::LearningSwitch(_) | ConnectomeEditEnum::ResetWeights(_) | ConnectomeEditEnum::AreaReset(_) => {

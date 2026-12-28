@@ -5,16 +5,20 @@ use super::learned_links_tests::{memories, quiet, scene, tick, MemorySpec, MEM, 
 use super::plastic_synapses_tests::{fire, run_burst, Fiq};
 use burst_basis::burst_engine::BurstEngine;
 use burst_basis::connectome_editing::{ConnectomeEditAreaReset, ConnectomeEditEnum, ConnectomeEditResultantEnum};
+use burst_basis::connectome_reshaping::{ConnectomeReshapeStepClear, ConnectomeReshapeStepEnum};
 use burst_basis::fire_record::{
-    ConnectomeEditQueryFireRecord, ConnectomeEditResultantQueryFireRecord, ConnectomeEditSetFireRecording, FireRecordingChange, FiredInBursts,
+    ConnectomeEditHoldFireRecords, ConnectomeEditQueryFireRecord, ConnectomeEditResultantHoldFireRecords, ConnectomeEditResultantQueryFireRecord,
+    ConnectomeEditSetFireRecording, FireRecordingChange, FiredInBursts,
 };
 use burst_basis::neuron_inspection::{ConnectomeEditQueryNeuronState, NMNeuronStateTag, NeuronStatePiece, MOST_NEURONS_PER_ANSWER};
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::quant_standard_32_bit::NMFeagiLegacyQuantStandard32Bit;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy::quantizations::NMFeagiLegacyQuantEnum;
 use connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::NMFeagiLegacyMemoryQuantEnum;
 use connectome_basis::neuron_models::neuron_models::NMEnum;
+use core::ops::Range;
 use feagi_basis::parallelism::block_on_thread;
 use feagi_basis::prelude::QuantizedUnsignedIntegerTrait;
+use feagi_basis::BurstIndex;
 use std::num::NonZeroU32;
 use std::time::Instant;
 
@@ -45,6 +49,33 @@ fn page(brain: &mut Brain, query: ConnectomeEditQueryFireRecord<Fiq>) -> Connect
     }
 }
 
+/// Copies up to `most` of the ages wanted of every record
+fn hold(brain: &mut Brain, at: Option<BurstIndex>, ages: Range<u32>, most: u32, is_oldest_first: bool) -> ConnectomeEditResultantHoldFireRecords {
+    match ask(
+        brain,
+        ConnectomeEditHoldFireRecords {
+            at,
+            ages,
+            most,
+            is_oldest_first,
+        }
+        .into(),
+    ) {
+        ConnectomeEditResultantEnum::HoldFireRecords(answer) => answer,
+        _ => panic!("the engine answered with something else"),
+    }
+}
+
+/// Everything of a new copy of the records, for one area
+fn held_query(brain: &mut Brain, id: usize) -> ConnectomeEditQueryFireRecord<Fiq> {
+    let at = hold(brain, None, 1..u32::MAX, u32::MAX, false).at;
+    ConnectomeEditQueryFireRecord {
+        at: Some(at),
+        ..all_of(brain, id)
+    }
+}
+
+/// What the record of an area holds now, without fires
 fn all_of(brain: &mut Brain, id: usize) -> ConnectomeEditQueryFireRecord<Fiq> {
     ConnectomeEditQueryFireRecord {
         area: brain.area(id),
@@ -57,7 +88,12 @@ fn all_of(brain: &mut Brain, id: usize) -> ConnectomeEditQueryFireRecord<Fiq> {
 
 /// Every (age, neuron or birth number) of an area, the newest first, over as many answers as it takes. Also the number of answers
 fn read_all(brain: &mut Brain, id: usize) -> (Vec<(u32, u32)>, usize) {
-    let mut query = all_of(brain, id);
+    let query = held_query(brain, id);
+    read_from(brain, query)
+}
+
+/// [`read_all`], of a copy already held
+fn read_from(brain: &mut Brain, mut query: ConnectomeEditQueryFireRecord<Fiq>) -> (Vec<(u32, u32)>, usize) {
     let (mut all, mut answers) = (vec![], 0);
     loop {
         let answer = page(brain, query.clone());
@@ -110,16 +146,17 @@ fn what_fired_comes_back_exactly_and_no_more_than_the_window() {
     let both: Vec<_> = history[7..].iter().cloned().chain(brain.run(2)).collect();
     assert_eq!(read_all(&mut brain, 2).0, expected(&both, 2));
 
-    // Bursts that ran since the first answer don't shift the ages of the next
-    let mut query = all_of(&mut brain, 2);
+    // Bursts that ran since the copy don't change what is read from it, and a new copy counts from the burst it is told
+    let mut query = held_query(&mut brain, 2);
     query.ages = 1..3;
     let first = page(&mut brain, query.clone());
     brain.run(2);
-    query.at = Some(first.at);
+    assert_eq!(page(&mut brain, query.clone()).fired, first.fired);
+    assert_eq!(hold(&mut brain, Some(first.at), 1..3, 2, false).at, first.at);
     assert_eq!(page(&mut brain, query.clone()).fired, first.fired);
 
     // The oldest first
-    query.at = None;
+    query.at = Some(hold(&mut brain, None, 7..9, 2, true).at);
     query.ages = 7..9;
     query.is_oldest_first = true;
     let FiredInBursts::Neurons(list) = page(&mut brain, query).fired else {
@@ -127,8 +164,8 @@ fn what_fired_comes_back_exactly_and_no_more_than_the_window() {
     };
     assert_eq!(list.first().unwrap().0, 8);
 
-    // Resumed at an age that was overwritten since: the position is not carried over to another burst
-    let mut query = all_of(&mut brain, 2);
+    // Resumed at an age the copy has not: the position is not carried over to another burst
+    let mut query = held_query(&mut brain, 2);
     query.ages = 1..10;
     query.is_oldest_first = true;
     let whole = page(&mut brain, query.clone()).fired;
@@ -141,12 +178,76 @@ fn what_fired_comes_back_exactly_and_no_more_than_the_window() {
 }
 
 #[test]
+fn a_copy_takes_no_more_ages_of_an_area_than_asked_and_says_so() {
+    let mut brain = brain();
+    keep(&mut brain, 2, 8);
+    brain.run(8);
+    for (is_oldest_first, wanted) in [(false, (1, 3)), (true, (6, 8))] {
+        let held = hold(&mut brain, None, 1..20, 3, is_oldest_first);
+        assert!(held.is_cut);
+        let mut query = all_of(&mut brain, 2);
+        query.at = Some(held.at);
+        let record = page(&mut brain, query).record.unwrap();
+        assert_eq!((record.first, record.held), wanted);
+    }
+    // All that the record holds of what is wanted
+    assert!(!hold(&mut brain, None, 1..20, 8, false).is_cut);
+
+    // A record grows to what is asked, and a longer one stays
+    let grow = |bursts| FireRecordingChange::Grow(NonZeroU32::new(bursts).unwrap());
+    assert_eq!(set(&mut brain, 2, grow(3)), Some(8));
+    assert_eq!(set(&mut brain, 2, grow(9)), Some(9));
+    assert_eq!(set(&mut brain, 3, grow(4)), Some(4));
+}
+
+#[test]
+fn a_copy_loses_an_area_that_is_removed_or_no_longer_recorded() {
+    let mut brain = brain();
+    for id in [1, 2, 3] {
+        keep(&mut brain, id, 20);
+    }
+    brain.run(3);
+    let query = held_query(&mut brain, 1);
+    let of = |brain: &mut Brain, id| ConnectomeEditQueryFireRecord {
+        area: brain.area(id),
+        ..query.clone()
+    };
+    let (removed, dropped) = (of(&mut brain, 2), of(&mut brain, 3));
+    brain.remove(2);
+    set(&mut brain, 3, FireRecordingChange::Drop);
+    assert_eq!(page(&mut brain, removed).record, None);
+    assert_eq!(page(&mut brain, dropped).record, None);
+    assert!(page(&mut brain, query.clone()).record.is_some());
+    set(&mut brain, 1, FireRecordingChange::Drop);
+    assert_eq!(page(&mut brain, query).record, None);
+}
+
+#[test]
 fn a_record_that_does_not_fit_is_shorter_and_says_so() {
     let mut brain = brain();
     // 63 words a frame for the large area, which leaves no room for one frame of another
     let most = super::DEFAULT_MOST_FIRE_RECORD_BYTES / (63 * 4);
     assert_eq!(keep(&mut brain, 3, u32::MAX), Some(most as u32));
     assert_eq!(keep(&mut brain, 2, 1), None);
+}
+
+#[test]
+fn a_load_keeps_the_limit_of_the_records() {
+    let mut brain = brain();
+    // Room for two frames of the large area
+    brain.engine.connectome_allocator = core::mem::take(&mut brain.engine.connectome_allocator).with_most_fire_record_bytes(63 * 4 * 2);
+    assert_eq!(keep(&mut brain, 3, 20), Some(2));
+    block_on_thread(
+        brain
+            .engine
+            .run_connectome_edit(ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::Clear(
+                ConnectomeReshapeStepClear,
+            ))),
+    )
+    .ok()
+    .unwrap();
+    brain.add(4, 2000, Kind::Input, 0.0);
+    assert_eq!(keep(&mut brain, 4, 20), Some(2));
 }
 
 #[test]
@@ -214,6 +315,30 @@ fn a_memory_area_names_the_memory_that_was_in_the_slot_then() {
     let query = all_of(&mut brain, MEM);
     let record = page(&mut brain, query).record.unwrap();
     assert_eq!((record.window, record.held), (40, 0));
+}
+
+#[test]
+fn a_memory_that_goes_after_the_copy_is_still_named_by_it() {
+    let mut brain = scene(MemorySpec {
+        slots: 1,
+        lifespan: 3,
+        threshold: 100,
+        ..MemorySpec::plain()
+    });
+    keep(&mut brain, MEM, 40);
+    tick(&mut brain, &[(UP, 0)]);
+    quiet(&mut brain, 2);
+    let first = memories(&brain, MEM)[0].1;
+    let query = held_query(&mut brain, MEM);
+    let (named, _) = read_from(&mut brain, query.clone());
+    assert_eq!(named.iter().map(|(_, birth_number)| *birth_number).collect::<Vec<_>>(), [first]);
+
+    // Another memory takes its slot
+    quiet(&mut brain, 4);
+    tick(&mut brain, &[(UP, 1)]);
+    quiet(&mut brain, 2);
+    assert!(memories(&brain, MEM).iter().all(|memory| memory.1 != first));
+    assert_eq!(read_from(&mut brain, query).0, named);
 }
 
 fn state(brain: &mut Brain, id: usize, first: u32, end: u32) -> NeuronStatePiece<NMFeagiLegacyQuantStandard32Bit> {
@@ -306,4 +431,14 @@ fn fire_record_timing_report() {
         let recording = median_burst(&mut brain, 500);
         println!("round {round}: a burst of 1,000,000 neurons takes {without} us, recorded {recording} us");
     }
+    brain.run_silent(100);
+    let longest = (0..200)
+        .map(|turn| {
+            let start = Instant::now();
+            assert!(hold(&mut brain, None, 1..101, 100, turn % 2 == 0).is_cut);
+            start.elapsed().as_micros()
+        })
+        .max()
+        .unwrap();
+    println!("the longest of 200 copies of 4 MiB takes {longest} us");
 }

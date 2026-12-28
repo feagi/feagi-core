@@ -16,6 +16,8 @@ pub const MOST_FIRES_PER_ANSWER: usize = 256;
 pub enum FireRecordingChange {
     /// Holds this many bursts, or as many as there is room for, and keeps the newest of what it held
     Keep(NonZeroU32),
+    /// Holds at least this many bursts, or as many as there is room for. A longer record stays as it is
+    Grow(NonZeroU32),
     /// Records no longer, and frees what was held
     Drop,
 }
@@ -31,11 +33,32 @@ pub struct ConnectomeEditSetFireRecording<FIQ: FeagiIndexQuantization> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConnectomeEditResultantSetFireRecording(pub Option<u32>);
 
-/// Asks what fired in an area in a range of ages. An empty range only asks what the record holds
+/// Copies a range of every record, so that the queries that follow read the same bursts although more run. A hold replaces the copy before
+#[derive(Debug, Clone)]
+pub struct ConnectomeEditHoldFireRecords {
+    /// The burst the ages are counted from, as an earlier answer named it. None for now
+    pub at: Option<BurstIndex>,
+    /// All the ages that are wanted
+    pub ages: Range<u32>,
+    /// The most of them copied for each area, of those its record holds
+    pub most: u32,
+    /// Copies from the highest age down, so from the oldest burst on, instead of from the lowest up
+    pub is_oldest_first: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConnectomeEditResultantHoldFireRecords {
+    /// The burst the ages of the copy are counted from, which a query names to read it
+    pub at: BurstIndex,
+    /// Whether a record holds wanted ages that the copy leaves out
+    pub is_cut: bool,
+}
+
+/// Asks what fired in an area in a range of ages
 #[derive(Debug, Clone)]
 pub struct ConnectomeEditQueryFireRecord<FIQ: FeagiIndexQuantization> {
     pub area: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
-    /// The burst the ages are counted from, as an earlier answer named it. None for now
+    /// The burst of the held copy to read, as the hold named it. None asks what the record holds now, and names no fires
     pub at: Option<BurstIndex>,
     pub ages: Range<u32>,
     /// Goes from the highest age down, so from the oldest burst on
@@ -44,12 +67,14 @@ pub struct ConnectomeEditQueryFireRecord<FIQ: FeagiIndexQuantization> {
     pub from_neuron: FIQ::NeuronIndexCountQuant,
 }
 
-/// How far a record reaches
+/// Which ages a record, or the copy of one, can answer
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FireRecordExtent {
     /// The bursts it has room for
     pub window: u32,
-    /// The highest age it can answer, counted from `at`
+    /// The lowest age it can answer, counted from `at`
+    pub first: u32,
+    /// The highest age it can answer. Below `first` if it can answer none
     pub held: u32,
 }
 
@@ -57,7 +82,7 @@ pub struct FireRecordExtent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FiredInBursts<FIQ: FeagiIndexQuantization> {
     Neurons(heapless::Vec<(u32, FIQ::NeuronIndexCountQuant), MOST_FIRES_PER_ANSWER>),
-    /// Of a memory area: the birth numbers of the memories that fired. One that is gone since is left out
+    /// Of a memory area: the birth numbers of the memories that fired. One that was gone when the copy was made is left out
     Memories(heapless::Vec<(u32, u32), MOST_FIRES_PER_ANSWER>),
 }
 
@@ -65,7 +90,7 @@ pub enum FiredInBursts<FIQ: FeagiIndexQuantization> {
 pub struct ConnectomeEditResultantQueryFireRecord<FIQ: FeagiIndexQuantization> {
     /// The burst the ages are counted from
     pub at: BurstIndex,
-    /// None for an area without a record
+    /// None for an area without a record, or without a copy of it at `at`
     pub record: Option<FireRecordExtent>,
     pub fired: FiredInBursts<FIQ>,
     /// Where the walk stopped before the end of the range, as age and neuron to go on from. None if the whole range is answered

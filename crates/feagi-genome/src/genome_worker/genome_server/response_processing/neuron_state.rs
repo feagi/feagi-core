@@ -13,7 +13,7 @@ use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_lega
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_simple::quantizations::NMFeagiSimpleQuantEnum;
 use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMEnum;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
-use feagi_connectome::connectome_burst::burst_basis::neuron_inspection::NMNeuronStateTag;
+use feagi_connectome::connectome_burst::burst_basis::neuron_inspection::{NMNeuronStateTag, MOST_NEURONS_PER_ANSWER};
 use serde::de::value::{Error as NameError, StrDeserializer};
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -155,7 +155,11 @@ pub(super) async fn read_neuron_state<FIQ: FeagiIndexQuantization>(
             .await
             .map_err(|_| Error::EngineUnavailable)?
             .ok_or(Error::CorticalAreaNotFound)?;
-        let rows = rows(&piece, &settings, &fields);
+        let mut rows = rows(&piece, &settings, &fields);
+        if matches!(piece, NMEnum::ExclusivePower(_) | NMEnum::ExclusiveDeath(_)) {
+            // Power and death areas have none of these values, and their neurons are answered all the same
+            rows = vec![vec![None; fields.len()]; ((end - from) as usize).min(MOST_NEURONS_PER_ANSWER)];
+        }
         if rows.is_empty() {
             break;
         }

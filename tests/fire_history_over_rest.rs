@@ -202,6 +202,7 @@ fn fire_history_and_neuron_state_are_read_over_http_while_bursts_run() {
 
     // While bursts run, a burst may drop out of a reply, but one that is in it is never shown as silent. The 1,600 neurons fire in every
     // other burst, so two silent ones in a row are a fault. `since` near the oldest burst of the record makes it lose frames while it is read
+    let mut with_since = 0;
     for round in 0..40 {
         let now = get(address, &format!("/v1/burst_engine/fire_history?areas={areas}&bursts=20"))["current_burst"]
             .as_u64()
@@ -221,6 +222,12 @@ fn fire_history_and_neuron_state_are_read_over_http_while_bursts_run() {
             .iter()
             .map(|frame| (frame["burst"].as_u64().unwrap(), frame["voxels"].as_array().unwrap().len()))
             .collect();
+        // The newest burst is always there. With `since`, all that was wanted can be gone by the time of a slow request
+        if since.is_empty() {
+            assert!(!driven.is_empty(), "round {round}: no frames");
+        } else {
+            with_since += u32::from(!driven.is_empty());
+        }
         for pair in driven.windows(2) {
             assert!(
                 pair[1].0 != pair[0].0 + 1 || pair[0].1 > 0 || pair[1].1 > 0,
@@ -230,6 +237,8 @@ fn fire_history_and_neuron_state_are_read_over_http_while_bursts_run() {
             );
         }
     }
+
+    assert!(with_since >= 16, "frames in only {with_since} of 32 requests with `since`");
 
     // Power fires every burst, and with it all 1,600 neurons it drives. The bursts stop, so the pages read the same ones
     let (status, paused) = call(address, "POST", "/v1/burst_engine/control", Some(&json!({"action": "pause"})));
@@ -335,6 +344,29 @@ fn fire_history_and_neuron_state_are_read_over_http_while_bursts_run() {
         (json!(3), json!([0, 1, 2]), 2),
         "{few}"
     );
+
+    // Power areas have no neuron values, and their neurons are answered all the same
+    let state = get(
+        address,
+        &format!("/v1/connectome/cortical_area/{}/neuron_state?fields=threshold", encoded(POWER)),
+    );
+    assert_eq!(
+        (state["count"].clone(), state["fields"]["threshold"].clone()),
+        (json!(1), json!([null])),
+        "{state}"
+    );
+
+    // A long name counts toward the size of a reply (`get` checks it)
+    let body = json!({"cortical_id": id, "cortical_name": "n".repeat(12000)});
+    let (status, renamed) = call(address, "PUT", "/v1/cortical_area/cortical_area", Some(&body));
+    assert_eq!(status, 200, "{renamed}");
+    // The newest burst in which the 1,600 fired. The record holds only the last few by now
+    let full = current - u64::from(phase == 0);
+    let long = get(
+        address,
+        &format!("/v1/burst_engine/fire_history?areas={}&bursts=1&since={full}", encoded(&id)),
+    );
+    assert!(!long["areas"][&id]["frames"].as_array().unwrap().is_empty(), "no frames");
 
     let (status, deleted) = call(address, "DELETE", &format!("/v1/burst_engine/fire_history?areas={areas}"), None);
     assert_eq!((status, deleted["unsubscribed"].clone()), (200, json!(2)), "{deleted}");

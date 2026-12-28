@@ -2,6 +2,7 @@
 
 use super::{GenomeConnectomeEditError, GenomeDesigner};
 use crate::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use core::num::NonZeroU32;
 use core::ops::Range;
 use feagi_basis::parallelism::feagi_channel::request_response_channel::feagi_request_response_error::FeagiRequestResponseError;
 use feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
@@ -9,7 +10,8 @@ use feagi_connectome::connectome_basis::neuron_models::neuron_models::NMEnum;
 use feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditResultantEnum;
 use feagi_connectome::connectome_burst::burst_basis::fire_record::{
-    ConnectomeEditQueryFireRecord, ConnectomeEditResultantQueryFireRecord, ConnectomeEditSetFireRecording, FireRecordingChange,
+    ConnectomeEditHoldFireRecords, ConnectomeEditQueryFireRecord, ConnectomeEditResultantHoldFireRecords, ConnectomeEditResultantQueryFireRecord,
+    ConnectomeEditSetFireRecording, FireRecordingChange,
 };
 use feagi_connectome::connectome_burst::burst_basis::neuron_inspection::{ConnectomeEditQueryNeuronState, NMNeuronStateTag};
 
@@ -37,6 +39,49 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             ConnectomeEditResultantEnum::SetFireRecording(answer) => Ok(answer.0),
             _ => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
         }
+    }
+
+    /// Gives each area a record of at least `bursts`, sent ahead, so that they take few bursts however many areas there are. The bursts each
+    /// record holds room for, in the order of the areas
+    pub(crate) async fn grow_fire_records(
+        &mut self,
+        areas: &[EngineArea<FIQ>],
+        bursts: NonZeroU32,
+    ) -> Result<Vec<Option<u32>>, GenomeConnectomeEditError<FIQ>> {
+        let change = FireRecordingChange::Grow(bursts);
+        self.request_edits_ahead(areas.len(), |place| ConnectomeEditSetFireRecording { area: areas[place], change }.into())
+            .await
+            .into_iter()
+            .map(|answer| match answer? {
+                ConnectomeEditResultantEnum::SetFireRecording(answer) => Ok(answer.0),
+                _ => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
+            })
+            .collect()
+    }
+
+    pub(crate) async fn hold_fire_records(
+        &mut self,
+        step: ConnectomeEditHoldFireRecords,
+    ) -> Result<ConnectomeEditResultantHoldFireRecords, GenomeConnectomeEditError<FIQ>> {
+        match self.request_edit(step.into()).await? {
+            ConnectomeEditResultantEnum::HoldFireRecords(answer) => Ok(answer),
+            _ => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
+        }
+    }
+
+    /// The answers to the queries, in order, sent ahead
+    pub(crate) async fn query_fire_records_ahead(
+        &mut self,
+        queries: &[ConnectomeEditQueryFireRecord<FIQ>],
+    ) -> Result<Vec<ConnectomeEditResultantQueryFireRecord<FIQ>>, GenomeConnectomeEditError<FIQ>> {
+        self.request_edits_ahead(queries.len(), |place| queries[place].clone().into())
+            .await
+            .into_iter()
+            .map(|answer| match answer? {
+                ConnectomeEditResultantEnum::QueryFireRecord(answer) => Ok(answer),
+                _ => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
+            })
+            .collect()
     }
 
     pub(crate) async fn query_fire_record(

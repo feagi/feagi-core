@@ -353,7 +353,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// Sends `count` edits, up to `EDITS_AT_ONCE` ahead of their answers, and gives the answers of those sent, in order. None are sent after
-    /// a failed answer. Only for edits that write values, as those sent behind a failed one still run, also behind one that reports damage
+    /// a failed answer. Only for edits that write values or only read, as those sent behind a failed one still run, also behind one that reports
+    /// damage
     async fn request_edits_ahead(
         &mut self,
         count: usize,

@@ -495,7 +495,8 @@ mod reshaping {
             let structure = data.phase_3_visualization.change_counter();
             *data = Default::default();
             data.phase_3_visualization.follow(structure);
-            *self = Self::with_most_bytes(self.most_bytes());
+            // The limits are the engine's, not the brain's
+            *self = Self::with_most_bytes(self.most_bytes()).with_most_fire_record_bytes(self.most_fire_record_bytes());
             Ok(ConnectomeReshapeResultantClear)
         }
     }

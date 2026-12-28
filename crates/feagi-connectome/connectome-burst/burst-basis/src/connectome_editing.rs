@@ -9,7 +9,8 @@ use crate::memory_inspection::{
     ConnectomeEditResultantQueryMemoryNeurons,
 };
 use crate::fire_record::{
-    ConnectomeEditQueryFireRecord, ConnectomeEditResultantQueryFireRecord, ConnectomeEditResultantSetFireRecording, ConnectomeEditSetFireRecording,
+    ConnectomeEditHoldFireRecords, ConnectomeEditQueryFireRecord, ConnectomeEditResultantHoldFireRecords, ConnectomeEditResultantQueryFireRecord,
+    ConnectomeEditResultantSetFireRecording, ConnectomeEditSetFireRecording,
 };
 use crate::metrics::BurstEngineMetrics;
 use crate::neuron_inspection::{ConnectomeEditQueryNeuronState, ConnectomeEditResultantQueryNeuronState};
@@ -151,6 +152,7 @@ create_step_and_result_enums! {
     ResetWeights: ConnectomeEditResetWeights<FIQ> => ConnectomeEditResultantResetWeights,
     AreaReset: ConnectomeEditAreaReset<FIQ> => ConnectomeEditResultantAreaReset<FIQ>,
     SetFireRecording: ConnectomeEditSetFireRecording<FIQ> => ConnectomeEditResultantSetFireRecording,
+    HoldFireRecords: ConnectomeEditHoldFireRecords => ConnectomeEditResultantHoldFireRecords,
     QueryFireRecord: ConnectomeEditQueryFireRecord<FIQ> => ConnectomeEditResultantQueryFireRecord<FIQ>,
     QueryNeuronState: ConnectomeEditQueryNeuronState<FIQ> => ConnectomeEditResultantQueryNeuronState,
 }
@@ -164,7 +166,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditEnum<FIQ> {
             }
             Self::QueryMemories(_) | Self::QueryMemory(_) | Self::QueryMemoryNeurons(_) | Self::QueryMemoryLinks(_) => false,
             // The record of fires is read by nothing in a burst
-            Self::SetFireRecording(_) | Self::QueryFireRecord(_) | Self::QueryNeuronState(_) => false,
+            Self::SetFireRecording(_) | Self::HoldFireRecords(_) | Self::QueryFireRecord(_) | Self::QueryNeuronState(_) => false,
             Self::Nothing(_) | Self::CorticalAreaProperties(_) | Self::TimeBudget(_) | Self::LearningSwitch(_) | Self::ResetWeights(_) | Self::AreaReset(_) => true,
             #[cfg(feature = "allow-reshape-edits")]
             Self::EditConnectomeStep(step) => step.pauses_bursting(),
