@@ -2,6 +2,7 @@
 //! come late or never
 
 use super::*;
+use crate::feagi_agent_loop::frames::{FrameWriter, SensorHeader};
 use crate::basis::feagi_message::request::feagi_request_message_category::FeagiCategoryRequester;
 use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 use crate::feagi_interop::node::agent_uuid::AGENT_UUID_TEXT_LENGTH;
@@ -137,6 +138,7 @@ impl Stand {
             .collect();
         let answer = UnitAreasAnswer {
             units_apart: Default::default(),
+            changed_sensors: Default::default(),
             number,
             kind: UnitAreasAnswerKind::Find,
             areas,
@@ -174,6 +176,7 @@ impl Stand {
 fn bare_answer(number: u32) -> UnitAreasAnswer<Fiq> {
     UnitAreasAnswer {
         units_apart: Default::default(),
+        changed_sensors: Default::default(),
         number,
         kind: UnitAreasAnswerKind::Find,
         areas: Vec::new(),
@@ -276,7 +279,33 @@ fn what_is_sent_while_areas_change_reaches_no_area() {
     stand.stop();
 }
 
-/// The changed motors are told until the agent shows that it heard: by sending in its new session
+/// The first answer of a slow brain can come too late, and still says how long the next one may take
+#[test]
+fn an_answer_nobody_waits_for_still_says_how_fast_the_brain_is() {
+    let mut stand = Stand::start_with(4, true);
+    let mut agent = connected_sensor(&stand, "slow");
+    stand.send_answer(UnitAreasAnswer { bursts_per_second: 0.2, ..bare_answer(u32::MAX) });
+    // Read behind the answer above
+    let later = std::thread::spawn({
+        let address = stand.address;
+        move || connection(address, "later", &[count_motor()])
+    });
+    stand.answer_with_areas(&[count_motor()], BURSTS_PER_SECOND);
+    let later = later.join().unwrap().expect("accepted");
+    // Data this old is taken only by a brain that is known to be slow
+    let mut buffer = [0; 64];
+    let header = SensorHeader { session: agent.registration().session.get(), sequence: 1, echo_ms: time_now(&agent).wrapping_sub(5000) };
+    let mut writer = FrameWriter::new_sensor(&mut buffer, header).unwrap();
+    writer.start_area(0).unwrap();
+    writer.write_voxel(0, 1.0).unwrap();
+    agent.send_sensor_frame(writer.finish());
+    assert_eq!(stand.voxels_used(), 1);
+    agent.close();
+    later.close();
+    stand.stop();
+}
+
+/// The changed motors are told until the library confirms them. A data frame confirms nothing
 #[test]
 fn a_change_is_waited_for_and_told_until_heard() {
     let mut stand = Stand::start_with(4, true);
@@ -305,7 +334,7 @@ fn a_change_is_waited_for_and_told_until_heard() {
     let agent = register(stand.address);
     stand.answer_with_areas(&[proximity(), count_motor()], BURSTS_PER_SECOND);
     let third = agent.join().unwrap().expect("accepted");
-    assert!(!third.registration().changed_motors.contains(1));
+    assert!(third.registration().changed_motors.contains(1));
     third.close();
     stand.stop();
 }
@@ -415,6 +444,7 @@ fn an_agent_registers_again_when_the_areas_changed() {
     let stand = Stand::start(4);
     let answer = |number, kind| UnitAreasAnswer {
         units_apart: Default::default(),
+        changed_sensors: Default::default(),
         number,
         kind,
         areas: Vec::new(),
@@ -499,6 +529,7 @@ fn a_dropped_attempt_waits_for_the_same_reply() {
     was_dropped.recv().expect("dropped attempts");
     let answer = UnitAreasAnswer {
         units_apart: Default::default(),
+        changed_sensors: Default::default(),
         number: asked,
         kind: UnitAreasAnswerKind::Find,
         areas: Vec::new(),
@@ -718,6 +749,7 @@ fn a_brain_load_ends_the_registration_of_an_agent_that_is_away() {
 fn answer_without_areas(number: u32, kind: UnitAreasAnswerKind) -> UnitAreasAnswer<Fiq> {
     UnitAreasAnswer {
         units_apart: Default::default(),
+        changed_sensors: Default::default(),
         number,
         kind,
         areas: Vec::new(),

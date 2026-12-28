@@ -442,7 +442,7 @@ mod tests {
             assert_eq!(confirmation.take(burst(None)), ControlFlow::Continue(true), "round {round}");
         }
         assert_eq!(confirmation.take(AgentEvent::Nothing), ControlFlow::Continue(false));
-        assert_eq!(confirmation.take(AgentEvent::Connected { groups: Default::default(), changed_motors: Default::default(), deleted_units: 0 }), ControlFlow::Continue(true));
+        assert_eq!(confirmation.take(AgentEvent::Connected { groups: Default::default(), changed_motors: Default::default(), changed_sensors: Default::default(), deleted_units: 0 }), ControlFlow::Continue(true));
         assert!(matches!(confirmation.take(burst(Some(8))), ControlFlow::Break(Outcome::Used(_))));
         let mut refused = Confirmation::new(Some(7));
         let report = BurstReport {
@@ -533,6 +533,7 @@ mod tests {
         fn register(&mut self) {
             let registration = AcceptedRegistration {
                 units_apart: Default::default(),
+                changed_sensors: Default::default(),
                 skipped_kinds: 0,
                 session: core::num::NonZeroU32::MIN,
                 time_ms: 0,

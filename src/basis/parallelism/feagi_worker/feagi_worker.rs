@@ -60,13 +60,13 @@ where
 
     /// Sends a custom request without waiting. Take its response with [`Self::try_take_response`]. Refused while an
     /// earlier one is not taken. A request that waits ([`Self::make_request`], [`Self::stop`]) throws that one away
-    pub fn try_start_request(&mut self, request: CustomRequest) -> Result<(), FeagiRequestResponseError> {
+    pub(crate) fn try_start_request(&mut self, request: CustomRequest) -> Result<(), FeagiRequestResponseError> {
         self.refuse_if_stopped()?;
         self.requester.try_start_request(FeagiWorkerRequest::Custom(request))
     }
 
     /// The response to the open request, if it is there
-    pub fn try_take_response(&mut self) -> Result<Option<CustomResponse>, FeagiRequestResponseError> {
+    pub(crate) fn try_take_response(&mut self) -> Result<Option<CustomResponse>, FeagiRequestResponseError> {
         match self.requester.try_take_reply()? {
             None => Ok(None),
             Some(FeagiWorkerResponse::Custom(response)) => Ok(Some(response)),

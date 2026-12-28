@@ -144,6 +144,8 @@ pub struct UnitAreasAnswer<FIQ: FeagiIndexQuantization> {
     /// Its motor units that were made, resized, taken over or completed, by kind and the group asked for. Also after a
     /// change that was made in part
     pub changed_motors: Vec<(Unit, u16)>,
+    /// The same for its sensor units
+    pub changed_sensors: Vec<(Unit, u16)>,
     /// Units of its record that were deleted
     pub deleted_units: u8,
     /// Units of the question whose areas hold no connection while another agent has connected areas of the kind
@@ -282,6 +284,7 @@ impl<FIQ: FeagiIndexQuantization> Recyclable for UnitAreasAnswer<FIQ> {
             groups: Vec::new(),
             owner: None,
             changed_motors: Vec::new(),
+            changed_sensors: Vec::new(),
             deleted_units: 0,
             units_apart: UnitSet::default(),
             stimuli: Stimuli::default(),
@@ -301,6 +304,7 @@ impl<FIQ: FeagiIndexQuantization> Recyclable for UnitAreasAnswer<FIQ> {
         self.groups.clear();
         self.owner = None;
         self.changed_motors.clear();
+        self.changed_sensors.clear();
         self.deleted_units = 0;
         self.units_apart = UnitSet::default();
         self.stimuli.areas.clear();
@@ -334,6 +338,8 @@ pub type UnitAreasAsker<FIQ> = FeagiRequesterAlloc<UnitAreasQuestion, UnitAreasA
 pub struct UnitAreasResponder<FIQ: FeagiIndexQuantization> {
     questions: Receiver<UnitAreasQuestion>,
     answers: Transmitter<UnitAreasAnswer<FIQ>>,
+    /// An answer to a `Find` that found no room. No further question is taken before it is sent
+    unsent: Option<UnitAreasAnswer<FIQ>>,
     /// One more that asks, and gets each answer in reply to its question
     asker: Option<FeagiResponderAlloc<UnitAreasQuestion, UnitAreasAnswer<FIQ>>>,
     /// A hold or release that had no room yet
@@ -357,6 +363,7 @@ pub fn create_unit_areas_channels<FIQ: FeagiIndexQuantization>() -> (UnitAreasRe
         UnitAreasResponder {
             questions: questions_receiver,
             answers,
+            unsent: None,
             asker: None,
             untold_hold: Cell::new(None),
         },
@@ -375,6 +382,14 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
     pub(in crate::feagi_genome) async fn answer_next(&mut self, genome: &mut GenomeDesigner<FIQ>) -> bool {
         self.say_hold();
         let answered_asker = self.answer_asker(genome).await;
+        if self.unsent.is_some() {
+            if self.answers.remaining() == 0 {
+                return answered_asker;
+            }
+            if let Some(answer) = self.unsent.take() {
+                let _ = self.answers.try_send(answer);
+            }
+        }
         let Ok(mut received) = self.questions.try_recv_ref() else { return answered_asker };
         // Taken out, as the channel must not be held while areas are made
         let question = core::mem::take(&mut *received);
@@ -382,8 +397,12 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
         let mut answer = UnitAreasAnswer::new_for_recycler();
         self.answer(genome, &question, &mut answer, false).await;
         if question.kind == UnitAreasQuestionKind::Find {
-            // If it doesn't fit, whoever asked gave up on several answers already, and releases the areas when it gives up on this one
-            let _ = self.answers.try_send(answer);
+            // Only this sends here, so what has room goes
+            if self.answers.remaining() == 0 {
+                self.unsent = Some(answer);
+            } else {
+                let _ = self.answers.try_send(answer);
+            }
         }
         true
     }
@@ -549,7 +568,8 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
         match applied {
             Ok(done) => {
                 say_done(&agent.uuid, &asked.label, &done);
-                answer.changed_motors = changed_motors(&done);
+                answer.changed_motors = changed_units(&done, true);
+                answer.changed_sensors = changed_units(&done, false);
                 Ok(Some(done))
             }
             Err(RegistrationFailed::Refused(error)) => Err(refusal(genome, &error, &stimulated_ids)),
@@ -557,12 +577,14 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
             Err(RegistrationFailed::Step(step)) => Err(no_room_or(genome.failure_of_step(&step), |reason| UnitAreasError::ChangeRefused { reason })),
             Err(RegistrationFailed::ChangedInPart { done, .. }) => {
                 say_done(&agent.uuid, &asked.label, &done);
-                answer.changed_motors = changed_motors(&done);
+                answer.changed_motors = changed_units(&done, true);
+                answer.changed_sensors = changed_units(&done, false);
                 Err(UnitAreasError::ChangedInPart)
             }
             Err(RegistrationFailed::NotResumed { done, .. }) => {
                 say_done(&agent.uuid, &asked.label, &done);
-                answer.changed_motors = changed_motors(&done);
+                answer.changed_motors = changed_units(&done, true);
+                answer.changed_sensors = changed_units(&done, false);
                 Err(UnitAreasError::StaysPaused)
             }
             Err(RegistrationFailed::FailedAndNotResumed { .. }) => Err(UnitAreasError::StaysPaused),
@@ -603,8 +625,9 @@ impl<FIQ: FeagiIndexQuantization> UnitAreasResponder<FIQ> {
     }
 }
 
-fn changed_motors(done: &AppliedRegistration) -> Vec<(Unit, u16)> {
-    let changed = done.units.iter().filter(|unit| unit.action != UnitAction::Kept && matches!(unit.kind, Unit::Motor(_)));
+/// The motor or the sensor units that were made, resized, taken over or completed, by kind and the group asked for
+fn changed_units(done: &AppliedRegistration, are_motors: bool) -> Vec<(Unit, u16)> {
+    let changed = done.units.iter().filter(|unit| unit.action != UnitAction::Kept && matches!(unit.kind, Unit::Motor(_)) == are_motors);
     changed.map(|unit| (unit.kind, unit.asked_group)).collect()
 }
 

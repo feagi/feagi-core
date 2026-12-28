@@ -143,7 +143,7 @@ impl<FIQ: FeagiIndexQuantization> Registrar<'_, FIQ> {
         }
         let created = self.names_of(answer).await;
         // Told to the agent when it connects, like a change made for its own registration
-        let uuid_changes = answer.owner.map(|owner| (owner, Changed { motors: answer.changed_motors.clone(), deleted_units: answer.deleted_units }));
+        let uuid_changes = answer.owner.map(|owner| (owner, Changed { motors: answer.changed_motors.clone(), sensors: answer.changed_sensors.clone(), deleted_units: answer.deleted_units }));
         let agent = StoredAgent {
             key: AgentKey::of_uuid(uuid),
             // It gave no name

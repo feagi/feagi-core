@@ -1,6 +1,7 @@
 //! An agent that registers gets the areas the genome lacks, all of them or none
 
 use super::*;
+use crate::feagi_agent_loop::registration::UnitSet;
 use crate::feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierBase64};
 use super::genome::{connected_genome, Fiq, DEPTH};
 use crate::feagi_genome::data::genomes::storage::GenomeStorageLiteOrFull;
@@ -239,28 +240,60 @@ fn a_plate_names_the_group_the_agent_asks_for_where_it_has_another() {
     stop_brain(brain.worker);
 }
 
-/// A program that only reads motors sends no data, and still is told only once what the brain changed
+/// Connected, with the changes `Connected` told
+fn connect_and_hear(address: SocketAddr, name: &str, units: &[CorticalUnitSpawnRequest]) -> (FeagiAgent, UnitSet, UnitSet) {
+    let mut agent = FeagiAgent::new(network(address), test_uuid(name), id(name), units, SafeStop::LeftToController).unwrap();
+    let start = Instant::now();
+    loop {
+        if let AgentEvent::Connected { changed_motors, changed_sensors, .. } = agent.next_event(LIMIT) {
+            return (agent, changed_motors, changed_sensors);
+        }
+        assert!(start.elapsed() < LIMIT, "not connected");
+    }
+}
+
+fn until_confirmed(agent: &mut FeagiAgent) {
+    let start = Instant::now();
+    while !agent.has_confirmed() {
+        agent.next_event(Duration::from_millis(5));
+        assert!(start.elapsed() < LIMIT, "not confirmed");
+    }
+}
+
+/// A restart before motion was allowed is told the changed motors again, one after is not
 #[test]
-fn a_motor_only_program_is_told_the_changed_motors_once() {
+fn changed_motors_are_told_until_motion_was_allowed() {
     let brain = Brain::start();
-    let changed = || {
-        let units = [servo()];
-        let mut agent = FeagiAgent::new(network(brain.zenoh), test_uuid("motors"), id("motors"), &units, SafeStop::LeftToController).unwrap();
-        let start = Instant::now();
-        let changed = loop {
-            if let AgentEvent::Connected { changed_motors, .. } = agent.next_event(LIMIT) {
-                break changed_motors;
-            }
-            assert!(start.elapsed() < LIMIT, "not connected");
-        };
-        // The brain has read what was sent by then
-        next_burst(&mut agent);
-        next_burst(&mut agent);
-        agent.disconnect();
-        changed
-    };
-    assert_ne!(changed(), crate::feagi_agent_loop::registration::UnitSet::default());
-    assert_eq!(changed(), crate::feagi_agent_loop::registration::UnitSet::default());
+    let units = [servo()];
+    let (agent, motors, _) = connect_and_hear(brain.zenoh, "motors", &units);
+    assert!(!motors.is_empty());
+    agent.disconnect();
+
+    let (mut agent, motors, _) = connect_and_hear(brain.zenoh, "motors", &units);
+    assert!(!motors.is_empty(), "told again, as nobody allowed motion");
+    allowed_burst(&mut agent);
+    until_confirmed(&mut agent);
+    agent.disconnect();
+
+    let (agent, motors, _) = connect_and_hear(brain.zenoh, "motors", &units);
+    assert!(motors.is_empty());
+    agent.disconnect();
+    stop_brain(brain.worker);
+}
+
+/// Without a motor that moves, being told is enough
+#[test]
+fn a_program_without_moving_motors_is_told_changed_sensors_once() {
+    let brain = Brain::start();
+    let units = [infrared()];
+    let (mut agent, _, sensors) = connect_and_hear(brain.zenoh, "senses", &units);
+    assert!(!sensors.is_empty());
+    until_confirmed(&mut agent);
+    agent.disconnect();
+
+    let (agent, _, sensors) = connect_and_hear(brain.zenoh, "senses", &units);
+    assert!(sensors.is_empty());
+    agent.disconnect();
     stop_brain(brain.worker);
 }
 

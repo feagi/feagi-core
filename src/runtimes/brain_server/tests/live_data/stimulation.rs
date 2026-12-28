@@ -249,6 +249,7 @@ fn stimulating_agent(stand: &Stand, name: String) -> Connection {
     let number = stand.next_of_kind(UnitAreasQuestionKind::Find);
     let answer = UnitAreasAnswer {
         units_apart: Default::default(),
+        changed_sensors: Default::default(),
         number,
         kind: UnitAreasAnswerKind::Find,
         areas: Vec::new(),

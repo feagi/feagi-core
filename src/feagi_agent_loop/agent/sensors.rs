@@ -737,6 +737,7 @@ mod picture_tests {
         let node = FeagiNodeID::new_random();
         let registration = AcceptedRegistration {
             units_apart: Default::default(),
+            changed_sensors: Default::default(),
             session: core::num::NonZeroU32::MIN,
             time_ms: 0,
             areas: Default::default(),

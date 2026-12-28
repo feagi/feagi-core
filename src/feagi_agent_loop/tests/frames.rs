@@ -552,6 +552,7 @@ fn the_largest_registration_fits_and_is_read_back() {
     };
     let accepted = AcceptedRegistration {
         units_apart: Default::default(),
+        changed_sensors: Default::default(),
         session: NonZeroU32::MAX,
         areas: heapless::Vec::from_slice(&[area; MAX_AREAS_OF_AGENT]).unwrap(),
         stimulated_areas: heapless::Vec::from_slice(&[[u32::MAX; 3]; MAX_STIMULATED_AREAS_OF_AGENT]).unwrap(),

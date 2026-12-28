@@ -46,6 +46,21 @@ pub(in crate::feagi_agent_loop) struct Node {
     brain_frames: ZenohReceiver<ZenohSample>,
     /// A registration under way. Kept over calls, so that nothing is asked twice and no reply is lost
     asking: Option<Asking>,
+    /// The brain that answered the last registration
+    brain: Option<FeagiNodeID>,
+    confirming: Option<Confirming>,
+}
+
+/// A confirmation on its way, sent again until the brain takes it
+struct Confirming {
+    payload: Vec<u8>,
+    state: Confirm,
+}
+
+enum Confirm {
+    Wanted,
+    Started,
+    Sent(ZenohReceiver<ZenohQueryReply>),
 }
 
 /// How far a request is. The network worker is asked without waiting, so that no thread of a program is held up
@@ -135,6 +150,8 @@ impl Node {
                 sender,
                 brain_frames,
                 asking: None,
+                brain: None,
+                confirming: None,
             }),
             Err(error) => {
                 // The session is closed when the worker answers. Nothing can be done if it doesn't
@@ -183,6 +200,8 @@ impl Node {
         if payload.len() > MAX_DESCRIBED_REGISTRATION_BYTES {
             return Err(WriteDescriptionError::TooLarge.into());
         }
+        // Its request would be in the way. It is made again once this is answered
+        self.confirming = None;
         // Another request takes the place of the open one, and the brain gives that one up
         if self.asking.as_ref().map(Asking::payload) != Some(&payload) {
             self.asking = Some(Asking::WantNodes { payload });
@@ -191,6 +210,46 @@ impl Node {
         } else {
             Ok(())
         }
+    }
+
+    /// Goes on telling the brain that registered this what the program was told, without waiting. True once it took it
+    pub(in crate::feagi_agent_loop) fn confirm(&mut self, payload: &[u8]) -> bool {
+        let Some(brain) = self.brain.filter(|_| self.asking.is_none()) else { return false };
+        if self.confirming.as_ref().is_none_or(|confirming| confirming.payload != payload) {
+            self.confirming = Some(Confirming { payload: payload.to_vec(), state: Confirm::Wanted });
+        }
+        let Some(confirming) = self.confirming.as_mut() else { return false };
+        match &mut confirming.state {
+            Confirm::Wanted => {
+                let query = ZenohWorkerRequest::Query {
+                    key: registration_key(brain).as_str().to_owned(),
+                    payload: payload.to_vec(),
+                    timeout: DISCOVERY_TIMEOUT,
+                    capacity: REPLY_CAPACITY,
+                };
+                match self.worker.try_start_request(query) {
+                    Ok(()) => confirming.state = Confirm::Started,
+                    // The response of a request that was given up is in the way
+                    Err(_) => drop(self.worker.try_take_response()),
+                }
+            }
+            Confirm::Started => match self.worker.try_take_response() {
+                Ok(None) => {}
+                Ok(Some(ZenohWorkerResponse::QueryReplies(replies))) => confirming.state = Confirm::Sent(replies),
+                _ => confirming.state = Confirm::Wanted,
+            },
+            Confirm::Sent(replies) => match FeagiChannelReceiver::try_recv(replies).map_err(FeagiChannelReceiveError::from) {
+                Ok(item) => {
+                    if matches!(item.into_inner(), Some(ZenohQueryReply::Sample(_))) {
+                        self.confirming = None;
+                        return true;
+                    }
+                }
+                Err(FeagiChannelReceiveError::ChannelClosed) => confirming.state = Confirm::Wanted,
+                Err(_) => {}
+            },
+        }
+        false
     }
 
     /// Sends what the network worker is to be asked for, if it is free for it
@@ -328,6 +387,7 @@ impl Node {
     fn replied(&mut self, reply: Option<ZenohQueryReply>) -> Outcome {
         let Some(ZenohQueryReply::Sample(sample)) = reply else { return None };
         let Some(Asking::Asked { brain, .. }) = self.asking.take() else { return None };
+        self.brain = Some(brain);
         Some(self.answered(brain, &sample.payload))
     }
 
@@ -657,12 +717,23 @@ mod tests {
         let units = heapless::Vec::from_slice(&[CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::Proximity))]).unwrap();
         let uuid = test_uuid("waits");
         let stimulated = StimulatedAreas::new();
-        let next_query = || block_on_thread(queries.async_recv()).expect("a query").into_inner().expect("a query");
+        let next_query = || {
+            let start = Instant::now();
+            loop {
+                if let Ok(item) = FeagiChannelReceiver::try_recv(&queries) {
+                    break item.into_inner().expect("a query");
+                }
+                assert!(start.elapsed() < Duration::from_secs(20), "no query came");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
 
         let ask = |node: &mut Node, motor_rate_hz| {
             node.begin(uuid, None, &units, &stimulated, motor_rate_hz, &[]).expect("begun");
+            let start = Instant::now();
             while !matches!(node.asking, Some(Asking::Asked { .. })) {
-                assert!(block_on_thread(node.step()).is_none(), "no brain");
+                assert!(node.poll().is_none(), "no brain");
+                assert!(start.elapsed() < Duration::from_secs(20), "not asked");
             }
         };
         ask(&mut node, None);

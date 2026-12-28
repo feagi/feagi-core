@@ -1,6 +1,6 @@
 //! Connects bodies to the brain: registration, sensor frames in, motor frames out, and agent stimulation. Never waits on another.
 
-use crate::feagi_agent_loop::registration::AskedUnit;
+use crate::feagi_agent_loop::registration::{AskedUnit, ChangesConfirmed};
 use super::agent_numbers::{AgentNumbers, AgentNumbersResponder};
 use super::agent_store::{AgentKey, AgentStore, StoredAgent};
 use super::agent_unit::described_units;
@@ -90,6 +90,12 @@ const IDLE_POLL_INTERVAL_WITHOUT_AGENTS: Duration = Duration::from_millis(5);
 
 /// How long the genome manager gets to find the areas of an agent. Must be shorter than an agent waits
 const MAX_WAIT_FOR_AREAS: Duration = Duration::from_secs(3);
+/// How long areas may take to change, on top of some bursts. So that one registration never keeps others waiting for ever
+const MAX_WAIT_FOR_CHANGE: Duration = Duration::from_secs(120);
+
+fn longest_change(time_between_bursts: Duration) -> Duration {
+    MAX_WAIT_FOR_CHANGE.saturating_add(time_between_bursts.saturating_mul(10))
+}
 
 /// How long a registration may wait. A check needs the genome manager, and the end of the replaced session needs a burst
 /// or two, so the slower the brain the longer it is
@@ -252,12 +258,13 @@ pub(super) struct KeptRegistration(pub(super) Option<StoredAgent>, pub(super) Op
 #[derive(Default)]
 pub(super) struct Changed {
     pub(super) motors: Vec<(Unit, u16)>,
+    pub(super) sensors: Vec<(Unit, u16)>,
     pub(super) deleted_units: u8,
 }
 
 impl Changed {
     fn is_empty(&self) -> bool {
-        self.motors.is_empty() && self.deleted_units == 0
+        self.motors.is_empty() && self.sensors.is_empty() && self.deleted_units == 0
     }
 }
 
@@ -707,6 +714,11 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             busy = true;
             let Some(query) = item.into_inner() else { continue };
             let payload = query.payload();
+            if let Some(confirmed) = ChangesConfirmed::read(&payload) {
+                self.take_confirmation(&confirmed);
+                let _ = query.reply(ChangesConfirmed::TAKEN.to_vec());
+                continue;
+            }
             let read = AgentRegistrationRequest::read(&payload).and_then(|(request, rest)| {
                 let description = Description::read(rest, payload.len() - rest.len(), &request.units);
                 let read = description.map(|description| (unit_names(&request, &description), description.skipped_kinds()));
@@ -817,9 +829,14 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 self.stimulate_by_hand(&answer.stimuli);
                 continue;
             }
-            // Also when nobody waits for it any more
+            // Also when nobody waits for it any more: a slow brain's first answer says how long the next may take. Before
+            // the first brain frame the answer is what says how fast the brain is
+            if let Ok(period) = Duration::try_from_secs_f64(answer.bursts_per_second.recip()) {
+                self.time_between_bursts = self.time_between_bursts.max(period);
+            }
             if let Some(owner) = answer.owner {
-                let changed = Changed { motors: answer.changed_motors.clone(), deleted_units: answer.deleted_units };
+                let motors = answer.changed_motors.clone();
+                let changed = Changed { motors, sensors: answer.changed_sensors.clone(), deleted_units: answer.deleted_units };
                 self.keep_changes(owner, &changed);
             }
             // None if it took too long, or the agent left. Its areas are released already
@@ -831,7 +848,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
                 continue;
             };
             if answer.is_change_needed {
-                self.end_replaced(index, answer.bursts_per_second);
+                self.end_replaced(index);
                 continue;
             }
             let WaitingRegistration {
@@ -856,10 +873,12 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             );
         }
         let longest_wait = longest_wait(self.time_between_bursts);
+        let longest_change = longest_change(self.time_between_bursts);
         let too_late = self
             .waiting_registrations
-            // Once areas change, the answer is waited for
-            .extract_if(.., |waiting| waiting.phase != Phase::Applying && waiting.since.elapsed() >= longest_wait);
+            .extract_if(.., |waiting| {
+                waiting.since.elapsed() >= if waiting.phase == Phase::Applying { longest_change } else { longest_wait }
+            });
         for waiting in too_late {
             reply(&waiting.query, &AgentRegistrationReply::Refused(RegistrationRefusal::BrainNotReady));
             // The areas may be found later, or were found and the answer got lost. Released after either
@@ -869,11 +888,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
     }
 
     /// Ends what the new registration replaces, as its areas are about to change
-    fn end_replaced(&mut self, index: usize, bursts_per_second: f64) {
-        // Before the first brain frame the answer is what says how fast the brain is
-        if let Ok(period) = Duration::try_from_secs_f64(bursts_per_second.recip()) {
-            self.time_between_bursts = self.time_between_bursts.max(period);
-        }
+    fn end_replaced(&mut self, index: usize) {
         let waiting = &mut self.waiting_registrations[index];
         waiting.phase = Phase::Ending;
         waiting.since = Instant::now();
@@ -913,7 +928,19 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             return false;
         }
         waiting.phase = Phase::Applying;
+        waiting.since = Instant::now();
         true
+    }
+
+    /// The program was told, so it isn't told again
+    fn take_confirmation(&mut self, confirmed: &ChangesConfirmed) {
+        let Some(kept) = self.untold_changes.get_mut(&confirmed.agent_uuid) else { return };
+        kept.motors.retain(|unit| !confirmed.motors.contains(unit));
+        kept.sensors.retain(|unit| !confirmed.sensors.contains(unit));
+        kept.deleted_units = kept.deleted_units.saturating_sub(confirmed.deleted_units);
+        if kept.is_empty() {
+            self.untold_changes.remove(&confirmed.agent_uuid);
+        }
     }
 
     fn keep_changes(&mut self, owner: AgentUuidBytes, changed: &Changed) {
@@ -930,6 +957,11 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
         for unit in &changed.motors {
             if !kept.motors.contains(unit) {
                 kept.motors.push(*unit);
+            }
+        }
+        for unit in &changed.sensors {
+            if !kept.sensors.contains(unit) {
+                kept.sensors.push(*unit);
             }
         }
         kept.deleted_units = kept.deleted_units.saturating_add(changed.deleted_units);
@@ -1032,12 +1064,16 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             request.units.iter().map(|unit| unit.group()).collect()
         };
         let mut changed_motors = UnitSet::default();
+        let mut changed_sensors = UnitSet::default();
         let mut deleted_units = 0;
         if let Some(changed) = self.untold_changes.get(&request.agent_uuid) {
             deleted_units = changed.deleted_units;
             for (place, unit) in (0u8..).zip(&request.units) {
                 if changed.motors.contains(&(unit.unit(), unit.group())) {
                     changed_motors.insert(place);
+                }
+                if changed.sensors.contains(&(unit.unit(), unit.group())) {
+                    changed_sensors.insert(place);
                 }
             }
         }
@@ -1105,6 +1141,7 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             units_apart: answer.units_apart,
             groups,
             changed_motors,
+            changed_sensors,
             deleted_units,
             session,
             time_ms: self.now_ms(),
@@ -1167,12 +1204,6 @@ impl<FIQ: FeagiIndexQuantization> PeripheralWorkerHandler<FIQ> {
             // The agent hears about a refused frame with the next brain frame. Nobody is there to hear about one of an
             // agent that isn't registered
             let Ok((session, header)) = received else { continue };
-            // Only an agent that got the reply knows its session
-            if !self.untold_changes.is_empty() {
-                if let Some(agent) = self.agents.agents().iter().find(|agent| agent.session() == session) {
-                    self.untold_changes.remove(&agent.uuid());
-                }
-            }
             let sequence = header.sequence;
             match self.waiting_frames.iter_mut().find(|(of_session, _)| *of_session == session) {
                 Some((_, newest)) => *newest = sequence,

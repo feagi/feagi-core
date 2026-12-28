@@ -178,7 +178,35 @@ pub struct RegisteredArea {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnitSet(u32);
 
+/// What a program's library says it was told, so that the brain stops saying it. Units by kind and the group asked for
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ChangesConfirmed {
+    pub agent_uuid: AgentUuidBytes,
+    pub motors: heapless::Vec<(Unit, u16), MAX_UNITS_OF_AGENT>,
+    pub sensors: heapless::Vec<(Unit, u16), MAX_UNITS_OF_AGENT>,
+    pub deleted_units: u8,
+}
+
+impl ChangesConfirmed {
+    /// Sent to where registrations go, which start with their version and never with this
+    pub const START: [u8; 2] = [0, REGISTRATION_VERSION];
+    /// The brain's reply
+    pub const TAKEN: [u8; 1] = [0];
+
+    pub fn read(bytes: &[u8]) -> Option<Self> {
+        postcard::from_bytes(bytes.strip_prefix(&Self::START)?).ok()
+    }
+}
+
 impl UnitSet {
+    pub(crate) fn add(&mut self, other: Self) {
+        self.0 |= other.0;
+    }
+
+    pub(crate) fn remove(&mut self, other: Self) {
+        self.0 &= !other.0;
+    }
+
     /// A place that no unit can have is left out
     pub fn insert(&mut self, unit: u8) {
         self.0 |= 1u32.checked_shl(unit.into()).unwrap_or(0);
@@ -215,6 +243,8 @@ pub struct AcceptedRegistration {
     /// The motor units that the brain made, resized, took over or completed for this registration. Their wiring may now
     /// drive other joints than before, so a person should look before motion is allowed
     pub changed_motors: UnitSet,
+    /// The same for sensor units: what they report may now reach other places of the brain than before
+    pub changed_sensors: UnitSet,
     /// Units that the brain deleted since the agent last showed that it heard, as they were not asked for any more. Their
     /// names are in the log and over REST
     pub deleted_units: u8,

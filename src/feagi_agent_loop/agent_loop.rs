@@ -48,7 +48,7 @@ pub enum LostReason {
     RegistrationEnded,
     /// The brain stops
     BrainStopping,
-    /// The areas of the brain were replaced. The agent registers again, and is refused if its own are gone
+    /// The areas of the brain were replaced. The agent registers again, which makes its own as it asks for them
     AreasChanged,
     /// Another program registered with this agent's UUID while this one couldn't be reached. This one stays away until it
     /// is told to connect again

@@ -87,6 +87,7 @@ fn run() -> Result<(), ExampleError> {
 
     let mut step = 0u32;
     let mut said_not_connected = false;
+    let mut last_refusal = String::new();
     let mut said_reading_refused = false;
     // The simulated servo is where it was last told to go, so that it isn't taken for a stuck one
     let mut position = 0.5;
@@ -98,12 +99,21 @@ fn run() -> Result<(), ExampleError> {
         let mut just_lost = false;
         match agent.next_event(Duration::from_millis(20)) {
             AgentEvent::Nothing => {}
-            AgentEvent::Connected { .. } => {
+            AgentEvent::Connected { changed_motors, .. } => {
                 said_not_connected = false;
+                if !changed_motors.is_empty() {
+                    let names: Vec<&str> = (0u8..)
+                        .zip(&units)
+                        .filter(|(place, _)| changed_motors.contains(*place))
+                        .map(|(_, unit)| unit.unit().definition().name)
+                        .collect();
+                    println!("These motors changed. They may now move differently, so make sure the embodiment is safe before you allow movement: {}", names.join(", "));
+                }
                 println!("Connected. Press Enter to let the brain move the servo.");
             }
             // Said at every attempt, so it is printed for the first one only
             AgentEvent::NotConnected(error) => {
+                last_refusal = error.to_string();
                 if !said_not_connected {
                     said_not_connected = true;
                     println!("Not connected: {error}");
@@ -134,6 +144,11 @@ fn run() -> Result<(), ExampleError> {
                 step += 1;
             }
             _ => {}
+        }
+        // Another program has this agent's UUID, so it doesn't try again
+        if agent.has_stopped_connecting() {
+            println!("{last_refusal}");
+            return Ok(());
         }
         // A real controller reports what its servo says, and writes what `read_servo` gives. On every pass, as no burst
         // comes in a pause. A refused reading is left out, and said once: ending here could leave a motor moving

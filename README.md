@@ -170,6 +170,8 @@ fn main() {
 - Your program gets no values for moving motors until it calls `allow_motion`. With real motors, call it only when a
   person says so, after every `Connected` event. After that, the brain can move the body at any time until the next
   `Connected`, even after a pause or after `Lost`, the event for a brain that can't be heard.
+- `changed_motors`: These motors changed. They may now move differently, so make sure the embodiment is safe before you
+  allow movement
 - Safer: call `stop_without_brain` with 0.5 seconds first. You then have to call `allow_motion` again after every pause
   or loss. It gives `false` while the brain isn't ready or is too slow: 0.5 seconds needs at least 6 steps of the brain
   per second. Your program still has to stop the motors.

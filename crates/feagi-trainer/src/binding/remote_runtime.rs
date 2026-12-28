@@ -800,6 +800,7 @@ mod tests {
             units: vec![unit],
             registration: AcceptedRegistration {
                 units_apart: Default::default(),
+                changed_sensors: Default::default(),
                 session: NonZeroU32::MIN,
                 areas: registered,
                 stimulated_areas: heapless::Vec::from_slice(&[[1, 1, 1], [2, 1, 1]]).unwrap(),

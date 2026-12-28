@@ -19,7 +19,7 @@ use crate::feagi_agent_loop::description::{
 use crate::feagi_agent_loop::frames::{FrameError, SENSOR_HEADER_BYTES};
 use crate::feagi_agent_loop::motor_gate::MotorGate;
 use crate::feagi_agent_loop::motor_units::{is_in_steps, moves};
-use crate::feagi_agent_loop::registration::{check_units, FeagiAgentIdentifier, StimulatedAreas, UnitSet, UnitsError, MAX_UNITS_OF_AGENT};
+use crate::feagi_agent_loop::registration::{check_units, ChangesConfirmed, FeagiAgentIdentifier, StimulatedAreas, UnitSet, UnitsError, MAX_UNITS_OF_AGENT};
 use crate::feagi_interop::node::agent_uuid::AgentUuidBytes;
 use crate::feagi_agent_loop::safe_stop::SafeStop;
 use core::future::{poll_fn, Future};
@@ -39,6 +39,14 @@ use std::time::Instant;
 
 /// How long [`FeagiAgent::next_event`] sleeps between looking for a brain frame
 const POLL_INTERVAL: Duration = Duration::from_micros(500);
+/// By the places of the units
+#[derive(Clone, Copy, Default)]
+struct ToConfirm {
+    motors: UnitSet,
+    sensors: UnitSet,
+    deleted_units: u8,
+}
+
 /// How often the async wait looks for the reply to a registration
 const ATTEMPT_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
@@ -61,12 +69,18 @@ pub enum AgentEvent {
         /// one, don't allow motion by itself, let a person look first.
         ///
         /// These motors changed. They may now move differently, so make sure the embodiment is safe before you allow movement
+        ///
+        /// An empty set doesn't cover another brain, or wiring that was edited
         changed_motors: UnitSet,
+        /// The same for sensor units: what they report may now reach other places of the brain. They don't hold back
+        /// [`FeagiAgent::allow_motion`]
+        changed_sensors: UnitSet,
         /// Units the brain deleted since the program was last told, as they were not asked for any more. Their names are
         /// in the brain's log and over REST
         deleted_units: u8,
     },
-    /// Could not register. Is tried again by itself
+    /// Could not register. Is tried again by itself, except that an agent that stays connected elsewhere for longer than
+    /// the lease is given up, see [`FeagiAgent::has_stopped_connecting`]
     NotConnected(ConnectionError),
     /// A burst ran, and the motor values are those after it
     Burst(BurstReport),
@@ -604,6 +618,10 @@ pub struct FeagiAgent {
     changed_motors: UnitSet,
     /// Since motion was last allowed
     deleted_units: u8,
+    /// The sensor units, as [`Self::changed_motors`] is for motors
+    changed_sensors: UnitSet,
+    /// What the brain is still to be told that the program knows
+    to_confirm: ToConfirm,
     /// Since when the brain says that this agent is connected elsewhere
     elsewhere_since: Option<Instant>,
     /// `Connected` was not given to the program yet, as it came while a value was waited for
@@ -656,6 +674,8 @@ impl FeagiAgent {
             pending: None,
             groups: heapless::Vec::new(),
             changed_motors: UnitSet::default(),
+            changed_sensors: UnitSet::default(),
+            to_confirm: ToConfirm::default(),
             deleted_units: 0,
             elsewhere_since: None,
             tell_connected: false,
@@ -745,8 +765,13 @@ impl FeagiAgent {
         let now = self.state.time(Instant::now());
         let is_allowed = !self.tell_connected && self.state.shown.is_none() && self.state.motion.allow(now);
         if is_allowed {
+            self.to_confirm.motors.add(self.changed_motors);
+            self.to_confirm.sensors.add(self.changed_sensors);
+            self.to_confirm.deleted_units = self.deleted_units;
             self.changed_motors = UnitSet::default();
+            self.changed_sensors = UnitSet::default();
             self.deleted_units = 0;
+            self.send_confirmation();
         }
         is_allowed
     }
@@ -1011,6 +1036,7 @@ impl FeagiAgent {
         self.read_waiting();
         self.resend_if_due();
         self.send_empty_if_due();
+        self.send_confirmation();
         self.pending.take()
     }
 
@@ -1050,6 +1076,13 @@ impl FeagiAgent {
                 for unit in registered.registration.changed_motors.iter() {
                     self.changed_motors.insert(unit);
                 }
+                for unit in registered.registration.changed_sensors.iter() {
+                    self.changed_sensors.insert(unit);
+                }
+                // Said again, so it is confirmed again when its time comes
+                self.to_confirm.motors.remove(registered.registration.changed_motors);
+                self.to_confirm.sensors.remove(registered.registration.changed_sensors);
+                self.to_confirm.deleted_units = 0;
                 // The brain adds these up until it heard that the program was told
                 self.deleted_units = registered.registration.deleted_units;
                 self.elsewhere_since = None;
@@ -1075,29 +1108,57 @@ impl FeagiAgent {
         }
     }
 
-    /// Lets the brain know that the program was told what it changed, by an empty data frame. Else a program that only
-    /// reads motors would be told the same again at every connection
+    /// What the brain may stop saying once the program has `Connected`: all but what needs the permission to move first
     fn confirm_changes(&mut self) {
-        if self.changed_motors == UnitSet::default() && self.deleted_units == 0 {
+        let is_movable = |place: usize| self.state.units.get(place).is_some_and(UnitState::is_movable);
+        let places = 0..self.requests.len();
+        let has_moving = places.clone().any(is_movable);
+        for (place, is_still) in places.map(|place| (place as u8, !is_movable(place))) {
+            if is_still && self.changed_motors.contains(place) {
+                self.to_confirm.motors.insert(place);
+            }
+        }
+        if !has_moving {
+            self.to_confirm.sensors.add(self.changed_sensors);
+        }
+        self.to_confirm.deleted_units = self.deleted_units;
+        self.send_confirmation();
+    }
+
+    /// Tells the brain what is to be confirmed, without waiting. Called again until it took it
+    fn send_confirmation(&mut self) {
+        let to_confirm = &self.to_confirm;
+        if (to_confirm.motors.is_empty() && to_confirm.sensors.is_empty() && to_confirm.deleted_units == 0) || !self.state.link.is_registered() {
             return;
         }
-        // For the brain's time: the frame is refused if it is old
-        self.read_waiting();
-        let Some(echo_ms) = self.state.link.brain_time_ms() else { return };
-        let (Some((session, sensor_key)), Some(node)) = (self.state.link.session().zip(self.state.sensor_key.as_ref()), &self.node) else {
-            return;
+        let units = |set: UnitSet| {
+            let places = (0u8..).zip(self.requests.iter()).filter(move |(place, _)| set.contains(*place));
+            places.map(|(_, request)| (request.unit(), request.group())).collect()
         };
-        let sequence = self.state.last_sequence.checked_add(1).unwrap_or(1);
-        let header = SensorHeader { session, sequence, echo_ms };
-        let Ok(writer) = FrameWriter::new_sensor(&mut self.state.frame_buffer, header) else { return };
-        node.send(sensor_key, writer.finish());
-        self.state.last_sequence = sequence;
+        let confirmed = ChangesConfirmed {
+            agent_uuid: self.agent_uuid,
+            motors: units(to_confirm.motors),
+            sensors: units(to_confirm.sensors),
+            deleted_units: to_confirm.deleted_units,
+        };
+        let Ok(body) = postcard::to_allocvec(&confirmed) else { return };
+        let payload = [&ChangesConfirmed::START[..], &body].concat();
+        if self.node.as_mut().is_some_and(|node| node.confirm(&payload)) {
+            self.to_confirm = ToConfirm::default();
+        }
+    }
+
+    /// If the brain took all that it is to be told
+    #[cfg(test)]
+    pub(crate) fn has_confirmed(&self) -> bool {
+        self.to_confirm.motors.is_empty() && self.to_confirm.sensors.is_empty() && self.to_confirm.deleted_units == 0
     }
 
     fn connected_event(&self) -> AgentEvent {
         AgentEvent::Connected {
             groups: self.groups.clone(),
             changed_motors: self.changed_motors,
+            changed_sensors: self.changed_sensors,
             deleted_units: self.deleted_units,
         }
     }
@@ -1315,6 +1376,7 @@ mod tests {
         let node = FeagiNodeID::new_random();
         let registration = AcceptedRegistration {
             units_apart: Default::default(),
+            changed_sensors: Default::default(),
             session: core::num::NonZeroU32::MIN,
             time_ms: 0,
             areas: Default::default(),
@@ -1346,6 +1408,7 @@ mod tests {
             brain_keys: brain_frame_keys(node, node),
             registration: AcceptedRegistration {
                 units_apart: Default::default(),
+                changed_sensors: Default::default(),
                 session: core::num::NonZeroU32::MIN,
                 time_ms: 0,
                 areas: Default::default(),

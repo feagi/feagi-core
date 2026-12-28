@@ -885,6 +885,7 @@ pub(super) mod tests {
         let node = FeagiNodeID::new_random();
         let registration = AcceptedRegistration {
             units_apart: Default::default(),
+            changed_sensors: Default::default(),
             skipped_kinds: 0,
             session: core::num::NonZeroU32::MIN,
             time_ms: 0,
@@ -1048,6 +1049,7 @@ pub(super) mod tests {
             .collect();
         let registration = AcceptedRegistration {
             units_apart: Default::default(),
+            changed_sensors: Default::default(),
             skipped_kinds: 0,
             session: core::num::NonZeroU32::MIN,
             time_ms: 0,
