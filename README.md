@@ -2,7 +2,7 @@
 
 [![crates.io](https://img.shields.io/crates/v/feagi.svg)](https://crates.io/crates/feagi)
 [![Documentation](https://docs.rs/feagi/badge.svg)](https://docs.rs/feagi)
-[![License](https://img.shields.io/crates/l/feagi.svg)](https://github.com/feagi/feagi-core/blob/v0.1.2/LICENSE)
+[![License](https://img.shields.io/crates/l/feagi.svg)](https://github.com/feagi/feagi-core/blob/v0.1.3/LICENSE)
 
 Build and run adaptive spiking neural networks for embodied systems.
 
@@ -57,7 +57,7 @@ server from this library yet.
 You need Rust 1.99 or newer and Git. Get the released version:
 
 ```sh
-git clone --branch v0.1.2 https://github.com/feagi/feagi-core
+git clone --branch v0.1.3 https://github.com/feagi/feagi-core
 cd feagi-core
 ```
 
@@ -104,7 +104,7 @@ your program come with a new middle number, such as 0.2.0.
 cargo add feagi --features runtime_feagi_design_server,old-formats
 ```
 
-Start from [sensor_to_motor_brain.rs](https://github.com/feagi/feagi-core/blob/v0.1.2/examples/sensor_to_motor_brain.rs).
+Start from [sensor_to_motor_brain.rs](https://github.com/feagi/feagi-core/blob/v0.1.3/examples/sensor_to_motor_brain.rs).
 It loads a brain and starts the server.
 
 Saving a running brain keeps its design and your edits, but not what it has learned.
@@ -162,7 +162,7 @@ fn main() {
 }
 ```
 
-**To add motors,** start from [simple_agent.rs](https://github.com/feagi/feagi-core/blob/v0.1.2/examples/simple_agent.rs):
+**To add motors,** start from [simple_agent.rs](https://github.com/feagi/feagi-core/blob/v0.1.3/examples/simple_agent.rs):
 
 - FEAGI doesn't stop motors by itself: your program has to. A motor that is already moving goes on until then.
 - Your program gets no values for moving motors until it calls `allow_motion`. With real motors, call it only when a
@@ -187,7 +187,7 @@ ends. Limit its speed and force, and keep an emergency stop that works without t
 ## More
 
 - [Documentation](https://docs.rs/feagi)
-- [Examples](https://github.com/feagi/feagi-core/tree/v0.1.2/examples)
+- [Examples](https://github.com/feagi/feagi-core/tree/v0.1.3/examples)
 - [Release notes](https://github.com/feagi/feagi-core/releases)
 - [Website](https://feagi.org)
 - [Questions and problems](https://github.com/feagi/feagi-core/issues)
