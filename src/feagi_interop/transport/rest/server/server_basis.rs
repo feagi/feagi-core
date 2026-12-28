@@ -326,6 +326,10 @@ pub mod routing {
     use picoserve::ResponseSent;
     use super::{AsMessages, MessageRefusals, NothingRefused, ReadError, Refusal, RestForm, RestRefusals, RestReply, SentRequest};
     use core::cell::Cell;
+    use core::future::{poll_fn, Future};
+    use core::marker::PhantomData;
+    use core::pin::{pin, Pin};
+    use core::task::{Context, Poll};
     /// Most segments a request path may have. Longer paths are answered with 404
     pub const MAX_PATH_SEGMENTS: usize = 16;
     /// Longest a decoded path segment may be. Paths with longer segments are answered with 404
@@ -352,12 +356,6 @@ pub mod routing {
             "PATCH" => Some(FeagiMessageEnum::Patch),
             _ => None,
         }
-    }
-
-    /// Whether a route handled a request, or gives it back for the next route to try
-    pub enum RouteOutcome<'r, R: Read, W: ResponseWriter> {
-        Handled(Result<ResponseSent, W::Error>),
-        NotHandled { request: Request<'r, R>, response_writer: W },
     }
 
     //region Group
@@ -426,13 +424,21 @@ pub mod routing {
             let segments: heapless::Vec<&str, MAX_PATH_SEGMENTS> = decoded_segments.iter().map(|segment| segment.as_str()).collect();
 
             let method = message_method(request.parts.method());
-            match self.routes.try_handle(&self.forms, &segments, method, &self.refusals, self.max_body_len, &self.slow_requests, request, response_writer).await {
-                RouteOutcome::Handled(result) => result,
+            // Made anew for each use: a chain kept in a local would be part of this future and grow it with each category
+            let answers = || self.routes.answers::<R, W>(&self.forms, &self.refusals, self.max_body_len, &self.slow_requests);
+            // The future of the category that takes the request is made here, and stays here
+            let mut answering = pin!(answers().nothing());
+            let mut call = Some((request, response_writer));
+            answers().start(&segments, method, &mut call, answering.as_mut());
+            let poll = poll_of(answers());
+            match call {
                 // Only on a miss: was it the method, or the path
-                RouteOutcome::NotHandled { request, response_writer } if self.routes.any_path_matches(&segments) => {
+                Some((request, response_writer)) if self.routes.any_path_matches(&segments) => {
                     write_status(request, response_writer, StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed").await
                 }
-                RouteOutcome::NotHandled { request, response_writer } => write_status(request, response_writer, StatusCode::NOT_FOUND, "Not Found").await,
+                Some((request, response_writer)) => write_status(request, response_writer, StatusCode::NOT_FOUND, "Not Found").await,
+                // A category took the request, so its future is in place
+                None => poll_fn(|cx| poll(answering.as_mut(), cx)).await,
             }
         }
     }
@@ -441,42 +447,163 @@ pub mod routing {
 
     //region Category
 
-    /// Tries the categories in turn. Implemented for the `NCat` chain of a group's
+    /// Finds the category a request is for. Implemented for the `NCat` chain of a group's
     /// `FeagiConfiguredCategoryRequester`s
     pub trait RestCategoryRoutes<Forms = AsMessages, Refusals = NothingRefused> {
-        /// Handles the request with the message of `method` at `segments`, if there is one. Each
-        /// category finds its message with its generated path matcher, and only the category
-        /// that matches awaits anything, so futures nest once per category rather than once per
-        /// message
-        async fn try_handle<'r, R: Read, W: ResponseWriter<Error = R::Error>>(
-            &self,
-            forms: &Forms,
-            segments: &[&str],
-            method: Option<FeagiMessageEnum>,
-            refusals: &Refusals,
+        /// What answers a request with these categories
+        fn answers<'a, 'r, R, W>(
+            &'a self,
+            forms: &'a Forms,
+            refusals: &'a Refusals,
             max_body_len: Option<usize>,
-            slow_requests: &Cell<usize>,
-            request: Request<'r, R>,
-            response_writer: W,
-        ) -> RouteOutcome<'r, R, W>;
+            slow_requests: &'a Cell<usize>,
+        ) -> impl CategoryAnswers<(Request<'r, R>, W), Output = Result<ResponseSent, W::Error>>
+        where
+            R: Read + 'r,
+            W: ResponseWriter<Error = R::Error>;
 
         /// Whether any message, of any method, is at `segments`
         fn any_path_matches(&self, segments: &[&str]) -> bool;
     }
 
+    /// Holds the future that answers a request, as deep in the chain as its category. As large as the largest of them
+    enum Answering<Head, Tail> {
+        Nothing,
+        Head(Head),
+        Tail(Tail),
+    }
+
+    /// The categories of a chain, ready to take one request. The walk to its category is a plain call, so the
+    /// futures of the categories don't hold each other
+    pub trait CategoryAnswers<Call> {
+        type Output;
+        /// The `Answering` of this chain
+        type Answering;
+
+        fn nothing(&self) -> Self::Answering;
+
+        /// Takes `call` if a category has a message of `method` at `segments`, and makes its future in `place`
+        fn start(&self, segments: &[&str], method: Option<FeagiMessageEnum>, call: &mut Option<Call>, place: Pin<&mut Self::Answering>);
+
+        /// Only for a `place` in which `start` has made a future
+        fn poll(place: Pin<&mut Self::Answering>, cx: &mut Context<'_>) -> Poll<Self::Output>;
+    }
+
+    /// `CategoryAnswers::poll` as a function
+    type PollAnswer<Answering, Output> = fn(Pin<&mut Answering>, &mut Context<'_>) -> Poll<Output>;
+
+    /// The `poll` of a chain whose type has no name. Takes the chain, which is not needed after `start`
+    fn poll_of<Call, Answers: CategoryAnswers<Call>>(_answers: Answers) -> PollAnswer<Answers::Answering, Answers::Output> {
+        Answers::poll
+    }
+
+    /// The end of a chain, which takes no request
+    struct NoCategory<Output>(PhantomData<Output>);
+
+    impl<Call, Output> CategoryAnswers<Call> for NoCategory<Output> {
+        type Output = Output;
+        type Answering = ();
+
+        fn nothing(&self) {}
+
+        fn start(&self, _segments: &[&str], _method: Option<FeagiMessageEnum>, _call: &mut Option<Call>, _place: Pin<&mut ()>) {}
+
+        fn poll(_place: Pin<&mut ()>, _cx: &mut Context<'_>) -> Poll<Output> {
+            nothing_started()
+        }
+    }
+
+    /// The router only polls once a category took the request, which made its future in the same step
+    fn nothing_started<Output>() -> Output {
+        unreachable!("polled with no request started")
+    }
+
+    /// One category of a chain. `make` makes the future answering one of its messages
+    struct OneCategory<Category: FeagiRequestCategory, Make, Tail> {
+        configurables: &'static Category::Configurables,
+        make: Make,
+        tail: Tail,
+    }
+
+    impl<Call, Category, Make, Answer, Tail> CategoryAnswers<Call> for OneCategory<Category, Make, Tail>
+    where
+        Category: FeagiRequestCategory,
+        Make: Fn(Category::PathMatch, FeagiMessageEnum, Call) -> Answer,
+        Answer: Future,
+        Tail: CategoryAnswers<Call, Output = Answer::Output>,
+    {
+        type Output = Answer::Output;
+        type Answering = Answering<Answer, Tail::Answering>;
+
+        fn nothing(&self) -> Self::Answering {
+            Answering::Nothing
+        }
+
+        fn start(&self, segments: &[&str], method: Option<FeagiMessageEnum>, call: &mut Option<Call>, mut place: Pin<&mut Self::Answering>) {
+            let path_match = method.and_then(|method| Category::match_message_path(self.configurables, method, segments));
+            match (path_match, method) {
+                (Some(path_match), Some(method)) => place_head(place, call, |call| (self.make)(path_match, method, call)),
+                // Categories may share a base path, so the rest are still tried
+                _ => {
+                    place_tail(place.as_mut(), || self.tail.nothing());
+                    if let Answering::Tail(tail) = project(place) {
+                        self.tail.start(segments, method, call, tail);
+                    }
+                }
+            }
+        }
+
+        fn poll(place: Pin<&mut Self::Answering>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+            match project(place) {
+                Answering::Head(answer) => answer.poll(cx),
+                Answering::Tail(tail) => Tail::poll(tail, cx),
+                Answering::Nothing => nothing_started(),
+            }
+        }
+    }
+
+    // Both `place_` helpers stay out of line: a value as large as a future would otherwise be part of every
+    // frame of the walk, and the stack need would rise with the square of the number of categories
+
+    /// Takes `call` and makes its future in `place`
+    #[inline(never)]
+    fn place_head<Call, Head, Tail>(mut place: Pin<&mut Answering<Head, Tail>>, call: &mut Option<Call>, make: impl FnOnce(Call) -> Head) {
+        if let Some(call) = call.take() {
+            place.set(Answering::Head(make(call)));
+        }
+    }
+
+    #[inline(never)]
+    fn place_tail<Head, Tail>(mut place: Pin<&mut Answering<Head, Tail>>, nothing: impl FnOnce() -> Tail) {
+        place.set(Answering::Tail(nothing()));
+    }
+
+    /// The pinned content of a pinned `Answering`
+    fn project<Head, Tail>(place: Pin<&mut Answering<Head, Tail>>) -> Answering<Pin<&mut Head>, Pin<&mut Tail>> {
+        // SAFETY: what a pinned `Answering` holds is pinned with it. It is never moved out, only dropped where
+        // it is by `Pin::set`, and `Answering` has no `Drop` or `Unpin` implementation of its own
+        unsafe {
+            match place.get_unchecked_mut() {
+                Answering::Nothing => Answering::Nothing,
+                Answering::Head(head) => Answering::Head(Pin::new_unchecked(head)),
+                Answering::Tail(tail) => Answering::Tail(Pin::new_unchecked(tail)),
+            }
+        }
+    }
+
     impl<Forms, Refusals> RestCategoryRoutes<Forms, Refusals> for NNull {
-        async fn try_handle<'r, R: Read, W: ResponseWriter<Error = R::Error>>(
-            &self,
-            _forms: &Forms,
-            _segments: &[&str],
-            _method: Option<FeagiMessageEnum>,
-            _refusals: &Refusals,
+        fn answers<'a, 'r, R, W>(
+            &'a self,
+            _forms: &'a Forms,
+            _refusals: &'a Refusals,
             _max_body_len: Option<usize>,
-            _slow_requests: &Cell<usize>,
-            request: Request<'r, R>,
-            response_writer: W,
-        ) -> RouteOutcome<'r, R, W> {
-            RouteOutcome::NotHandled { request, response_writer }
+            _slow_requests: &'a Cell<usize>,
+        ) -> impl CategoryAnswers<(Request<'r, R>, W), Output = Result<ResponseSent, W::Error>>
+        where
+            R: Read + 'r,
+            W: ResponseWriter<Error = R::Error>,
+        {
+            NoCategory(PhantomData)
         }
 
         fn any_path_matches(&self, _segments: &[&str]) -> bool {
@@ -494,24 +621,23 @@ pub mod routing {
         Refusals: RestRefusals<Category>,
         Tail: RestCategoryRoutes<Forms, Refusals>,
     {
-        async fn try_handle<'r, R: Read, W: ResponseWriter<Error = R::Error>>(
-            &self,
-            forms: &Forms,
-            segments: &[&str],
-            method: Option<FeagiMessageEnum>,
-            refusals: &Refusals,
+        fn answers<'a, 'r, R, W>(
+            &'a self,
+            forms: &'a Forms,
+            refusals: &'a Refusals,
             max_body_len: Option<usize>,
-            slow_requests: &Cell<usize>,
-            request: Request<'r, R>,
-            response_writer: W,
-        ) -> RouteOutcome<'r, R, W> {
-            let path_match = method.and_then(|method| Category::match_message_path(self.head.configurables, method, segments));
-            match (path_match, method) {
-                (Some(path_match), Some(method)) => {
-                    RouteOutcome::Handled(respond_to_message(forms, &self.head.requester, path_match, method, refusals, max_body_len, slow_requests, request, response_writer).await)
-                }
-                // Categories may share a base path, so the rest are still tried
-                _ => self.tail.try_handle(forms, segments, method, refusals, max_body_len, slow_requests, request, response_writer).await,
+            slow_requests: &'a Cell<usize>,
+        ) -> impl CategoryAnswers<(Request<'r, R>, W), Output = Result<ResponseSent, W::Error>>
+        where
+            R: Read + 'r,
+            W: ResponseWriter<Error = R::Error>,
+        {
+            OneCategory::<Category, _, _> {
+                configurables: self.head.configurables,
+                make: move |path_match, method, (request, response_writer): (Request<'r, R>, W)| {
+                    respond_to_message(forms, &self.head.requester, path_match, method, refusals, max_body_len, slow_requests, request, response_writer)
+                },
+                tail: self.tail.answers::<R, W>(forms, refusals, max_body_len, slow_requests),
             }
         }
 
@@ -694,5 +820,239 @@ pub mod routing {
         (status_code, format_args!("{message}\r\n"))
             .write_to(request.body_connection.finalize().await?, response_writer)
             .await
+    }
+}
+
+#[cfg(all(test, feature = "std"))]
+mod tests {
+    use super::routing::{FeagiRestGroupRouter, RestCategoryRoutes};
+    use super::{NothingRefused, ReadError, Refusal, RestForm, RestReply, SentRequest, WriteRefusal, HTTP_BUFFER_LEN};
+    use core::cell::Cell;
+    use core::convert::Infallible;
+    use crate::basis::feagi_basis_proc_common::define_request_message_category;
+    use crate::basis::feagi_message::feagi_message_description::FeagiFieldKind;
+    use crate::basis::feagi_message::feagi_message_path::parameters::FeagiMessagePathParameterElement;
+    use crate::basis::feagi_message::request::feagi_request_message_category::FeagiCategoryRequester;
+    use crate::basis::feagi_message::request::feagi_request_message_grouping::{FeagiConfiguredCategoryRequester, NCat, NNull};
+    use crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError;
+    use crate::basis::parallelism::block_on_thread;
+    use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend as Channels;
+
+    thread_local! {
+        /// Where the stack was in the path matcher of the last category, and where its call was read
+        static WALK: Cell<usize> = const { Cell::new(0) };
+        static READ: Cell<usize> = const { Cell::new(0) };
+    }
+
+    #[inline(never)]
+    fn stack_address() -> usize {
+        let here = 0u8;
+        core::hint::black_box(&here) as *const u8 as usize
+    }
+
+    /// A path parameter. Parsing it is the only step of the walk a test can see from inside
+    #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+    pub struct Spot;
+
+    impl core::str::FromStr for Spot {
+        type Err = Infallible;
+        fn from_str(_: &str) -> Result<Self, Infallible> {
+            WALK.set(stack_address());
+            Ok(Spot)
+        }
+    }
+
+    impl FeagiMessagePathParameterElement for Spot {
+        const KIND: FeagiFieldKind = FeagiFieldKind::Object;
+        fn write_path_segment<W: core::fmt::Write>(&self, out: &mut W) -> core::fmt::Result {
+            out.write_str("spot")
+        }
+    }
+
+    define_request_message_category! {
+        category_name: "Probe",
+        base_path: "probes",
+        category_description: "The category that is asked",
+        read: {
+            "Spot": {
+                path: "spots/:spot<Spot>",
+                description: "Read a spot",
+            },
+        },
+    }
+
+    define_request_message_category! {
+        category_name: "Other",
+        base_path: "others",
+        category_description: "A category that is walked past",
+        read: {
+            "Nothing": {
+                path: "nothing",
+                description: "Not asked",
+            },
+        },
+    }
+
+    /// Answers where the call is read, so that no responder is needed
+    struct Probe;
+
+    impl RestForm<ProbeRequestCategory> for Probe {
+        async fn read(&self, _call: ProbePathMatch, _sent: SentRequest<'_>) -> Result<ProbeRequests, ReadError<ProbeResponses>> {
+            READ.set(stack_address());
+            Err(ReadError::Answered(200, "\"read\""))
+        }
+
+        fn write(response: ProbeResponses) -> RestReply<ProbeResponses> {
+            RestReply::AsMessage(response)
+        }
+    }
+
+    impl RestForm<OtherRequestCategory> for Probe {
+        async fn read(&self, _call: OtherPathMatch, _sent: SentRequest<'_>) -> Result<OtherRequests, ReadError<OtherResponses>> {
+            Err(ReadError::Unreadable)
+        }
+
+        fn write(response: OtherResponses) -> RestReply<OtherResponses> {
+            RestReply::AsMessage(response)
+        }
+    }
+
+    impl<Error: FeagiMessageError> WriteRefusal<Error> for Probe {
+        fn write(_error: &Error) -> Refusal {
+            Refusal::AsMessage { status: 400 }
+        }
+    }
+
+    /// A connection that sends one request and keeps the reply
+    struct Wire<'w> {
+        sent: &'w [u8],
+        answered: &'w mut Vec<u8>,
+    }
+
+    impl<'w> picoserve::io::Socket<()> for Wire<'w> {
+        type Error = Infallible;
+        type ReadHalf<'a>
+            = &'a [u8]
+        where
+            Self: 'a;
+        type WriteHalf<'a>
+            = Reply<'a>
+        where
+            Self: 'a;
+
+        fn split(&mut self) -> (Self::ReadHalf<'_>, Self::WriteHalf<'_>) {
+            (self.sent, Reply(self.answered))
+        }
+
+        async fn abort<T: picoserve::Timer<()>>(self, _: &picoserve::Timeouts, _: &T) -> Result<(), picoserve::Error<Infallible>> {
+            Ok(())
+        }
+
+        async fn shutdown<T: picoserve::Timer<()>>(self, _: &picoserve::Timeouts, _: &T) -> Result<(), picoserve::Error<Infallible>> {
+            Ok(())
+        }
+    }
+
+    /// The sending side, as picoserve writes to a `Vec` only in its own tests
+    struct Reply<'a>(&'a mut Vec<u8>);
+
+    impl picoserve::io::ErrorType for Reply<'_> {
+        type Error = Infallible;
+    }
+
+    impl picoserve::io::BaseWrite for Reply<'_> {
+        async fn write(&mut self, bytes: &[u8]) -> Result<usize, Infallible> {
+            self.0.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        async fn flush(&mut self) -> Result<(), Infallible> {
+            Ok(())
+        }
+    }
+
+    impl picoserve::io::Write for Reply<'_> {
+        async fn write_with<F: FnOnce(picoserve::mem::BorrowedCursor<'_>) -> R, R>(&mut self, f: F) -> Result<R, Infallible> {
+            let mut buffer = [0u8; 1024];
+            let mut buffer = picoserve::mem::BorrowedBuffer::new(&mut buffer);
+            let output = f(buffer.unfilled());
+            self.0.extend_from_slice(buffer.filled());
+            Ok(output)
+        }
+    }
+
+    #[derive(Clone)]
+    struct NeverLate;
+
+    impl picoserve::time::Timer<()> for NeverLate {
+        async fn delay(&self, _: picoserve::time::Duration) {
+            core::future::pending().await
+        }
+    }
+
+    type Asked = NCat<FeagiConfiguredCategoryRequester<ProbeRequestCategory, Channels>, NNull>;
+    type Past<Tail> = NCat<FeagiConfiguredCategoryRequester<OtherRequestCategory, Channels>, Tail>;
+    type Past2<Tail> = Past<Past<Tail>>;
+    type Past4<Tail> = Past2<Past2<Tail>>;
+    type Past8<Tail> = Past4<Past4<Tail>>;
+
+    fn asked() -> Asked {
+        let requester = FeagiCategoryRequester::new(Channels::create_channels(1).0);
+        NCat { head: FeagiConfiguredCategoryRequester { requester, configurables: &ProbeConfigurables {} }, tail: NNull }
+    }
+
+    fn past<Tail>(tail: Tail) -> Past<Tail> {
+        let requester = FeagiCategoryRequester::new(Channels::create_channels(1).0);
+        NCat { head: FeagiConfiguredCategoryRequester { requester, configurables: &OtherConfigurables {} }, tail }
+    }
+
+    fn past4<Tail>(tail: Tail) -> Past4<Tail> {
+        past(past(past(past(tail))))
+    }
+
+    fn past8<Tail>(tail: Tail) -> Past8<Tail> {
+        past(past(past(past(past(past(past(past(tail))))))))
+    }
+
+    /// Serves one request for the last category. Returns the size of the connection's future, which holds the router's
+    #[inline(never)]
+    fn serve_one<Routes: RestCategoryRoutes<Probe, NothingRefused>>(routes: Routes) -> usize {
+        let router = picoserve::Router::from_service(FeagiRestGroupRouter::new(Probe, routes, NothingRefused, None));
+        let config = picoserve::Config::new(picoserve::Timeouts::const_default());
+        let mut buffer = [0u8; HTTP_BUFFER_LEN];
+        let mut answered = Vec::new();
+        let wire = Wire { sent: b"GET /probes/spots/1 HTTP/1.1\r\n\r\n", answered: &mut answered };
+        let serving = picoserve::Server::custom(&router, NeverLate, &config, &mut buffer).serve(wire);
+        let size = core::mem::size_of_val(&serving);
+        assert!(block_on_thread(serving).is_ok());
+        assert!(answered.starts_with(b"HTTP/1.1 200"));
+        size
+    }
+
+    /// Depth of the stack in the walk and where the call is read, and the size of the future
+    fn measure<Routes: RestCategoryRoutes<Probe, NothingRefused>>(routes: Routes) -> [usize; 3] {
+        let top = stack_address();
+        WALK.set(0);
+        READ.set(0);
+        let size = serve_one(routes);
+        assert!(READ.get() != 0 && WALK.get() != 0, "nothing was measured");
+        // Miri does not lay its stack out in one piece
+        let depth = |address: usize| if cfg!(miri) { 0 } else { top - address };
+        [depth(READ.get()), depth(WALK.get()), size]
+    }
+
+    #[test]
+    fn stack_need_hardly_rises_with_the_number_of_categories() {
+        // Larger than any thread of the server, so that a failure is an assertion and not an abort
+        let measuring = std::thread::Builder::new().stack_size(64 << 20).spawn(|| {
+            let short = measure(past(past(asked())));
+            let long = measure(past8(past8(past4(past(past(past(asked())))))));
+            (short, long)
+        });
+        let (short, long) = measuring.unwrap().join().unwrap();
+        println!("3 categories [read, walk, future] {short:?}, 24 categories {long:?}");
+        for (place, (short, long)) in ["reading", "the walk", "the future"].iter().zip(short.into_iter().zip(long)) {
+            assert!(long.saturating_sub(short) < 21 * 1024, "{place}: {short} to {long} bytes");
+        }
     }
 }
