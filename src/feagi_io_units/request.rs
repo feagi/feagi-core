@@ -2,7 +2,7 @@
 
 use crate::feagi_io_units::coders::gaze::is_deep_columns;
 use crate::feagi_io_units::coders::unit::columns_needed;
-use crate::feagi_io_units::coding::{Frames, Placement};
+use crate::feagi_io_units::coding::{Frames, Placement, PoseSchema};
 use crate::feagi_io_units::definition::{AllowedFrames, AreaNameRule, CoderRule, OwnPlace};
 use crate::feagi_io_units::given_name::GivenName;
 use crate::feagi_io_units::placement::area_positions;
@@ -74,6 +74,8 @@ pub enum RequestError {
         needed: u32,
     },
     HoldLastFrameOnMotor,
+    /// Something the unit's kind has no use for, such as a pose schema outside a pose unit
+    PoseSchemaNotAllowed,
 }
 
 impl fmt::Display for RequestError {
@@ -93,6 +95,7 @@ impl fmt::Display for RequestError {
                 write!(f, "area {area}: {width} columns per channel, but its coder needs {needed}")
             }
             Self::HoldLastFrameOnMotor => f.write_str("a motor does not hold a last frame"),
+            Self::PoseSchemaNotAllowed => f.write_str("only a pose unit can have a kind of body. Remove it from this unit, or use a pose unit"),
         }
     }
 }
@@ -133,6 +136,8 @@ pub struct CorticalUnitSpawnRequest {
     hold_last_frame: Option<bool>,
     /// The size of one channel of each area. None: the default of the table
     channel_sizes: [Option<[u32; 3]>; MAX_AREAS],
+    /// None: not chosen, which is a human body for a pose unit
+    pose_schema: Option<PoseSchema>,
 }
 
 impl CorticalUnitSpawnRequest {
@@ -146,6 +151,7 @@ impl CorticalUnitSpawnRequest {
             placement: Placement::Linear,
             hold_last_frame: None,
             channel_sizes: [None; MAX_AREAS],
+            pose_schema: None,
         }
     }
 
@@ -172,6 +178,12 @@ impl CorticalUnitSpawnRequest {
     /// Only sensors can hold their last frame. A sensor of changes never does, as each change is given once
     pub const fn with_hold_last_frame(mut self, hold: bool) -> Self {
         self.hold_last_frame = Some(hold);
+        self
+    }
+
+    /// Only pose units take one. It also gives the default depth.
+    pub const fn with_pose_schema(mut self, schema: PoseSchema) -> Self {
+        self.pose_schema = Some(schema);
         self
     }
 
@@ -205,6 +217,10 @@ impl CorticalUnitSpawnRequest {
         self.placement
     }
 
+    pub const fn pose_schema(&self) -> Option<PoseSchema> {
+        self.pose_schema
+    }
+
     /// Checks everything the request says against the table of its unit.
     pub fn check(self) -> Result<CheckedUnit, RequestError> {
         let definition = self.unit.definition();
@@ -224,6 +240,9 @@ impl CorticalUnitSpawnRequest {
         if matches!(definition.frames, AllowedFrames::AbsoluteOnly) && self.frames == Frames::Incremental {
             return Err(RequestError::FramesNotAllowed { frames: self.frames });
         }
+        if self.pose_schema.is_some() && !matches!(definition.coder, CoderRule::Pose) {
+            return Err(RequestError::PoseSchemaNotAllowed);
+        }
         let mut sizes = [[0u32; 3]; MAX_AREAS];
         let mut places = [None; MAX_AREAS];
         for (index, ((area, requested), (size, place))) in definition
@@ -235,10 +254,11 @@ impl CorticalUnitSpawnRequest {
         {
             let number = index as u8;
             let first_variant = area.variants.iter().find(|variant| variant.frames == self.frames);
+            let default_depth = self.pose_schema.map_or(area.size_default[2], PoseSchema::default_joints);
             let chosen = match (requested, first_variant) {
                 (Some(size), _) => size,
-                (None, Some(variant)) => [variant.width, area.size_default[1], area.size_default[2]],
-                (None, None) => area.size_default,
+                (None, Some(variant)) => [variant.width, area.size_default[1], default_depth],
+                (None, None) => [area.size_default[0], area.size_default[1], default_depth],
             };
             // The table bounds a gaze centre that is a plane, so one deeper than that has to be two columns
             let is_deep_centre = matches!(definition.coder, CoderRule::Gaze) && index == 0 && is_deep_columns(chosen);
@@ -280,7 +300,7 @@ impl CorticalUnitSpawnRequest {
                     }
                 }
             }
-            let coding = area.coding.resolve(self.frames, self.placement);
+            let coding = area.coding.resolve(self.frames, self.placement).with_pose_schema(self.pose_schema);
             let needed = columns_needed(definition, index, coding, self.frames, self.channels, chosen);
             if chosen[0] < needed {
                 return Err(RequestError::TooNarrow {
@@ -317,6 +337,7 @@ impl CorticalUnitSpawnRequest {
             hold_last_frame,
             sizes,
             places,
+            pose_schema: self.pose_schema,
         })
     }
 }
@@ -332,6 +353,7 @@ pub struct CheckedUnit {
     hold_last_frame: bool,
     sizes: [[u32; 3]; MAX_AREAS],
     places: [Option<OwnPlace>; MAX_AREAS],
+    pose_schema: Option<PoseSchema>,
 }
 
 impl CheckedUnit {
@@ -351,6 +373,10 @@ impl CheckedUnit {
         self.placement
     }
 
+    pub(in crate::feagi_io_units) const fn pose_schema(&self) -> Option<PoseSchema> {
+        self.pose_schema
+    }
+
     /// The size of one channel of an area, or zeros when the unit has no such area.
     pub(in crate::feagi_io_units) fn channel_size(&self, area: usize) -> [u32; 3] {
         self.sizes.get(area).copied().unwrap_or_default()
@@ -366,7 +392,7 @@ impl CheckedUnit {
         let index = usize::from(area);
         let size = self.channel_size(index);
         let columns = definition.areas.get(index).map_or(0, |area| {
-            let coding = area.coding.resolve(self.frames, self.placement);
+            let coding = area.coding.resolve(self.frames, self.placement).with_pose_schema(self.pose_schema);
             columns_needed(definition, index, coding, self.frames, self.channels, size)
         });
         // An area whose coder counts no columns gives a channel all of them
@@ -403,7 +429,7 @@ impl CheckedUnit {
                     },
                     Unit::Motor(unit) => UnitAreaRole::Motor { unit },
                 };
-                let coding = area.coding.resolve(this.frames, this.placement);
+                let coding = area.coding.resolve(this.frames, this.placement).with_pose_schema(this.pose_schema);
                 let unit_area = UnitArea::new(role, number, this.group, Some(this.channels), coding).ok()?;
                 let [width, height, depth] = size;
                 let name = match (place, area.name) {

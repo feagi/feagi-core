@@ -69,6 +69,18 @@ pub(super) enum PositioningName {
     Fractional,
 }
 
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) enum PoseSchemaName {
+    HumanBody,
+    HumanHand,
+    HumanFace,
+    Quadruped,
+    Avian,
+    Arthropod,
+    Object6DoF,
+    Custom,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct UnitDefinition {
     #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
@@ -97,7 +109,7 @@ pub(super) struct Flags {
     #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     pub(super) sensory_hold_last_frame: Field<bool>,
     #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
-    pub(super) pose_schema: Field<String>,
+    pub(super) pose_schema: Field<PoseSchemaName>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

@@ -261,7 +261,7 @@ pub mod interop {
 pub mod io_units {
     pub use crate::feagi_io_units::{
         AreaCoder, AreaCoding, BooleanLayout, CheckedUnit, CoderError, ColourSpace, Colours, Column, CorticalUnitSpawnRequest, Frames,
-        GazeCommands, GazeState, GridLayout, MotorUnit, PercentageLayout, PictureLayout, PictureShape, Placement, RequestError, Segmentation,
+        GazeCommands, GazeState, GridLayout, MotorUnit, PercentageLayout, PictureLayout, PictureShape, Placement, PoseSchema, RequestError, Segmentation,
         SensorUnit, SinkFull, SlidersState, Unit, UnitArea, UnitAreaError, UnitCoder, ValueCount, Voxel,
     };
 }

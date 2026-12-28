@@ -33,5 +33,6 @@ pub(super) mod morphology_requests;
 pub(super) mod old_edit_keys_requests;
 pub(super) mod parameter_schema_requests;
 pub(super) mod pattern_rule_formats;
+pub(super) mod pose_unit_areas;
 pub(super) mod random_area_edits;
 pub(super) mod sensor_motor_unit_requests;

@@ -225,8 +225,8 @@ fn a_full_unit_area_keeps_its_bytes() {
 #[test]
 fn a_request_keeps_its_bytes() {
     let request = CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::RawImu));
-    // sensor, unit 9; group 0; one channel; absolute; linear; no hold; nine sizes, none given
-    assert_eq!(bytes(&request), [0, 9, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    // sensor, unit 9; group 0; one channel; absolute; linear; no hold; nine sizes, none given; no pose schema
+    assert_eq!(bytes(&request), [0, 9, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     let request = CorticalUnitSpawnRequest::new(Unit::Motor(MotorUnit::Gaze))
         .with_group(300)
         .with_channels(NonZeroU16::new(2).expect("not 0"))
@@ -235,8 +235,8 @@ fn a_request_keeps_its_bytes() {
         .with_channel_size(1, [1, 1, 5])
         .expect("gaze has two areas");
     // motor, unit 3; group 300 = 0xAC 0x02; two channels; incremental; fractional; no hold;
-    // no size for area 0, [1, 1, 5] for area 1, none for the rest
-    assert_eq!(bytes(&request), [1, 3, 0xAC, 0x02, 2, 1, 1, 0, 0, 1, 1, 1, 5, 0, 0, 0, 0, 0, 0, 0]);
+    // no size for area 0, [1, 1, 5] for area 1, none for the rest; no pose schema
+    assert_eq!(bytes(&request), [1, 3, 0xAC, 0x02, 2, 1, 1, 0, 0, 1, 1, 1, 5, 0, 0, 0, 0, 0, 0, 0, 0]);
     let back: CorticalUnitSpawnRequest = postcard::from_bytes(&bytes(&request)).expect("reads back");
     assert_eq!(back, request);
 }
@@ -254,13 +254,14 @@ fn a_request_with_every_field_set_keeps_its_bytes() {
         .and_then(|request| request.with_channel_size(2, [6, 1, 1000]))
         .expect("Raw IMU has three areas");
     // sensor, unit 9; group 300 = 0xAC 0x02; three channels; incremental; fractional; hold: Some(false);
-    // sizes [6, 1, 200] (200 = 0xC8 0x01), [6, 1, 7], [6, 1, 1000] (1000 = 0xE8 0x07), then six with none
+    // sizes [6, 1, 200] (200 = 0xC8 0x01), [6, 1, 7], [6, 1, 1000] (1000 = 0xE8 0x07), then six with none; no pose schema
     let expected = [
         0, 9, 0xAC, 0x02, 3, 1, 1, 1, 0, //
         1, 6, 1, 0xC8, 0x01, //
         1, 6, 1, 7, //
         1, 6, 1, 0xE8, 0x07, //
-        0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, //
+        0,
     ];
     assert_eq!(bytes(&request), expected);
     let back: CorticalUnitSpawnRequest = postcard::from_bytes(&expected).expect("reads back");

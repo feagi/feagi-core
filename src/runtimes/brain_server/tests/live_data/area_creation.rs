@@ -496,3 +496,6 @@ fn a_brain_stops_while_a_registration_over_rest_waits() {
     let _ = registration.join();
     assert!(start.elapsed() < LIMIT, "stopping took {:?}", start.elapsed());
 }
+
+#[path = "pose_identity.rs"]
+mod pose_identity;
