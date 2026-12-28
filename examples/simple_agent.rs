@@ -99,8 +99,12 @@ fn main() -> Result<(), ExampleError> {
                     println!("The brain refused data frame {frame}: {error}");
                 }
                 let distance = 0.5 + 0.5 * (step as f32 / 30.0).sin();
-                agent.set_sensor(PROXIMITY, 0, 0, &[distance.clamp(0.0, 1.0)])?;
-                agent.send();
+                match agent.set_sensor(PROXIMITY, 0, 0, &[distance.clamp(0.0, 1.0)]) {
+                    Ok(()) => {
+                        agent.send();
+                    }
+                    Err(error) => println!("Sensor value not used: {error}"),
+                }
                 // A real controller reports what its servo says, and writes what `read_servo` gives
                 agent.report_position(SERVO, 0, position).expect("a position of this servo");
                 if step.is_multiple_of(30) {
@@ -109,13 +113,17 @@ fn main() -> Result<(), ExampleError> {
                 step += 1;
             }
         }
-        if allowed.try_recv().is_ok() && !agent.allow_motion() {
+        // Every press is taken at once, so that one made while no brain is there never allows motion later
+        if allowed.try_iter().count() > 0 && !agent.allow_motion() {
             println!("No brain is running yet. Press Enter again later");
         }
-        // Read on every pass: a limited servo read fewer than 20 times a second moves slower. None until the servo's
-        // position was given and the brain then commanded it. A target is then approached step by step
+        // Read on every pass: a limited servo read fewer than 20 times a second moves slower. None until the brain commands
+        // the servo, and while motion isn't allowed or the brain is gone. A target is then approached step by step
         let servo = agent.read_servo(SERVO, 0);
-        position = servo.unwrap_or(position);
+        // On None the simulated servo stops where it is. A real one has to be stopped here
+        if let Some(target) = servo {
+            position = target;
+        }
         if just_lost {
             println!("No brain: servo {servo:.2?}");
         }
