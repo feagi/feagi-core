@@ -15,8 +15,8 @@ use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::OnceLock;
 
 const FIRST_PORT: u16 = 20_000;
-const PORTS_PER_PROCESS: u16 = 400;
-const PARTS: u16 = 30;
+const PORTS_PER_PROCESS: u16 = 600;
+const PARTS: u16 = 20;
 
 pub fn free_address() -> SocketAddr {
     static FIRST: OnceLock<u16> = OnceLock::new();
