@@ -16,6 +16,7 @@ pub(super) mod cortical_identifier_base64;
 pub(super) mod cortical_mapping_requests;
 pub(super) mod cortical_units;
 pub(super) mod custom_cortical_area_requests;
+pub(super) mod fire_history_requests;
 pub(super) mod genome_builder_cortical_id;
 pub(super) mod genome_builder_mappings;
 pub(super) mod genome_worker_start;

@@ -33,6 +33,7 @@ impl NMFeagiLegacyMemoryTrait for Small {
 }
 
 impl NeuronModel for Small {
+    const IS_TRAINABLE: bool = false;
     type NeuronLayoutTag = NeuronLayoutTagLinear;
     type NeurogenesisScratchVarianceDefaults<FIQ: FeagiIndexQuantization> = FeagiLegacyMemoryScratchVarianceDefaults<FIQ, Self>;
     type NeurogenesisByGenerator<FIQ: FeagiIndexQuantization> = NeurogenesisGeneratorUniformDefault<FIQ, Self>;

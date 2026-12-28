@@ -112,6 +112,8 @@ impl<FIQ: FeagiIndexQuantization> RayonConnectomeAllocator<FIQ> {
 
         //region What looks back at them, and what is on its way to them
         data.firing.silence_spike_trains(&area);
+        // The slots go to other memories from here on
+        data.fire_record.forget_fires(area);
         if let Some(rings) = data.table_cortical.cortical_lookups.get(area).and_then(|table| table.delayed_inputs) {
             data.delayed_inputs.restart_area(
                 rings,

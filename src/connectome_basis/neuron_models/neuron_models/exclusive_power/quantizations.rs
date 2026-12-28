@@ -30,6 +30,7 @@ pub mod quant_float_16 {
     impl NMExclusivePowerTrait for NMExclusivePowerQuantFloat16 {}
 
     impl NeuronModel for NMExclusivePowerQuantFloat16 {
+        const IS_TRAINABLE: bool = false;
         type NeuronLayoutTag = NeuronLayoutTagVoxel;
 
         type NeurogenesisScratchVarianceDefaults<FIQ: FeagiIndexQuantization> = ExclusivePowerScratchVarianceDefaults<FIQ, Self>;
@@ -88,6 +89,7 @@ pub mod quant_bfloat_16 {
     impl NMExclusivePowerTrait for NMExclusivePowerQuantBFloat16 {}
 
     impl NeuronModel for NMExclusivePowerQuantBFloat16 {
+        const IS_TRAINABLE: bool = false;
         type NeuronLayoutTag = NeuronLayoutTagVoxel;
 
         type NeurogenesisScratchVarianceDefaults<FIQ: FeagiIndexQuantization> = ExclusivePowerScratchVarianceDefaults<FIQ, Self>;
@@ -145,6 +147,7 @@ pub mod quant_float_32 {
     impl NMExclusivePowerTrait for NMExclusivePowerQuantFloat32 {}
 
     impl NeuronModel for NMExclusivePowerQuantFloat32 {
+        const IS_TRAINABLE: bool = false;
         type NeuronLayoutTag = NeuronLayoutTagVoxel;
 
         type NeurogenesisScratchVarianceDefaults<FIQ: FeagiIndexQuantization> = ExclusivePowerScratchVarianceDefaults<FIQ, Self>;
@@ -202,6 +205,7 @@ pub mod quant_float_64 {
     impl NMExclusivePowerTrait for NMExclusivePowerQuantFloat64 {}
 
     impl NeuronModel for NMExclusivePowerQuantFloat64 {
+        const IS_TRAINABLE: bool = false;
         type NeuronLayoutTag = NeuronLayoutTagVoxel;
 
         type NeurogenesisScratchVarianceDefaults<FIQ: FeagiIndexQuantization> = ExclusivePowerScratchVarianceDefaults<FIQ, Self>;

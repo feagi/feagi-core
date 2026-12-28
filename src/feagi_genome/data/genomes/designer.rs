@@ -18,6 +18,7 @@ use core::task::Poll;
 use std::collections::{HashMap, HashSet};
 use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use crate::feagi_connectome::connectome_basis::visualization::{CorticalAreaVisualizationContext, VisualizationStructureChangeCounter};
+use crate::feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::ConnectomeReshapeStepEnum;
 use crate::feagi_connectome::connectome_burst::burst_basis::connectome_editing::{
     ConnectomeEditQueryLearnedSynapseCounts,
     ConnectomeEditEnum, ConnectomeEditCorticalAreaProperties, ConnectomeEditError, ConnectomeEditQueryLearnedMapping, ConnectomeEditResultantEnum, LearnedMappingReport, LearnedSynapseCounts,
@@ -37,6 +38,7 @@ use crate::feagi_genome::basis::modulator::ModulatorID;
 use crate::feagi_genome::data::containers::modulator::ModulatorContainer;
 use crate::feagi_genome::basis::cortical_area::processing::modulator_driver::CSTProcessingModulatorDriver;
 use crate::feagi_genome::basis::cortical_area::CorticalSubType;
+use crate::feagi_genome::data::genomes::addition::engine_can_run;
 use crate::feagi_genome::data::genomes::genome_builder::has_no_timing_of_its_own;
 use crate::feagi_connectome::connectome_burst::burst_basis::multi_engine::{BurstEngineIndex, SingleEngineIndexing};
 use crate::feagi_connectome::connectome_burst::worker_commands::{ConnectomeRequester, NeuralProcessingUnitRequest, NeuralProcessingUnitResultant};
@@ -81,7 +83,9 @@ mod board;
 mod clone;
 mod delete;
 mod export;
+pub(in crate::feagi_genome) use export::ReadOutError;
 mod insert_parts;
+mod fire_record;
 mod learned_mapping_edit;
 mod learning_edit;
 mod mapping_edit;
@@ -108,6 +112,7 @@ pub(in crate::feagi_genome) use area_reset::AreaResetError;
 pub(in crate::feagi_genome) use learning_edit::LearningEditError;
 pub(in crate::feagi_genome) use memory_edit::CreateMemoryInputError;
 pub(in crate::feagi_genome) use modulators::{EditModulatorError, ModulatorUser};
+use modulators::SentModulation;
 pub(in crate::feagi_genome) use memory_inspection::{InspectMemoryError, MemoryLinksWith, MemorySourceSeen};
 pub(in crate::feagi_genome) use mapping_edit::{DeleteMappingError, MappingApplied, NewMappingKind, NewMappingRule, ReplaceMappingError};
 pub(in crate::feagi_genome) use move_groups::MoveGroupsError;
@@ -140,6 +145,8 @@ pub(in crate::feagi_genome) struct GenomeDesigner<FIQ: FeagiIndexQuantization> {
     pub modulators: HashMap<ModulatorID, ModulatorContainer>,
     /// Where the connectome has each modulator, from when they were last sent. So that it knows which of them go on
     modulator_places: HashMap<ModulatorID, usize>,
+    /// The modulators and lists the connectome has, from when they were last sent
+    sent_modulation: SentModulation<FIQ>,
     /// Set once an engine edit fails with a corrupted connectome, or its reply is lost, as nobody knows what the engine holds
     /// then. Every edit and resume is refused from then on. Private, so only the one function that sends to the engine sets it
     is_engine_damaged: bool,
@@ -228,6 +235,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             learned_counts_read: false,
             modulators: HashMap::new(),
             modulator_places: HashMap::new(),
+            sent_modulation: Default::default(),
             is_engine_damaged: false,
             areas_used_by_agents: HashMap::new(),
         };
@@ -322,6 +330,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 self.state = DesignerGenomeState::Paused;
             }
         }
+        let only_reads = only_reads(&request);
         match self.connectome.make_request(request).await {
             Ok(answer) => {
                 if let NeuralProcessingUnitResultant::ConnectomeEdit(_, Err(error)) = &answer {
@@ -332,8 +341,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
                 Ok(answer)
             }
             Err(error) => {
-                // Without its reply nobody knows if the edit happened
-                self.is_engine_damaged = true;
+                // Without its reply nobody knows if the edit happened. What only reads changes nothing either way
+                self.is_engine_damaged |= !only_reads;
                 Err(error.into())
             }
         }
@@ -352,7 +361,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     }
 
     /// Sends `count` edits, up to `EDITS_AT_ONCE` ahead of their answers, and gives the answers of those sent, in order. None are sent after
-    /// a failed answer. Only for edits that write values, as those sent behind a failed one still run, also behind one that reports damage
+    /// a failed answer. Only for edits that write values or only read, as those sent behind a failed one still run, also behind one that reports
+    /// damage
     async fn request_edits_ahead(
         &mut self,
         count: usize,
@@ -533,26 +543,34 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         Ok(cortical_id)
     }
 
-    // TODO add checks
-    // TODO check everything (ID collisions, the parent region) before editing the connectome.
-    //  Currently the connectome is edited first and the area is stored before its parent is checked,
-    //  so a panic over an invalid parent leaves both the connectome and the genome with the area
-    // TODO the connectome reports every failure to add an area as corruption, even ones that changed
-    //  nothing such as an invalid layout. It must tell these apart before we can know if it is safe
-    //  to resume after a failure
+    // TODO the connectome reports a layout it refuses as corruption, so it is checked here first
     /// Adds a cortical area to the connectome, then to the genome along with the index the connectome
     /// gave it. The connectome gets the neurogenesis as is (so including any stored neuron data),
     /// while the genome only keeps it as a generator
     ///
-    /// This pauses the connectome, so call `resume_connectome` once done with all edits
+    /// This pauses the connectome, so call `resume_connectome` once done with all edits. What can be refused without the connectome
+    /// is refused before it is asked
     pub(in crate::feagi_genome) async fn insert_cortical_area<NeurogenesisTag: NMNeurogenesisTagType<FIQ>>(
         &mut self,
         this_id: CorticalIdentifier,
         new_area: CorticalAreaContainer<FIQ, NeurogenesisTag>,
     ) -> Result<(), GenomeConnectomeEditError<FIQ>> {
 
+        if self.contains_cortical_area_id(&this_id) {
+            return Err(GenomeConnectomeEditError::AreaExists(this_id));
+        }
+        if self.is_root_region_id(&new_area.parent_region).is_none() {
+            return Err(GenomeConnectomeEditError::AreaRegionMissing(new_area.parent_region));
+        }
         let generator = new_area.neurogenesis.copy_neurogenesis_as_generator();
-        let added = self.add_cortical_area_to_connectome(new_area.neurogenesis.into_storage_or_generator()).await?;
+        if !engine_can_run(&generator.copy_editable_cortical_properties()) {
+            return Err(GenomeConnectomeEditError::AreaNotRunnable(this_id));
+        }
+        let neurogenesis = new_area.neurogenesis.into_storage_or_generator();
+        if !neurogenesis.stored_neurons_match_layout() {
+            return Err(GenomeConnectomeEditError::AreaLayoutMismatch(this_id));
+        }
+        let added = self.add_cortical_area_to_connectome(neurogenesis).await?;
         self.visualization_change_counter = added.visualization_change_counter;
 
         let parent_region_id = new_area.parent_region.clone();
@@ -1057,6 +1075,17 @@ pub(in crate::feagi_genome) enum LoadGenomeError<FIQ: FeagiIndexQuantization> {
     Modulators(GenomeConnectomeEditError<FIQ>),
 }
 
+/// If the request is one a copy of the brain is read with
+fn only_reads<FIQ: FeagiIndexQuantization>(request: &NeuralProcessingUnitRequest<FIQ, SingleEngineIndexing>) -> bool {
+    let NeuralProcessingUnitRequest::ConnectomeEdit(_, edit) = request else { return false };
+    matches!(
+        edit,
+        ConnectomeEditEnum::QueryLearnedMapping(_)
+            | ConnectomeEditEnum::QueryMemoryArea(_)
+            | ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::CorticalAreaReadOut(_) | ConnectomeReshapeStepEnum::AxonBundleReadOut(_))
+    )
+}
+
 /// Why an edit failed, as text. The connectome's own error for a refused reshape only says that it was a reshape
 fn edit_error_reason<FIQ: FeagiIndexQuantization>(error: &GenomeConnectomeEditError<FIQ>) -> String {
     match error {
@@ -1076,6 +1105,14 @@ pub(in crate::feagi_genome) enum GenomeConnectomeEditError<FIQ: FeagiIndexQuanti
     EngineDamaged,
     #[error("The genome has more modulators, or more different lists of them, than the connectome can number")]
     TooManyModulators,
+    #[error("Cortical area of ID {0} already exists")]
+    AreaExists(CorticalIdentifier),
+    #[error("Brain Region ID {0} is not in this genome")]
+    AreaRegionMissing(BrainRegionID),
+    #[error("The neural engine can't run cortical area {0}")]
+    AreaNotRunnable(CorticalIdentifier),
+    #[error("The neurogenesis of area {0} does not match its layout. Nothing was changed")]
+    AreaLayoutMismatch(CorticalIdentifier),
 }
 
 /// How many bursts a pattern of a memory area spans. None for other areas

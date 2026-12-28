@@ -24,6 +24,7 @@ use crate::feagi_genome::data::containers::GenomeObjectMetadata;
 use crate::feagi_genome::data::genomes::genome_builder::{BrainRegionIDBuilder, GenomeBuilder};
 use crate::feagi_genome::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
 use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_file::GenomeFileError;
 use crate::feagi_genome::genome_worker::genome_server::worker_builder::{GenomeManagerWorkerBuilder, GenomeManagerWorkerBuilderError};
 
 /// A genome with nothing but the root region
@@ -220,7 +221,7 @@ fn requests_without_a_brain_are_answered() {
     let name = block_on_thread(requesters.genome.make_request(GenomeRequests::ReadName(ReadNameFeagiRequestMessage {}))).unwrap();
     assert!(matches!(name, GenomeResponses::ReadName(Err(_))), "expected a refusal");
     let mut has_no_brain = false;
-    block_on_thread(copies.make_request_in_place(|_| {}, |copy| has_no_brain = matches!(copy.genome, Err(BrainAccess::NoBrain)))).unwrap();
+    block_on_thread(copies.make_request_in_place(|_| {}, |copy| has_no_brain = matches!(copy.genome, Err(GenomeFileError::NoGenome)))).unwrap();
     assert!(has_no_brain);
 
     block_on_thread(worker.stop()).unwrap();

@@ -68,7 +68,7 @@ impl<FIQ: FeagiIndexQuantization> InspectMemoryError<FIQ> {
 }
 
 /// The voxel of a neuron. None if the area has none, or no such neuron
-fn voxel_in<FIQ: FeagiIndexQuantization>(layout: Option<&NeuronLayoutVoxel<FIQ>>, neuron: u32) -> Option<[u32; 3]> {
+pub(super) fn voxel_in<FIQ: FeagiIndexQuantization>(layout: Option<&NeuronLayoutVoxel<FIQ>>, neuron: u32) -> Option<[u32; 3]> {
     let neuron = CorticalAreaNeuronLocalIndex::<FIQ::NeuronIndexCountQuant>::quant_from_usize_unchecked(neuron as usize);
     let coordinates = layout?.get_neuron_layout_context(&neuron).ok()?;
     let [x, y, z, _] = coordinates.as_slice();

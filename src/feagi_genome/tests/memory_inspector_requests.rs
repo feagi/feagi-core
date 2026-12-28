@@ -178,7 +178,7 @@ fn a_number_without_its_memory_is_a_clear_error_and_the_reads_never_stop_the_bur
 fn brain_with_many_memories(bursts: usize) -> (RealBrain, [String; 3]) {
     // Power and the four areas come first in the engine, then the area made here
     let ((run, to_run), (done, is_done)) = (channel(), channel());
-    let (mut brain, layout) = brain_with(Some(Script { bursts: to_run, done, area: 5, neurons: 400 }));
+    let (mut brain, layout) = brain_with(Some(Script { bursts: to_run, done, area: 5, neurons: 400, between_queries: None }));
     let powered = base_64(&layout.areas[0].0).as_str().to_string();
     let source = create(&mut brain, &layout, [20, 20, 1], None);
     let memory = create(&mut brain, &layout, [1, 1, 1], Some("MEMORY"));

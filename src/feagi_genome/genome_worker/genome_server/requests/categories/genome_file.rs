@@ -4,7 +4,7 @@
 use crate::basis::feagi_basis_proc_common::define_request_message_category;
 use crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError;
 
-/// Why a file request wasn't carried out. In all cases but `EngineGone` the brain is as it was
+/// Why a file request wasn't carried out. In all cases but `EngineGone` and `EngineDamaged` the brain is as it was
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error, serde::Serialize, serde::Deserialize)]
 pub enum GenomeFileError {
     #[error("FEAGI can't reach the brain any more. Make sure the body has stopped, then restart FEAGI")]
@@ -27,12 +27,28 @@ pub enum GenomeFileError {
     RegionIdMissing,
     #[error("This circuit doesn't exist. Choose another one. The brain is unchanged")]
     UnknownRegion,
+    #[error("The brain can't be copied, so no file was made. The brain keeps running. Please report this")]
+    CannotReadBrain,
+    /// The words of the same case of the modulator calls
+    #[error("An earlier change failed and damaged the running brain. It no longer runs, can't be changed, and doesn't control the body. Load the brain again")]
+    EngineDamaged,
     #[error("This isn't available yet")]
     NotImplemented,
 }
 
 impl FeagiMessageError for GenomeFileError {
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
+}
+
+/// What the brain holds that is not in the file
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LeftOut {
+    /// Connections that memory areas learned
+    pub learned_links: bool,
+    /// Data needed to play memories back
+    pub replay_patterns: bool,
+    /// Neuron charges and recent firing. Listed only for a connectome file
+    pub run_state: bool,
 }
 
 /// The part of a genome that the engine could not build
@@ -127,6 +143,26 @@ define_request_message_category! {
             },
             response: {
                 bytes: Vec<u8>, "The genome file",
+            },
+            error: GenomeFileError,
+        },
+        "DownloadGenomePlus": {
+            path: "download_genome_plus",
+            description: "Download the running brain and what it has learned as a Genome+ file",
+            alloc_only: true,
+            response: {
+                bytes: Vec<u8>,
+                left_out: LeftOut, "What the brain holds that is not in the file. learned_links: Connections that memory areas learned. replay_patterns: Data needed to play memories back. run_state: Neuron charges and recent firing. Listed only for a connectome file",
+            },
+            error: GenomeFileError,
+        },
+        "DownloadConnectome": {
+            path: "download_connectome",
+            description: "Download the running brain as a connectome file",
+            alloc_only: true,
+            response: {
+                bytes: Vec<u8>,
+                left_out: LeftOut, "What the brain holds that is not in the file. learned_links: Connections that memory areas learned. replay_patterns: Data needed to play memories back. run_state: Neuron charges and recent firing. Listed only for a connectome file",
             },
             error: GenomeFileError,
         },

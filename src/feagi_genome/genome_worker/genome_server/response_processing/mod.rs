@@ -6,6 +6,8 @@ pub mod connectome;
 mod change_apply;
 pub mod cortical_area;
 pub mod cortical_mapping;
+pub(in crate::feagi_genome) mod fire_history;
+mod neuron_state;
 pub mod genome;
 pub(in crate::feagi_genome) mod learned_rule;
 mod learning;

@@ -103,7 +103,17 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             let edit_paused = self.edit_will_pause();
             let mut result = self.insert_learned_mapping(pair, learned).await;
             if result.is_ok() && has_modulators {
-                result = self.restore_modulators().await;
+                result = self.send_modulators().await;
+                if result.is_err() {
+                    // Refused as a whole, so the engine only holds the new mapping, without its list. It goes again
+                    match self.remove_learned_mapping_from_connectome(source_index, destination_index).await {
+                        Ok(()) => {
+                            self.learned_mappings.remove(&pair);
+                            self.forget_connection(&source, &destination);
+                        }
+                        Err(_) => self.is_engine_damaged = true,
+                    }
+                }
             }
             let resumed = self.resume_after_edit(edit_paused).await;
             result?;
@@ -121,29 +131,47 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             properties: SMV2VPlasticQuantEnum::Float32(properties.clone()),
             delay,
         };
+        let modulators_before = stored.modulators.clone();
         let edit_paused = self.edit_will_pause();
-        let mut result = match has_new_settings {
-            false => Ok(()),
-            true => match self.request_edit(step.into()).await {
+        let mut result = Ok(());
+        // The modulators first: a refused list is refused as a whole, so only the genome has to go back
+        if has_new_modulators {
+            self.set_learned_modulators(&pair, modulators);
+            result = self.send_modulators().await;
+            if result.is_err() {
+                self.set_learned_modulators(&pair, modulators_before.clone());
+            }
+        }
+        if result.is_ok() && has_new_settings {
+            result = match self.request_edit(step.into()).await {
                 Ok(ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::LearnedMappingSettingsReplace(_))) => Ok(()),
                 Ok(_) => Err(GenomeConnectomeEditError::from(FeagiRequestResponseError::UnexpectedResponse)),
                 Err(error) => Err(error),
-            },
-        };
-        if result.is_ok() {
-            if let Some(stored) = self.learned_mappings.get_mut(&pair) {
-                stored.properties = properties;
-                stored.delay = delay;
-                stored.modulators = modulators;
-            }
-            if has_new_modulators {
-                result = self.restore_modulators().await;
+            };
+            match &result {
+                Ok(()) => {
+                    if let Some(stored) = self.learned_mappings.get_mut(&pair) {
+                        stored.properties = properties;
+                        stored.delay = delay;
+                    }
+                }
+                Err(_) if has_new_modulators => {
+                    self.set_learned_modulators(&pair, modulators_before);
+                    result = self.restore_modulators().await.and(result);
+                }
+                Err(_) => {}
             }
         }
         let resumed = self.resume_after_edit(edit_paused).await;
         result?;
         resumed?;
         Ok(MappingApplied::InPlace)
+    }
+
+    fn set_learned_modulators(&mut self, pair: &CorticalMappingLearnedMappingIdentifier, modulators: Vec<ModulatorID>) {
+        if let Some(stored) = self.learned_mappings.get_mut(pair) {
+            stored.modulators = modulators;
+        }
     }
 
     /// Removes a learned mapping with every link it made. A pair without one is left as it is. The connectome is paused for the edit, and

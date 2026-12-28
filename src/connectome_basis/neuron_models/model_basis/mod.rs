@@ -22,7 +22,7 @@ pub mod payload_tag;
 /// and unwrapped from the model's quant enum
 pub trait NeuronModel: MembranePotentialQuantization {
     /// If the neurons of this model hold something learned, which a Genome+ therefore keeps
-    const IS_TRAINABLE: bool = false;
+    const IS_TRAINABLE: bool;
 
     /// What neuron layout this neuron model expects
     type NeuronLayoutTag: NeuronLayoutTag;

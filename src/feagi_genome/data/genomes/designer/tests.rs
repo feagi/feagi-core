@@ -97,6 +97,17 @@ enum Fate {
     RefuseModulators,
     /// Fails an area reset, once this many have gone through
     RefuseResetAfter(u8),
+    /// Fails the step that reads areas out, without saying that it is corrupted
+    RefuseReadOut,
+    /// Refuses any step that changes the connectome as if the memory limit was reached, once this many have gone through
+    RefuseStepAfter(u8),
+    /// Answers any step that changes the connectome with an unknown failure, once this many have gone through
+    FailStepAfter(u8),
+    /// Refuses every step that replaces the modulators
+    RefuseEveryModulators,
+    /// Refuses the second area that is added, and then the removal of the first
+    RefuseSecondAreaAndRemoval,
+    RefuseSecondArea,
 }
 
 struct CountingEngineParameters {
@@ -108,6 +119,16 @@ struct CountingEngineParameters {
     steps: Sender<()>,
     /// What the engine holds in the way of connections, as text, sent after a burst when it changed
     shapes: Sender<String>,
+    /// When each burst started
+    burst_starts: Sender<Instant>,
+    /// Holds the next step that reads areas out
+    gates: Receiver<ReadOutGate>,
+}
+
+/// Says that a read out has reached the engine, and keeps it there until released
+struct ReadOutGate {
+    reached: Sender<()>,
+    release: Receiver<()>,
 }
 
 /// The real engine, which reports what it holds, and can be told to fail an edit
@@ -157,6 +178,13 @@ impl BurstEngine<F, ()> for CountingEngine {
         if self.pending_fate.is_none() {
             self.pending_fate = self.parameters.fates.try_recv().ok();
         }
+        if matches!(edit, ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::CorticalAreaReadOut(_))) {
+            if let Ok(gate) = self.parameters.gates.try_recv() {
+                let _ = gate.reached.send(());
+                // A test that fails drops its end, so this thread is not left waiting
+                let _ = gate.release.recv_timeout(Duration::from_secs(120));
+            }
+        }
         match (self.pending_fate, &edit) {
             (Some(Fate::Corrupt), _) if is_genome_edit => {
                 self.pending_fate = None;
@@ -168,6 +196,10 @@ impl BurstEngine<F, ()> for CountingEngine {
                     return Err(EditError::InvalidCorticalAreaIndex(reset.area));
                 }
                 self.pending_fate = Some(Fate::RefuseResetAfter(left - 1));
+            }
+            (Some(Fate::RefuseReadOut), ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::CorticalAreaReadOut(_))) => {
+                self.pending_fate = None;
+                return Err(EditError::GeneralEngineFailure("the test engine fails the read out on purpose", false));
             }
             (Some(Fate::RefuseRemoval), ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::CorticalAreaRemove(step))) => {
                 self.pending_fate = None;
@@ -233,6 +265,30 @@ impl BurstEngine<F, ()> for CountingEngine {
                     most_bytes: 1,
                 }));
             }
+            (Some(Fate::RefuseStepAfter(left)), ConnectomeEditEnum::EditConnectomeStep(_)) => {
+                if left == 0 {
+                    self.pending_fate = None;
+                    return Err(EditError::ConnectomeReshapingError(ConnectomeReshapeError::WouldExceedMemory { needed_bytes: 2, most_bytes: 1 }));
+                }
+                self.pending_fate = Some(Fate::RefuseStepAfter(left - 1));
+            }
+            (Some(Fate::FailStepAfter(left)), ConnectomeEditEnum::EditConnectomeStep(_)) => {
+                if left == 0 {
+                    self.pending_fate = None;
+                    return Err(EditError::ConnectomeReshapingError(ConnectomeReshapeError::UnknownFailure));
+                }
+                self.pending_fate = Some(Fate::FailStepAfter(left - 1));
+            }
+            (Some(Fate::RefuseEveryModulators), ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::ModulationReplace(_))) => {
+                return Err(EditError::ConnectomeReshapingError(ConnectomeReshapeError::WouldExceedMemory { needed_bytes: 2, most_bytes: 1 }));
+            }
+            (Some(Fate::RefuseSecondAreaAndRemoval), ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::CorticalAreaAdd(_))) => {
+                self.pending_fate = Some(Fate::RefuseSecondArea);
+            }
+            (Some(Fate::RefuseSecondArea), ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::CorticalAreaAdd(_))) => {
+                self.pending_fate = Some(Fate::RefuseRemoval);
+                return Err(EditError::ConnectomeReshapingError(ConnectomeReshapeError::WouldExceedMemory { needed_bytes: 2, most_bytes: 1 }));
+            }
             _ => {}
         }
         if matches!(edit, ConnectomeEditEnum::EditConnectomeStep(_)) {
@@ -242,6 +298,7 @@ impl BurstEngine<F, ()> for CountingEngine {
     }
 
     async fn run_burst(&mut self, send_visualization: bool) {
+        let _ = self.parameters.burst_starts.send(Instant::now());
         self.inner.run_burst(send_visualization).await;
         let (_, data) = self.inner.get_connectome_allocator_and_connectome_data();
         let counts = (data.phase_2_neuron_dynamics.neuron_indexes_dynamics.len(), data.phase_5_synapse_dynamics.synapses.len());
@@ -430,6 +487,8 @@ struct TestBrain {
     fates: Sender<Fate>,
     steps: Receiver<()>,
     shapes: Receiver<String>,
+    burst_starts: Receiver<Instant>,
+    gates: Sender<ReadOutGate>,
     last_shape: String,
     last_counts: (usize, usize),
 }
@@ -464,16 +523,18 @@ impl TestBrain {
         }
         let (steps_sender, steps) = channel();
         let (shapes_sender, shapes) = channel();
+        let (burst_starts_sender, burst_starts) = channel();
+        let (gates, gates_receiver) = channel();
         let builder = NeuronProcessorSingleEngineWorkerBuilder::<F, (), CountingEngine> {
             initial_target_frequency: frequency,
             initial_visualization_frequency: frequency,
-            engine_init_parameters: CountingEngineParameters { most_bytes, counts: counts_sender, fates: fates_receiver, steps: steps_sender, shapes: shapes_sender },
+            engine_init_parameters: CountingEngineParameters { most_bytes, counts: counts_sender, fates: fates_receiver, steps: steps_sender, shapes: shapes_sender, burst_starts: burst_starts_sender, gates: gates_receiver },
             neuron_io: None,
         };
         let (_visualization, (requester, responder)) = builder.spawn_related_channel_pairs();
         let (processor, ()) = builder.build_worker(&FeagiStdThreadSpawner, ((), responder)).unwrap();
         let designer = block_on_thread(GenomeDesigner::new_from_lite_or_full(genome, requester))?;
-        Ok(Self { designer, processor, counts, fates, steps, shapes, last_shape: String::new(), last_counts: (0, 0) })
+        Ok(Self { designer, processor, counts, fates, steps, shapes, burst_starts, gates, last_shape: String::new(), last_counts: (0, 0) })
     }
 
     fn bursts(&mut self) -> u64 {
@@ -2842,6 +2903,7 @@ mod board;
 mod ports;
 mod add_block;
 mod missing_units;
+mod failed_change;
 
 //region Learned Forms
 
@@ -3233,6 +3295,26 @@ fn keeps_learned_forms_a_brain_with_odd_numbers_bursts() {
 
 //region Read out from a running brain
 
+use crate::feagi_genome::genome_worker::genome_file_worker::{GenomeFileWorkerBuilder, GenomeLoading};
+use crate::feagi_genome::genome_worker::genome_load::{create_load_step_channels, BuiltInGenomes};
+use crate::feagi_genome::genome_worker::genome_server::brain_access::BrainAccess;
+use crate::feagi_genome::genome_worker::genome_server::genome_copy::{answer_genome_copy, create_genome_copy_channels, GenomeCopyQuestion, GenomeCopyRequester, GenomeCopyResponder};
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{CorticalAreaEdit, CorticalAreaRequests, CorticalAreaResponses, EditCorticalAreaFeagiRequestMessage, OwnCorticalAreaChanges};
+use crate::feagi_genome::genome_worker::genome_server::requests::category_structs::GenomeManagerRequesters;
+use crate::feagi_genome::genome_worker::genome_server::unit_areas::{create_unit_areas_channels, CreationLimits, UnitAreasAnswerKind, UnitAreasQuestion, UnitAreasQuestionKind, UnitAreasRequester};
+use crate::feagi_genome::genome_worker::genome_server::worker_builder::GenomeManagerWorkerBuilder;
+use crate::feagi_genome::basis::cortical_unit::{CorticalUnitSpawnRequest, SensorUnit, Unit};
+use core::future::Future;
+use core::pin::{pin, Pin};
+use core::task::{Context, Poll, Waker};
+use crate::feagi_genome::basis::cortical_area::foundation::CorticalIdentifierFoundation;
+use crate::basis::parallelism::feagi_signal::signal_traits::FeagiSignalListener;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_file::{self, GenomeFileError, GenomeFileRequestCategory, GenomeFileRequests, GenomeFileResponses, LeftOut};
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_upload::GenomeFileUploads;
+use crate::basis::feagi_message::request::feagi_request_message_category::FeagiCategoryRequester;
+use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend as Channels;
+use crate::basis::parallelism::feagi_signal::implementations::std_signal::FeagiSignalStdBackend;
+
 use crate::basis::neurons::CorticalAreaNeuronLocalIndex;
 use crate::basis::prelude::QuantizedDecimalTrait;
 use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisMethod;
@@ -3274,12 +3356,20 @@ fn keeps_learned_forms_from_file(bytes: &[u8], kind: GenomeFileKind) -> TestBrai
 }
 
 fn keeps_learned_forms_synapses(full: &GenomeStorageFull<F>, source: CorticalIdentifier, destination: CorticalIdentifier) -> Vec<SynapseLearning<f32>> {
+    keeps_learned_forms_data(full, source, destination).synapses.0
+}
+
+fn keeps_learned_forms_bundle(full: &GenomeStorageFull<F>, source: CorticalIdentifier, destination: CorticalIdentifier) -> SMV2VPlasticDataAxonBundleInternal {
+    keeps_learned_forms_data(full, source, destination).axon_bundle
+}
+
+fn keeps_learned_forms_data(full: &GenomeStorageFull<F>, source: CorticalIdentifier, destination: CorticalIdentifier) -> VoxelToVoxelInternalData<SMV2VPlasticFloat32Definition> {
     let mapping = &full.mappings_voxel_to_voxel[&CorticalMappingVoxelToVoxelIdentifier { source, destination }];
     let entry = mapping.get_mappings().values().next().unwrap();
     let SMV2VData::Plastic(SMV2VPlasticQuantEnum::Float32(SynapticStorageOrGenerator::Storage(storage))) = entry.synapse_model_parameters() else {
         panic!("no learned data")
     };
-    storage.copy_internal_data().synapses.0
+    storage.copy_internal_data()
 }
 
 fn keeps_learned_forms_countdowns(full: &GenomeStorageFull<F>, area: CorticalIdentifier) -> Vec<f64> {
@@ -3411,9 +3501,11 @@ fn keeps_learned_forms_numbered_synapses(source_neurons: usize, destination_neur
         .unwrap();
     let full = builder.export_as_storage_genome_full();
     let mut brain = TestBrain::load_paused(GenomeStorageLiteOrFull::Full(full), None, CPURayonBurstEngineInitParameters::default().most_bytes).unwrap();
-    let read = keeps_learned_forms_synapses(&brain.read(GenomeFileKind::GenomePlus), from, to);
+    let full = brain.read(GenomeFileKind::GenomePlus);
+    let read = keeps_learned_forms_synapses(&full, from, to);
     assert_eq!(read.len(), numbered.len());
     assert!(read == numbered, "the synapses came out in another order");
+    assert!(keeps_learned_forms_bundle(&full, from, to).is_frozen, "the bundle data was lost");
     brain.stop();
 }
 
@@ -3434,31 +3526,13 @@ fn keeps_learned_forms_a_connection_of_one_synapse_more_than_an_answer_comes_bac
     keeps_learned_forms_numbered_synapses(5, 52_429, false);
 }
 
+/// Proves only that repeated read outs leave at least half the bursts per second. Not that no burst is lost, which varies with the computer
 #[test]
-fn keeps_learned_forms_read_outs_lose_no_burst() {
+fn keeps_learned_forms_read_outs_keep_at_least_half_the_burst_rate() {
     const WINDOW: Duration = Duration::from_secs(3);
-    // Two connections that learn, of more than one step each
-    let (mut builder, ids) = keeps_learned_forms_builder();
-    let mut add = |number: u8| {
-        let metadata = GenomeObjectMetadata::new(format!("Area {number}"), String::new());
-        builder
-            .add_cortical_area_with_neurogenesis_and_specific_id(metadata, Default::default(), ids.region, id::<CSTProcessingInterconnect>(number), interconnect([1, 1, 600]))
-            .unwrap()
-    };
-    let (from, to) = (add(20), add(21));
-    for (source, destination) in [(from, to), (to, from)] {
-        let mapper = ConnectivityRuleMapperAllToAll::init_generator(layout([1, 1, 600]), layout([1, 1, 600]), ()).unwrap().into_enum();
-        let mut properties = associative(3, PlasticityMode::CoFiring);
-        properties.rule.is_associative = false;
-        let generator = VoxelToVoxelSynaptogenesisGenerator::new(mapper, plastic_generator_parameters::<SMV2VPlasticFloat32Definition>(properties).unwrap());
-        builder
-            .add_cortical_mapping_entry_voxel_to_voxel(source, destination, ConnectivityRuleIdentifier::AllToAll, SMV2VPlasticQuantEnum::Float32(generator.into_storage_or_generator_enum()).into(), None, SynapticDelay::SHORTEST)
-            .unwrap();
-    }
-    let mut brain = TestBrain::new(builder.export_as_storage_genome_lite());
     // A rate that the computer holds also while other tests run: a debug build doesn't reach 30 then, and the two rates compare nothing
     let frequency = if cfg!(debug_assertions) { 5.0 } else { 30.0 };
-    block_on_thread(brain.designer.set_target_frequency(TargetFrequency::new_from_frequency(frequency).unwrap())).unwrap();
+    let mut brain = keeps_learned_forms_large_brain(frequency);
     assert!(brain.is_bursting());
 
     let (before, started) = (brain.bursts(), Instant::now());
@@ -3477,8 +3551,351 @@ fn keeps_learned_forms_read_outs_lose_no_burst() {
 
     let Resultant::QueryMetrics(metrics) = block_on_thread(brain.designer.request_edit(ConnectomeEditQueryMetrics.into())).unwrap() else { panic!("not metrics") };
     println!("bursts per second: {quiet:.1} quiet, {busy:.1} during {read_outs} read outs; late: {}, by at most {:?}", metrics.0.late_bursts, metrics.0.late_by_longest);
-    // Half, so that other work on the computer does not fail it
     assert!(busy >= quiet / 2.0, "{busy:.1} bursts per second during read outs, {quiet:.1} without");
+    brain.stop();
+}
+
+/// Two connections that learn, of more than one step each to read out, bursting at this rate
+fn keeps_learned_forms_large_brain(frequency: f64) -> TestBrain {
+    let (mut builder, ids) = keeps_learned_forms_builder();
+    let mut add = |number: u8| {
+        let metadata = GenomeObjectMetadata::new(format!("Area {number}"), String::new());
+        builder
+            .add_cortical_area_with_neurogenesis_and_specific_id(metadata, Default::default(), ids.region, id::<CSTProcessingInterconnect>(number), interconnect([1, 1, 600]))
+            .unwrap()
+    };
+    let (from, to) = (add(20), add(21));
+    for (source, destination) in [(from, to), (to, from)] {
+        let mapper = ConnectivityRuleMapperAllToAll::init_generator(layout([1, 1, 600]), layout([1, 1, 600]), ()).unwrap().into_enum();
+        let mut properties = associative(3, PlasticityMode::CoFiring);
+        properties.rule.is_associative = false;
+        let generator = VoxelToVoxelSynaptogenesisGenerator::new(mapper, plastic_generator_parameters::<SMV2VPlasticFloat32Definition>(properties).unwrap());
+        builder
+            .add_cortical_mapping_entry_voxel_to_voxel(source, destination, ConnectivityRuleIdentifier::AllToAll, SMV2VPlasticQuantEnum::Float32(generator.into_storage_or_generator_enum()).into(), None, SynapticDelay::SHORTEST)
+            .unwrap();
+    }
+    let mut brain = TestBrain::new(builder.export_as_storage_genome_lite());
+    block_on_thread(brain.designer.set_target_frequency(TargetFrequency::new_from_frequency(frequency).unwrap())).unwrap();
+    brain
+}
+
+/// The genome file worker, with the test standing in for the genome manager
+struct FileWorker {
+    files: FeagiCategoryRequester<GenomeFileRequestCategory, Channels>,
+    copies: GenomeCopyResponder<F>,
+    worker: FeagiWorker<FeagiStdThreadSpawner, Channels, (), ()>,
+}
+
+impl FileWorker {
+    fn start(brain: &TestBrain) -> Self {
+        let (genome, copies) = create_genome_copy_channels::<F>();
+        let (files, worker) = Self::spawn(brain.designer.connectome.clone(), genome);
+        Self { files, copies, worker }
+    }
+
+    fn spawn(
+        connectome: ConnectomeRequester<F, SingleEngineIndexing>,
+        genome: GenomeCopyRequester<F>,
+    ) -> (FeagiCategoryRequester<GenomeFileRequestCategory, Channels>, FeagiWorker<FeagiStdThreadSpawner, Channels, (), ()>) {
+        let (steps, _) = create_load_step_channels::<F>();
+        let (_, old_brain_gone) = FeagiSignalStdBackend::create_signal_pair::<()>();
+        let (_, brain_access) = FeagiSignalStdBackend::create_signal_pair::<BrainAccess>();
+        let loading = GenomeLoading { steps, old_brain_gone, brain_access, connectome, built_in_genomes: BuiltInGenomes { barebones: None, essential: None } };
+        let builder = GenomeFileWorkerBuilder::<F, GenomeFileUploads>::new(None);
+        let ((files, responder), (_, uploads)) = builder.spawn_related_channel_pairs();
+        let (worker, ()) = builder.build_worker(&FeagiStdThreadSpawner, (responder, uploads, genome, loading)).unwrap();
+        (files, worker)
+    }
+
+    /// A download of this kind of file, with what it leaves out
+    fn download(&mut self, brain: &mut TestBrain, kind: GenomeFileKind) -> Result<(Vec<u8>, LeftOut), GenomeFileError> {
+        let mut files = self.files.clone();
+        let made = std::thread::spawn(move || {
+            let request = match kind {
+                GenomeFileKind::Genome => panic!("not a learned form"),
+                GenomeFileKind::GenomePlus => GenomeFileRequests::ReadDownloadGenomePlus(genome_file::ReadDownloadGenomePlusFeagiRequestMessage {}),
+                GenomeFileKind::Connectome => GenomeFileRequests::ReadDownloadConnectome(genome_file::ReadDownloadConnectomeFeagiRequestMessage {}),
+            };
+            match block_on_thread(files.make_request(request)).unwrap() {
+                GenomeFileResponses::ReadDownloadGenomePlus(reply) => reply.map(|reply| (reply.bytes, reply.left_out)),
+                GenomeFileResponses::ReadDownloadConnectome(reply) => reply.map(|reply| (reply.bytes, reply.left_out)),
+                _ => panic!("no reply"),
+            }
+        });
+        let started = Instant::now();
+        while !made.is_finished() {
+            assert!(started.elapsed() < Duration::from_secs(120), "the download did not end");
+            block_on_thread(answer_genome_copy(&self.copies, Ok(&mut brain.designer)));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        made.join().unwrap()
+    }
+
+    fn stop(mut self) {
+        block_on_thread(self.worker.stop()).unwrap();
+        self.worker.join().unwrap();
+    }
+}
+
+#[test]
+fn keeps_learned_forms_downloaded_files_load_and_download_the_same() {
+    for kind in [GenomeFileKind::GenomePlus, GenomeFileKind::Connectome] {
+        let (genome, ids) = keeps_learned_forms_driven(false);
+        let mut brain = TestBrain::new(genome);
+        let mut files = FileWorker::start(&brain);
+        let original = brain.rules();
+        brain.run(300);
+        assert!(block_on_thread(brain.designer.query_memory_area(&ids.memory)).unwrap().expect("a memory area").memories > 0);
+        let (file, left_out) = files.download(&mut brain, kind).unwrap();
+        let connectome = kind == GenomeFileKind::Connectome;
+        assert_eq!(left_out, LeftOut { learned_links: true, replay_patterns: true, run_state: connectome }, "{kind:?}");
+
+        // Without a burst since it was loaded
+        let mut copy = keeps_learned_forms_from_file(&file, kind);
+        let mut files_of_copy = FileWorker::start(&copy);
+        let (again, left_out) = files_of_copy.download(&mut copy, kind).unwrap();
+        assert!(again == file, "{kind:?}: the file changed on the way");
+        assert!(copy.rules() == original, "{kind:?}: the genome changed");
+        // The links were not in the file, so the loaded brain holds none
+        assert_eq!(left_out, LeftOut { learned_links: false, replay_patterns: true, run_state: connectome }, "{kind:?}");
+        files.stop();
+        files_of_copy.stop();
+        brain.stop();
+        copy.stop();
+    }
+}
+
+/// The genome manager over the test engine, at one burst a second
+struct ManagedBrain {
+    /// Only its engine is used. The genome manager has a genome of its own
+    engine: TestBrain,
+    manager: FeagiWorker<FeagiStdThreadSpawner, Channels, (), ()>,
+    requesters: GenomeManagerRequesters<Channels>,
+    unit_areas: UnitAreasRequester<F>,
+}
+
+impl ManagedBrain {
+    /// With the end that asks the manager for copies
+    fn start() -> (Self, GenomeCopyRequester<F>) {
+        let (genome, _) = keeps_learned_forms_driven(false);
+        let engine = TestBrain::load_paused(GenomeStorageLiteOrFull::Lite(genome), None, CPURayonBurstEngineInitParameters::default().most_bytes).unwrap();
+        let frequency = TargetFrequency::new_from_frequency(1.0).unwrap();
+        let essentials = GenomeBuilder::<F>::init_essentials_genome(frequency).export_as_storage_genome_lite();
+        let (copies, copy_responder) = create_genome_copy_channels::<F>();
+        let (unit_areas, unit_areas_responder) = create_unit_areas_channels::<F>();
+        let (state, mut states) = FeagiSignalStdBackend::create_signal_pair::<BrainAccess>();
+        let builder = GenomeManagerWorkerBuilder::with_genome(GenomeStorageLiteOrFull::Lite(essentials))
+            .with_genome_copies(copy_responder)
+            .with_unit_areas(unit_areas_responder)
+            .with_state_signal(state);
+        let (requesters, responders) = builder.spawn_related_channel_pairs();
+        let (manager, ()) = builder.build_worker(&FeagiStdThreadSpawner, (responders, engine.designer.connectome.clone())).unwrap();
+        let started = Instant::now();
+        while states.try_take().unwrap() != Some(BrainAccess::Running) {
+            assert!(started.elapsed() < Duration::from_secs(120), "the brain does not run");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        (Self { engine, manager, requesters, unit_areas }, copies)
+    }
+
+    /// The next read out stays in the engine. The first says when it is there, the second lets it go
+    fn hold_read_out(&mut self) -> (Receiver<()>, Sender<()>) {
+        let (reached, is_reached) = channel();
+        let (release, released) = channel();
+        self.engine.gates.send(ReadOutGate { reached, release: released }).unwrap();
+        (is_reached, release)
+    }
+
+    fn stop(mut self) {
+        block_on_thread(self.manager.stop()).unwrap();
+        self.manager.join().unwrap();
+        self.engine.stop();
+    }
+}
+
+fn keeps_learned_forms_polled<Output>(future: &mut Pin<&mut impl Future<Output = Output>>) -> Option<Output> {
+    match future.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(output) => Some(output),
+        Poll::Pending => None,
+    }
+}
+
+type ManagerCopy = Result<GenomeStorageLiteOrFull<F>, GenomeFileError>;
+
+async fn keeps_learned_forms_connectome_copy(copies: &mut GenomeCopyRequester<F>) -> ManagerCopy {
+    let ask = |question: &mut GenomeCopyQuestion| question.0 = GenomeFileKind::Connectome;
+    copies.make_request_in_place(ask, |copy| core::mem::replace(&mut copy.genome, Err(GenomeFileError::GenomeLoading))).await.unwrap()
+}
+
+fn keeps_learned_forms_areas(copy: ManagerCopy) -> Vec<(CorticalIdentifier, String)> {
+    let Ok(GenomeStorageLiteOrFull::Full(brain)) = copy else { panic!("no connectome copy") };
+    brain.get_cortical_areas().iter().map(|(id, area)| (*id, area.metadata.name.clone())).collect()
+}
+
+/// Done with channels rather than over REST, where nothing tells that a copy has started. The order shows that both waited: the
+/// genome manager answers one thing at a time, so the copy is answered before either of them
+#[test]
+fn keeps_learned_forms_an_edit_and_a_registration_sent_during_a_copy_are_answered_after_it() {
+    let (mut brain, mut copies) = ManagedBrain::start();
+    let before = keeps_learned_forms_areas(block_on_thread(keeps_learned_forms_connectome_copy(&mut copies)));
+    let renamed = "Renamed during a copy".to_string();
+    let id = before.iter().map(|(id, _)| *id).find(|id| !matches!(id, CorticalIdentifier::Foundation(CorticalIdentifierFoundation::Power(_)))).unwrap();
+    let is_renamed = |areas: &[(CorticalIdentifier, String)]| areas.iter().any(|(_, name)| *name == renamed);
+
+    let (is_reached, release) = brain.hold_read_out();
+    let mut held = copies.clone();
+    let mut copy = pin!(keeps_learned_forms_connectome_copy(&mut held));
+    assert!(keeps_learned_forms_polled(&mut copy).is_none());
+    is_reached.recv_timeout(Duration::from_secs(120)).expect("the copy starts");
+
+    let OwnCorticalAreaChanges { changes, others } = serde_json::from_value(serde_json::json!({"cortical_name": renamed})).unwrap();
+    let edit = CorticalAreaEdit { cortical_id: id.into(), changes, others };
+    let mut areas = brain.requesters.cortical_area.clone();
+    let mut rename = pin!(areas.make_request(CorticalAreaRequests::EditCorticalArea(EditCorticalAreaFeagiRequestMessage { edit })));
+    assert!(keeps_learned_forms_polled(&mut rename).is_none());
+    let registration = UnitAreasQuestion {
+        number: 1,
+        kind: UnitAreasQuestionKind::Find,
+        units: vec![CorticalUnitSpawnRequest::new(Unit::Sensor(SensorUnit::Infrared))],
+        unit_names: Vec::new(),
+        stimulated_areas: Vec::new(),
+        creation: Some(CreationLimits::default()),
+    };
+    brain.unit_areas.questions.try_send(registration).unwrap();
+    assert!(keeps_learned_forms_polled(&mut copy).is_none(), "the copy is held in the engine");
+    release.send(()).unwrap();
+
+    let (mut copied, mut edited, mut registered) = (None, None, None);
+    let started = Instant::now();
+    while copied.is_none() || edited.is_none() || registered.is_none() {
+        assert!(started.elapsed() < Duration::from_secs(120), "not all were answered");
+        let new_edit = edited.is_none().then(|| keeps_learned_forms_polled(&mut rename)).flatten();
+        let new_registration = registered.is_none().then(|| brain.unit_areas.answers.try_recv().ok()).flatten().filter(|answer| answer.kind == UnitAreasAnswerKind::Find);
+        // Looked at after the others, so it has to be there if one of them is
+        if copied.is_none() {
+            copied = keeps_learned_forms_polled(&mut copy);
+        }
+        assert!(new_edit.is_none() && new_registration.is_none() || copied.is_some(), "answered before the copy");
+        edited = edited.or(new_edit);
+        registered = registered.or(new_registration);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    match edited.unwrap().unwrap() {
+        CorticalAreaResponses::EditCorticalArea(Ok(_)) => {}
+        CorticalAreaResponses::EditCorticalArea(Err(error)) => panic!("not renamed: {error}"),
+        _ => panic!("not an edit"),
+    }
+    let registered = registered.unwrap();
+    assert!(registered.refused.is_none() && !registered.created.is_empty());
+
+    // The file shows the brain from before both
+    let areas = keeps_learned_forms_areas(copied.unwrap());
+    assert!(areas.len() == before.len() && !is_renamed(&areas), "{areas:?}");
+    let areas = keeps_learned_forms_areas(block_on_thread(keeps_learned_forms_connectome_copy(&mut copies)));
+    assert!(areas.len() > before.len() && is_renamed(&areas), "{areas:?}");
+    brain.stop();
+}
+
+/// The workers are told to stop while the copy is in the engine, and stop once it has left it
+#[test]
+fn keeps_learned_forms_stop_during_a_copy_returns() {
+    let (mut brain, copies) = ManagedBrain::start();
+    let (mut files, mut file_worker) = FileWorker::spawn(brain.engine.designer.connectome.clone(), copies);
+    let (is_reached, release) = brain.hold_read_out();
+    let mut copy = pin!(files.make_request(GenomeFileRequests::ReadDownloadConnectome(genome_file::ReadDownloadConnectomeFeagiRequestMessage {})));
+    assert!(keeps_learned_forms_polled(&mut copy).is_none());
+    is_reached.recv_timeout(Duration::from_secs(120)).expect("the copy starts");
+    let started = Instant::now();
+    {
+        let mut stop_files = pin!(file_worker.stop());
+        let mut stop_manager = pin!(brain.manager.stop());
+        let (mut files_stopped, mut manager_stopped) = (keeps_learned_forms_polled(&mut stop_files), keeps_learned_forms_polled(&mut stop_manager));
+        release.send(()).unwrap();
+        while files_stopped.is_none() || manager_stopped.is_none() {
+            assert!(started.elapsed() < Duration::from_secs(120), "stop does not return");
+            files_stopped = files_stopped.or_else(|| keeps_learned_forms_polled(&mut stop_files));
+            manager_stopped = manager_stopped.or_else(|| keeps_learned_forms_polled(&mut stop_manager));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    file_worker.join().unwrap();
+    brain.manager.join().unwrap();
+    println!("stopped {:?} after a copy at 1 Hz was let go", started.elapsed());
+    brain.engine.stop();
+}
+
+/// A read out that only fails, or gets no reply, leaves the engine usable. An edit that gets no reply does not
+#[test]
+fn keeps_learned_forms_a_failed_read_out_says_what_became_of_the_brain() {
+    let cases = [
+        (Some(Fate::RefuseReadOut), GenomeFileError::CannotReadBrain, false),
+        (Some(Fate::Corrupt), GenomeFileError::EngineDamaged, true),
+        (None, GenomeFileError::EngineGone, false),
+    ];
+    for (fate, error, damaged) in cases {
+        let (genome, ids) = keeps_learned_forms_driven(false);
+        let mut brain = TestBrain::new(genome);
+        let mut files = FileWorker::start(&brain);
+        match fate {
+            Some(fate) => brain.fates.send(fate).unwrap(),
+            // The engine is gone, so nothing answers
+            None => {
+                block_on_thread(brain.processor.stop()).unwrap();
+            }
+        }
+        assert_eq!(files.download(&mut brain, GenomeFileKind::Connectome).unwrap_err(), error);
+        assert_eq!(brain.designer.is_engine_damaged(), damaged);
+        match fate {
+            Some(Fate::RefuseReadOut) => assert!(files.download(&mut brain, GenomeFileKind::Connectome).is_ok()),
+            // It stays damaged, and is not asked again
+            Some(_) => assert_eq!(files.download(&mut brain, GenomeFileKind::GenomePlus).unwrap_err(), error),
+            None => {
+                assert!(block_on_thread(brain.designer.reset_areas(&[ids.memory])).is_err());
+                assert!(brain.designer.is_engine_damaged(), "an edit may or may not have happened");
+            }
+        }
+        files.stop();
+        if fate.is_some() {
+            brain.stop();
+        }
+    }
+}
+
+/// Needs a rate the computer holds: 30 bursts a second in a release build, and fewer with the slow engine of a debug build
+#[test]
+#[ignore = "compares speeds, so it needs a quiet computer"]
+fn keeps_learned_forms_downloads_lose_no_burst() {
+    const DOWNLOADS: usize = 20;
+    let frequency = if cfg!(debug_assertions) { 5.0 } else { 30.0 };
+    let mut brain = keeps_learned_forms_large_brain(frequency);
+    let mut files = FileWorker::start(&brain);
+    assert!(brain.is_bursting());
+    let starts_within = |brain: &mut TestBrain, from: Instant, to: Instant| {
+        let starts: Vec<Instant> = brain.burst_starts.try_iter().filter(|start| (from..=to).contains(start)).collect();
+        let longest = starts.windows(2).map(|pair| pair[1] - pair[0]).max().unwrap_or_default();
+        (starts.len(), longest)
+    };
+    for kind in [GenomeFileKind::GenomePlus, GenomeFileKind::Connectome] {
+        let _ = brain.burst_starts.try_iter().count();
+        let from = Instant::now();
+        let mut size = 0;
+        for _ in 0..DOWNLOADS {
+            size = files.download(&mut brain, kind).unwrap().0.len();
+        }
+        let time = from.elapsed();
+        let (during, longest_during) = starts_within(&mut brain, from, from + time);
+
+        let _ = brain.burst_starts.try_iter().count();
+        let from = Instant::now();
+        std::thread::sleep(time);
+        let (quiet, longest_quiet) = starts_within(&mut brain, from, from + time);
+        println!(
+            "{kind:?} at {frequency} Hz, {size} bytes: {during} bursts in {time:.1?} with {DOWNLOADS} downloads, longest gap {longest_during:.1?}; {quiet} without, longest gap {longest_quiet:.1?}"
+        );
+        // One burst may fall on either side of a window
+        assert!(during + 1 >= quiet, "{kind:?}: {during} bursts with downloads, {quiet} without");
+    }
+    files.stop();
     brain.stop();
 }
 

@@ -4,6 +4,7 @@
 use super::cortical_area::{cortical_area_info, neuron_count_of};
 use super::learning::learning_frozen;
 use super::memory_inspection::memory_neuron;
+use super::neuron_state::read_neuron_state;
 use crate::feagi_genome::data::genomes::designer::GenomeDesigner;
 use crate::feagi_genome::genome_worker::genome_server::requests::categories::prelude::*;
 use crate::feagi_genome::genome_worker::genome_server::requests::unit_codes;
@@ -63,6 +64,7 @@ pub(in crate::feagi_genome) async fn connectome_response<FIQ: FeagiIndexQuantiza
                 }))
             }
             ConnectomeRequests::ReadLearningFrozen(_) => ConnectomeResponses::ReadLearningFrozen(learning_frozen(graph).await),
+            ConnectomeRequests::ReadNeuronState(request) => ConnectomeResponses::ReadNeuronState(read_neuron_state(graph, request).await),
             ConnectomeRequests::ReadMemoryNeuron(request) => ConnectomeResponses::ReadMemoryNeuron(memory_neuron(graph, request).await),
             _ => ConnectomeRequestCategory::not_implemented_response(&request),
         })

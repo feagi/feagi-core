@@ -536,7 +536,7 @@ mod file_worker_stop_tests {
     use crate::feagi_genome::genome_worker::genome_load::{LoadStep, LoadStepDone};
     use crate::feagi_genome::genome_worker::genome_server::genome_copy::{GenomeCopy, GenomeCopyQuestion};
     use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_file::{
-        GenomeFileRequests, GenomeLoadError, ReadDownloadFeagiRequestMessage,
+        GenomeFileError, GenomeFileRequests, GenomeLoadError, ReadDownloadFeagiRequestMessage,
     };
     use std::time::Instant;
     use crate::basis::parallelism::block_on_thread;
@@ -609,7 +609,7 @@ mod file_worker_stop_tests {
         // Answers one question of the file worker, after time for the other program to send its next request
         let answer_one = |upload_taken: &mut bool| {
             std::thread::sleep(Duration::from_millis(5));
-            let _ = block_on_thread(copies.try_process_next(async |_: GenomeCopyQuestion| GenomeCopy { genome: Err(BrainAccess::NoBrain) }));
+            let _ = block_on_thread(copies.try_process_next(async |_: GenomeCopyQuestion| GenomeCopy { genome: Err(GenomeFileError::NoGenome), left_out: Default::default() }));
             let _ = block_on_thread(step_responder.try_process_next(async |_: LoadStep<FIQ>| {
                 *upload_taken = true;
                 LoadStepDone(Err(GenomeLoadError::EngineGone))

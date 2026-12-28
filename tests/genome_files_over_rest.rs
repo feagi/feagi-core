@@ -11,6 +11,7 @@ use feagi::feagi_basis::parallelism::block_on_thread;
 use feagi::feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
 use feagi::feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
 use feagi::feagi_basis::target_frequency::TargetFrequency;
+use feagi::genome::data::genomes::file::{GENOME_FILE_HEADER_LENGTH, GENOME_FILE_MARKER};
 use feagi::genome::data::genomes::genome_builder::GenomeBuilder;
 use feagi::genome::data::genomes::storage::GenomeStorageLiteOrFull;
 use feagi::genome::genome_worker::genome_load::BuiltInGenomes;
@@ -986,4 +987,33 @@ fn a_block_refused_for_its_position_is_added_when_sent_again() {
     assert_eq!(waiting(address), Value::Null);
     let (status, reply) = add(-40);
     assert_eq!(status, 200, "{reply}");
+}
+
+#[test]
+fn keeps_learned_forms_are_downloaded_under_their_paths() {
+    let brain = Brain::start(essentials(), None);
+    let paths = [
+        ("/v1/genome/download_genome_plus", ("application/vnd.feagi.genomeplus", 1u8, None)),
+        ("/v1/genome/download_connectome", ("application/vnd.feagi.connectome", 2, Some("run_state"))),
+    ];
+    for (path, (content_type, kind, left_out)) in paths {
+        let (status, head, file) = raw(brain.address, "GET", path, &[]);
+        assert_eq!(status, 200, "{path}: {}", String::from_utf8_lossy(&file));
+        let head = head.to_ascii_lowercase();
+        assert!(head.contains(&format!("content-type: {content_type}\r\n")), "{path}: {head}");
+        match left_out {
+            Some(left_out) => assert!(format!("{head}\r\n").contains(&format!("feagi-left-out: {left_out}\r\n")), "{path}: {head}"),
+            None => assert!(!head.contains("feagi-left-out"), "{path}: {head}"),
+        }
+        // The file arrives as written: its kind and the checksum of its content. The designer tests decode such files
+        let (header, content) = file.split_at(GENOME_FILE_HEADER_LENGTH);
+        assert_eq!((&header[..8], header[11]), (&GENOME_FILE_MARKER[..], kind), "{path}");
+        assert_eq!(header[12..], crc32fast::hash(content).to_le_bytes(), "{path}");
+    }
+    ok(brain.address, "POST", "/v1/genome/reset", None);
+    for (path, _) in paths {
+        let refused = json!({"error": "NoGenome", "message": "There is no brain. Load a brain"});
+        assert_eq!(call(brain.address, "GET", path, None), (409, refused), "{path}");
+    }
+    brain.stop();
 }

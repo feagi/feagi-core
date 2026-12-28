@@ -29,6 +29,8 @@ fn scene() -> Scene {
         .as_str()
         .unwrap()
         .to_string();
+    // A memory that expires takes its links along, so a count of them could be 0
+    brain.edit(&memory, json!({"neuron_init_lifespan": 1_000_000, "neuron_longterm_mem_threshold": 2_000_000})).unwrap();
     let source = base_64(&layout.areas[0].0).as_str().to_string();
     brain.edit_mapping_properties(&source, &memory, json!([input_rule()])).unwrap();
     Scene {
@@ -76,7 +78,7 @@ fn a_learned_connection_is_added_changed_and_removed_while_the_brain_runs() {
     let Scene {
         mut brain, source, memory, ..
     } = scene();
-    // The source of the memory area fires in every burst, so its links are made soon
+    // The source of the memory area fires again and again, so its links are made soon
     let to = source;
     let (counts, pairs) = (brain.engine_counts(), brain.mapping_pairs());
     // Read before the mapping is there, as links can be made from then on

@@ -30,6 +30,7 @@ pub mod quant_float_16 {
     impl NMExclusiveDeathTrait for NMExclusiveDeathQuantFloat16 {}
 
     impl NeuronModel for NMExclusiveDeathQuantFloat16 {
+        const IS_TRAINABLE: bool = false;
         type NeuronLayoutTag = NeuronLayoutTagVoxel;
 
         type NeurogenesisScratchVarianceDefaults<FIQ: FeagiIndexQuantization> = ExclusiveDeathScratchVarianceDefaults<FIQ, Self>;
@@ -88,6 +89,7 @@ pub mod quant_bfloat_16 {
     impl NMExclusiveDeathTrait for NMExclusiveDeathQuantBFloat16 {}
 
     impl NeuronModel for NMExclusiveDeathQuantBFloat16 {
+        const IS_TRAINABLE: bool = false;
         type NeuronLayoutTag = NeuronLayoutTagVoxel;
 
         type NeurogenesisScratchVarianceDefaults<FIQ: FeagiIndexQuantization> = ExclusiveDeathScratchVarianceDefaults<FIQ, Self>;
@@ -145,6 +147,7 @@ pub mod quant_float_32 {
     impl NMExclusiveDeathTrait for NMExclusiveDeathQuantFloat32 {}
 
     impl NeuronModel for NMExclusiveDeathQuantFloat32 {
+        const IS_TRAINABLE: bool = false;
         type NeuronLayoutTag = NeuronLayoutTagVoxel;
 
         type NeurogenesisScratchVarianceDefaults<FIQ: FeagiIndexQuantization> = ExclusiveDeathScratchVarianceDefaults<FIQ, Self>;
@@ -202,6 +205,7 @@ pub mod quant_float_64 {
     impl NMExclusiveDeathTrait for NMExclusiveDeathQuantFloat64 {}
 
     impl NeuronModel for NMExclusiveDeathQuantFloat64 {
+        const IS_TRAINABLE: bool = false;
         type NeuronLayoutTag = NeuronLayoutTagVoxel;
 
         type NeurogenesisScratchVarianceDefaults<FIQ: FeagiIndexQuantization> = ExclusiveDeathScratchVarianceDefaults<FIQ, Self>;

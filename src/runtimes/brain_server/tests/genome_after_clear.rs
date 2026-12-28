@@ -41,6 +41,7 @@ fn new_engine(most_bytes: u64) -> Engine {
     let parameters = CPURayonBurstEngineInitParameters {
         run_seed: RUN_SEED,
         most_bytes,
+        ..Default::default()
     };
     block_on_thread(<Engine as BurstEngine<FIQ, ()>>::init_burst_engine(parameters, BurstEngineIndex(0), ())).unwrap()
 }

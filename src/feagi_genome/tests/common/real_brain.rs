@@ -80,6 +80,9 @@ pub struct Script {
     /// Its index in the engine
     pub area: usize,
     pub neurons: usize,
+    /// Once a number is sent, so many bursts run just before every edit of the engine that stops no bursting, so between any two queries
+    /// of one reply. A new number replaces it. `done` is not sent for them
+    pub between_queries: Option<Receiver<usize>>,
 }
 
 impl Script {
@@ -121,6 +124,9 @@ pub struct CountingEngine {
     steps_run: usize,
     /// Bursts of the script still to run
     bursts_left: usize,
+    /// Bursts that run before every query
+    between: usize,
+    is_between: bool,
 }
 
 impl BurstEngineNeuronIo<FIQ> for CountingEngine {}
@@ -133,7 +139,7 @@ impl BurstEngine<FIQ, ()> for CountingEngine {
 
     async fn init_burst_engine(parameters: Self::InitParameters, engine_index: BurstEngineIndex, visualization_transmitter: ()) -> Result<Self, Self::InitError> {
         let inner = <InnerEngine as BurstEngine<FIQ, ()>>::init_burst_engine(CPURayonBurstEngineInitParameters::default(), engine_index, visualization_transmitter).await?;
-        Ok(Self { inner, parameters, last_counts: (usize::MAX, usize::MAX), steps_run: 0, bursts_left: 0 })
+        Ok(Self { inner, parameters, last_counts: (usize::MAX, usize::MAX), steps_run: 0, bursts_left: 0, between: 0, is_between: false })
     }
 
     fn get_connectome_allocator_and_connectome_data(&mut self) -> (&mut Self::ConnectomeAllocator, &mut Self::ConnectomeData) {
@@ -147,6 +153,21 @@ impl BurstEngine<FIQ, ()> for CountingEngine {
         if matches!(edit, ConnectomeEditEnum::EditConnectomeStep(_)) {
             let _ = self.parameters.steps.send(());
             self.steps_run += 1;
+        }
+        // What the genome manager asks for on its own would run bursts at any time
+        let is_own_look = matches!(edit, ConnectomeEditEnum::QueryMetrics(_) | ConnectomeEditEnum::QueryLearnedSynapseCounts(_) | ConnectomeEditEnum::QueryLearnedMapping(_));
+        if !edit.pauses_bursting() && !is_own_look {
+            let between = self.parameters.script.as_ref().and_then(|script| script.between_queries.as_ref());
+            if let Some(number) = between.and_then(|between| between.try_iter().last()) {
+                self.between = number;
+            }
+            if self.between > 0 {
+                (self.bursts_left, self.is_between) = (self.between, true);
+                while self.bursts_left > 0 {
+                    self.run_burst(false).await;
+                }
+                self.is_between = false;
+            }
         }
         self.inner.run_connectome_edit(edit).await
     }
@@ -175,7 +196,7 @@ impl BurstEngine<FIQ, ()> for CountingEngine {
         }
         if let Some(script) = &self.parameters.script {
             self.bursts_left -= 1;
-            if self.bursts_left == 0 {
+            if self.bursts_left == 0 && !self.is_between {
                 let _ = script.done.send(());
             }
         }

@@ -34,7 +34,7 @@ fn request(brain: &TestBrain, from_this_brain: bool) -> AdditionRequest {
     }
 }
 
-fn gate(builder: &mut GenomeBuilder<F>, number: u8, listed_by: CorticalIdentifier) -> ModulatorID {
+pub(super) fn gate(builder: &mut GenomeBuilder<F>, number: u8, listed_by: CorticalIdentifier) -> ModulatorID {
     let root = *builder.get_root_region_id();
     let timing = ModulatorTiming {
         duration_bursts: 2,

@@ -17,6 +17,7 @@ use crate::feagi_genome::genome_worker::genome_server::requests::category_struct
 use crate::feagi_genome::genome_worker::genome_server::response_processing::agent::agent_response;
 use crate::feagi_genome::genome_worker::genome_server::response_processing::amalgamation::Amalgamations;
 use crate::feagi_genome::genome_worker::genome_server::response_processing::burst_engine::burst_engine_response;
+use crate::feagi_genome::genome_worker::genome_server::response_processing::fire_history::FireSubscriptions;
 use crate::feagi_genome::genome_worker::genome_server::response_processing::connectome::connectome_response;
 use crate::feagi_genome::genome_worker::genome_server::response_processing::cortical_area::cortical_area_response;
 use crate::feagi_genome::genome_worker::genome_server::response_processing::cortical_mapping::cortical_mapping_response;
@@ -62,6 +63,7 @@ struct Brain<FIQ: FeagiIndexQuantization> {
     learned_counts: LearnedSynapseCountsAsker<FIQ>,
     learned_mapping_log: LearnedMappingLog,
     loaded_at: std::time::SystemTime,
+    fire_subscriptions: FireSubscriptions,
 }
 
 /// Owns the running brain, or none
@@ -153,7 +155,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeManager<FIQ> {
                 // A block that waits belongs to the brain before
                 self.amalgamations.drop_waiting();
                 let learned_counts = LearnedSynapseCountsAsker::new(self.connectome.clone());
-                self.brain = Some(Brain { designer, burst_metrics, learned_counts, learned_mapping_log: LearnedMappingLog::default(), loaded_at: std::time::SystemTime::now() });
+                self.brain = Some(Brain { designer, burst_metrics, learned_counts, learned_mapping_log: LearnedMappingLog::default(), loaded_at: std::time::SystemTime::now(), fire_subscriptions: FireSubscriptions::default() });
                 self.set_state(BrainAccess::Running);
                 // It runs, also if the one before was paused
                 if let Some(unit_areas) = &self.unit_areas {
@@ -263,7 +265,7 @@ pub(in crate::feagi_genome) async fn run_genome_manager<FIQ: FeagiIndexQuantizat
     };
     match loaded {
         Ok(designer) => {
-            manager.brain = Some(Brain { designer, burst_metrics, learned_counts, learned_mapping_log: LearnedMappingLog::default(), loaded_at: std::time::SystemTime::now() });
+            manager.brain = Some(Brain { designer, burst_metrics, learned_counts, learned_mapping_log: LearnedMappingLog::default(), loaded_at: std::time::SystemTime::now(), fire_subscriptions: FireSubscriptions::default() });
             manager.genome_num = 1;
             manager.set_state(BrainAccess::Running);
         }
@@ -290,13 +292,13 @@ pub(in crate::feagi_genome) async fn run_genome_manager<FIQ: FeagiIndexQuantizat
         // After the step of a load, which may have closed the brain
         let is_open = manager.open_brain().is_some();
         if let Some(genome_copies) = &genome_copies {
-            let designer = manager.brain.as_ref().filter(|_| is_open).map(|brain| &brain.designer).ok_or(manager.state);
+            let designer = manager.brain.as_mut().filter(|_| is_open).map(|brain| &mut brain.designer).ok_or(manager.state);
             busy |= answer_genome_copy(genome_copies, designer).await;
         }
 
         if is_open {
             let GenomeManager { brain, unit_areas, amalgamations, changes, .. } = &mut manager;
-            let Some(Brain { designer, burst_metrics, learned_counts, learned_mapping_log, .. }) = brain else { continue };
+            let Some(Brain { designer, burst_metrics, learned_counts, learned_mapping_log, fire_subscriptions, .. }) = brain else { continue };
             // Looking is not work, or the loop would never sleep
             burst_metrics.look(std::time::Instant::now(), designer.get_target_frequency().duration_between_ticks());
             learned_counts.look(designer);
@@ -306,7 +308,7 @@ pub(in crate::feagi_genome) async fn run_genome_manager<FIQ: FeagiIndexQuantizat
             // Requests that aren't handled yet are answered as not implemented, so requesters don't wait forever
             // Only burst requests wait for a fresh reply. The other categories are answered as usual
             if !burst_metrics.holds_burst_requests() {
-                busy |= burst_engine_response(&burst_engine, designer, burst_metrics, changes, unit_areas.as_ref()).await;
+                busy |= burst_engine_response(&burst_engine, designer, burst_metrics, changes, unit_areas.as_ref(), fire_subscriptions).await;
             }
             busy |= agent_response(&agent, designer, unit_areas.as_ref()).await;
             busy |= connectome_response(&connectome, designer).await;

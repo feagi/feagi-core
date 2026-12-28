@@ -15,9 +15,9 @@ use cortical_identifiers::inner::CorticalIdentifierInner;
 use cortical_identifiers::inner::CorticalIdentifierInnerEncoder;
 #[cfg(feature = "alloc")]
 use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::NeurogenesisStorageOrGenerator;
-#[cfg(feature = "alloc")]
+#[cfg(feature = "std")]
 use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::from_storage::NeurogenesisByStorage;
-#[cfg(feature = "alloc")]
+#[cfg(feature = "std")]
 use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMInternalDataTag;
 use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind, NMNeurogenesisTagType};
@@ -814,10 +814,10 @@ impl<FIQ: FeagiIndexQuantization> CorticalTypedEnum<CSTNeurogenesisTag<NMNeuroge
 }
 
 /// Reads if the neuron model learns, as the model says
-#[cfg(feature = "alloc")]
+#[cfg(feature = "std")]
 struct CSTReadIsTrainable;
 
-#[cfg(feature = "alloc")]
+#[cfg(feature = "std")]
 impl<P: NMPayloadTag> CSTRead<CSTNeurogenesisTag<P>> for CSTReadIsTrainable {
     type Out = bool;
 
@@ -828,17 +828,17 @@ impl<P: NMPayloadTag> CSTRead<CSTNeurogenesisTag<P>> for CSTReadIsTrainable {
     }
 }
 
-#[cfg(feature = "alloc")]
+#[cfg(feature = "std")]
 struct NMReadIsTrainable<'a>(&'a mut bool);
 
-#[cfg(feature = "alloc")]
+#[cfg(feature = "std")]
 impl<CST: CorticalSubType, P: NMPayloadTag> CSTNMMapRef<CST, P, NMNothingTag> for NMReadIsTrainable<'_> {
     fn map_ref<NM: CorticalSubTypeNM<CST>>(self, _data: &P::Of<NM>) {
         *self.0 = NM::IS_TRAINABLE;
     }
 }
 
-#[cfg(feature = "alloc")]
+#[cfg(feature = "std")]
 impl<FIQ: FeagiIndexQuantization> CorticalTypedEnum<CSTNeurogenesisTag<NMNeurogenesisGeneratorTag<FIQ>>> {
     /// If the neurons of this hold something learned
     pub(in crate::feagi_genome) fn is_trainable(&self) -> bool {
@@ -861,10 +861,10 @@ impl<FIQ: FeagiIndexQuantization> CorticalTypedEnum<CSTNeurogenesisTag<NMNeuroge
     }
 }
 
-#[cfg(feature = "alloc")]
+#[cfg(feature = "std")]
 struct CSTReadInternalDataBytes;
 
-#[cfg(feature = "alloc")]
+#[cfg(feature = "std")]
 impl<FIQ: FeagiIndexQuantization> CSTRead<CSTNeurogenesisTag<NMNeurogenesisGeneratorTag<FIQ>>> for CSTReadInternalDataBytes {
     type Out = usize;
 
@@ -875,10 +875,10 @@ impl<FIQ: FeagiIndexQuantization> CSTRead<CSTNeurogenesisTag<NMNeurogenesisGener
     }
 }
 
-#[cfg(feature = "alloc")]
+#[cfg(feature = "std")]
 struct NMReadInternalDataBytes<'a>(&'a mut usize);
 
-#[cfg(feature = "alloc")]
+#[cfg(feature = "std")]
 impl<CST: CorticalSubType, FIQ: FeagiIndexQuantization> CSTNMMapRef<CST, NMNeurogenesisGeneratorTag<FIQ>, NMNothingTag>
     for NMReadInternalDataBytes<'_>
 {
@@ -890,10 +890,10 @@ impl<CST: CorticalSubType, FIQ: FeagiIndexQuantization> CSTNMMapRef<CST, NMNeuro
     }
 }
 
-#[cfg(feature = "alloc")]
+#[cfg(feature = "std")]
 struct CSTMapJoinInternalData<'a>(NMEnum<NMInternalDataTag>, &'a mut bool);
 
-#[cfg(feature = "alloc")]
+#[cfg(feature = "std")]
 impl<FIQ: FeagiIndexQuantization>
     CSTMapRef<CSTNeurogenesisTag<NMNeurogenesisGeneratorTag<FIQ>>, CSTNeurogenesisTag<NMNeurogenesisStorageOrGeneratorTag<FIQ>>>
     for CSTMapJoinInternalData<'_>
@@ -906,7 +906,7 @@ impl<FIQ: FeagiIndexQuantization>
     }
 }
 
-#[cfg(feature = "alloc")]
+#[cfg(feature = "std")]
 impl<CST: CorticalSubType, FIQ: FeagiIndexQuantization>
     CSTNMMapRef<CST, NMNeurogenesisGeneratorTag<FIQ>, NMNeurogenesisStorageOrGeneratorTag<FIQ>> for CSTMapJoinInternalData<'_>
 {

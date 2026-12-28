@@ -3,7 +3,7 @@
 //! Converted from the old `burst_engine` endpoints (reference only).
 
 use crate::basis::feagi_basis_proc_common::define_request_message_category;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// Action for the burst engine control message.
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
@@ -68,11 +68,95 @@ impl crate::basis::feagi_message::request::feagi_request_response_payloads::Feag
     const NOT_IMPLEMENTED: Self = Self::NotImplemented;
 }
 
+/// Errors of the calls that read fires and neuron state. Written by hand, as generated errors have no kind of their own
+#[derive(Clone, Debug, PartialEq, thiserror::Error, serde::Serialize, serde::Deserialize)]
+pub enum FireRecordError {
+    #[error("areas must name 1 to 64 cortical areas")]
+    InvalidAreas,
+    #[error("bursts must be from 1 to 2000")]
+    InvalidBursts,
+    #[error("window_size must be from 1 to 2000")]
+    InvalidWindowSize,
+    #[error("fields names a field there is none of. The fields are consecutive_fire_count, consecutive_fire_limit, excitability, homeostat_regulated, homeostatic_leak_current, leak_coefficient, membrane_potential, mp_charge_accumulation, neuron_type, rate_ema, rate_target, refractory_countdown, refractory_period, resting_potential, snooze_period, threshold and threshold_limit")]
+    UnknownField,
+    #[error("No cortical area has one of the IDs")]
+    CorticalAreaNotFound,
+    #[error("No cortical area has this index")]
+    AreaNotFound,
+    #[error("The neural engine did not answer")]
+    EngineUnavailable,
+    #[error("This isn't available yet")]
+    NotImplemented,
+}
+
+impl crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError for FireRecordError {
+    const NOT_IMPLEMENTED: Self = Self::NotImplemented;
+}
+
+pub type ReadFireHistoryFeagiRequestMessageError = FireRecordError;
+pub type DeleteFireHistoryFeagiRequestMessageError = FireRecordError;
+pub type ReadFireLedgerAreaWindowSizeFeagiRequestMessageError = FireRecordError;
+pub type EditFireLedgerAreaWindowSizeFeagiRequestMessageError = FireRecordError;
+
+/// What fired in one area in one burst
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct FireHistoryFrame {
+    pub burst: u32,
+    pub voxels: Vec<[u32; 3]>,
+    /// The numbers of the memories that fired, for a memory area
+    pub memory_neuron_ids: Vec<u32>,
+}
+
+/// The fires of one area, oldest burst first
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct FireHistoryArea {
+    pub cortical_idx: u32,
+    pub name: String,
+    /// How many bursts are recorded for the area
+    pub window: u32,
+    pub frames: Vec<FireHistoryFrame>,
+}
+
 define_request_message_category! {
     category_name: "BurstEngine",
     base_path: "v1/burst_engine",
     category_description: "Control and inspect the burst engine (neural processing loop): status, timing, FCL, fire queue, fire ledger and sampler settings",
     read: {
+        "FireHistory": {
+            path: "fire_history",
+            description: "Get what fired in the past bursts in up to 64 areas, and record them from now on. A reply holds as many bursts as fit in 18 kB",
+            alloc_only: true,
+            payload: {
+                areas: String, "Base64 IDs of the areas, separated by commas, at most 64",
+                bursts: Option<u32>, "How many of the newest bursts are wanted, 1 to 2000 (default 100)",
+                since: Option<u32>, "The first burst wanted. Without it the newest that fit are answered",
+                skip: Option<u64>, "Where the burst `since` goes on, as `next_skip` gave",
+            },
+            response: {
+                current_burst: u32, "Bursts since the genome was loaded",
+                bursts: u32,
+                max_bursts: u32,
+                max_areas: u32,
+                subscription_ttl_s: u32, "A recording nobody reads for this long is dropped on the next fire history request",
+                truncated: bool, "If not all bursts asked for fit in the reply",
+                next_since: Option<u32>, "`since` of the next page",
+                next_skip: Option<u64>, "`skip` of the next page, if a burst was too large for one page",
+                areas: BTreeMap<String, FireHistoryArea>, "By Base64 ID",
+            },
+            error: ReadFireHistoryFeagiRequestMessageError,
+        },
+        "FireLedgerAreaWindowSize": {
+            path: "fire_ledger/area/:area_id<u32>/window_size",
+            path_item_descriptions: {
+                area_id: "Cortical area index (cortical_idx)",
+            },
+            description: "Get how many bursts are recorded for a cortical area",
+            alloc_only: true,
+            response: {
+                window_size: u32, "Bursts recorded, 0 for none",
+            },
+            error: ReadFireLedgerAreaWindowSizeFeagiRequestMessageError,
+        },
         "SimulationTimestep": {
             path: "simulation_timestep",
             description: "Get the current simulation timestep in seconds",
@@ -198,6 +282,23 @@ define_request_message_category! {
         },
     },
     edit: {
+        "FireLedgerAreaWindowSize": {
+            path: "fire_ledger/area/:area_id<u32>/window_size",
+            path_item_descriptions: {
+                area_id: "Cortical area index (cortical_idx)",
+            },
+            description: "Set how many bursts are recorded for a cortical area. The size set can be smaller than asked, if it does not fit",
+            alloc_only: true,
+            payload: {
+                window_size: u32, "Bursts, 1 to 2000",
+            },
+            response: {
+                success: bool,
+                cortical_idx: u32,
+                window_size: u32, "Bursts recorded now",
+            },
+            error: EditFireLedgerAreaWindowSizeFeagiRequestMessageError,
+        },
         "Config": {
             path: "config",
             description: "Update burst engine configuration; returns the updated configuration",
@@ -212,6 +313,21 @@ define_request_message_category! {
                 is_paused: bool, "Whether the engine is paused",
             },
             error: EditConfigFeagiRequestMessageError,
+        },
+    },
+    delete: {
+        "FireHistory": {
+            path: "fire_history",
+            description: "Stop recording what fires in these areas",
+            alloc_only: true,
+            payload: {
+                areas: String, "Base64 IDs of the areas, separated by commas, at most 64",
+            },
+            response: {
+                unsubscribed: u32,
+                areas: Vec<String>,
+            },
+            error: DeleteFireHistoryFeagiRequestMessageError,
         },
     },
 }

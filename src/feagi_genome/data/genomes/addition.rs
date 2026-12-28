@@ -31,6 +31,9 @@ use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
 use crate::feagi_connectome::connectome_basis::modulation::ModulatorKind;
 use crate::feagi_connectome::connectome_basis::neuron_layout::CorticalLayoutContextEnum;
 use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisGeneratorTag;
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMCorticalPropertiesTag;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantEnum;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::NMEnum;
 use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisGeneratorTag;
 use crate::feagi_genome::genome_worker::genome_load::engine_runs;
@@ -88,6 +91,15 @@ pub(in crate::feagi_genome) struct AdditionReport {
     pub notices: Vec<String>,
     /// Names of the areas that are on a port list but were not added
     pub dropped_ports: Vec<String>,
+}
+
+/// False for a neuron model that would panic the neural engine at its first burst
+pub(in crate::feagi_genome) fn engine_can_run(properties: &NMEnum<NMCorticalPropertiesTag>) -> bool {
+    match properties {
+        NMEnum::ExclusivePower(quantized) => matches!(quantized, NMExclusivePowerQuantEnum::Float32(_)),
+        NMEnum::ExclusiveDeath(_) => false,
+        _ => true,
+    }
 }
 
 /// Why a block can't be added. All are found before anything changes

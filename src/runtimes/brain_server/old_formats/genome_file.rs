@@ -1,7 +1,8 @@
-//! The genome file calls: the file itself as the reply of a download, a save without a body, and refusals by name
+//! The file calls: the file itself as the reply of a download, a save without a body, and refusals by name
 
 use super::{as_sent, OldCalls, OldFormats};
 use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_file::{
+    LeftOut,
     CreateUploadBarebonesFeagiRequestMessage, CreateUploadEssentialFeagiRequestMessage, GenomeFileError, GenomeFilePathMatch,
     GenomeFileRequestCategory, GenomeFileRequests, GenomeFileResponses, GenomeLoadError,
 };
@@ -12,6 +13,10 @@ use serde::Serialize;
 const REGION_FILE_NAME: &str = "feagi_region.genome";
 /// The type of a genome file
 const GENOME_CONTENT_TYPE: &str = "application/vnd.feagi.genome";
+const GENOME_PLUS_CONTENT_TYPE: &str = "application/vnd.feagi.genomeplus";
+const CONNECTOME_CONTENT_TYPE: &str = "application/vnd.feagi.connectome";
+/// The header of a downloaded file that names what the brain holds and the file does not
+const LEFT_OUT_HEADER: &str = "FEAGI-Left-Out";
 const GENOME_ID_REFUSED: &str =
     r#"{"error":"GenomeIdNotSupported","message":"This way of saving isn't supported. Nothing was saved"}"#;
 
@@ -54,10 +59,10 @@ impl OldCalls for GenomeFileRequestCategory {
             }
             _ => {
                 return match response {
-                    R::ReadDownload(Ok(reply)) => RestReply::File { content_type: GENOME_CONTENT_TYPE, file_name: None, bytes: reply.bytes },
-                    R::ReadDownloadRegion(Ok(reply)) => {
-                        RestReply::File { content_type: GENOME_CONTENT_TYPE, file_name: Some(REGION_FILE_NAME), bytes: reply.bytes }
-                    }
+                    R::ReadDownload(Ok(reply)) => file(GENOME_CONTENT_TYPE, None, None, reply.bytes),
+                    R::ReadDownloadRegion(Ok(reply)) => file(GENOME_CONTENT_TYPE, Some(REGION_FILE_NAME), None, reply.bytes),
+                    R::ReadDownloadGenomePlus(Ok(reply)) => file(GENOME_PLUS_CONTENT_TYPE, None, left_out_header(reply.left_out), reply.bytes),
+                    R::ReadDownloadConnectome(Ok(reply)) => file(CONNECTOME_CONTENT_TYPE, None, left_out_header(reply.left_out), reply.bytes),
                     other => RestReply::AsMessage(other),
                 }
             }
@@ -67,6 +72,23 @@ impl OldCalls for GenomeFileRequestCategory {
             Err(_) => RestReply::AsMessage(response),
         }
     }
+}
+
+fn file<Response>(
+    content_type: &'static str,
+    file_name: Option<&'static str>,
+    header: Option<(&'static str, String)>,
+    bytes: Vec<u8>,
+) -> RestReply<Response> {
+    RestReply::File { content_type, file_name, header, bytes }
+}
+
+/// None if nothing is left out
+fn left_out_header(left_out: LeftOut) -> Option<(&'static str, String)> {
+    let LeftOut { learned_links, replay_patterns, run_state } = left_out;
+    let flags = [(learned_links, "learned_links"), (replay_patterns, "replay_patterns"), (run_state, "run_state")];
+    let names: Vec<&str> = flags.into_iter().filter_map(|(is_left_out, name)| is_left_out.then_some(name)).collect();
+    (!names.is_empty()).then(|| (LEFT_OUT_HEADER, names.join(", ")))
 }
 
 #[derive(Serialize)]
@@ -134,7 +156,7 @@ impl WriteRefusal<GenomeFileError> for OldFormats {
     fn write(error: &GenomeFileError) -> Refusal {
         use GenomeFileError as E;
         let status = match error {
-            E::EngineGone | E::CannotSave | E::CannotWriteFile => 500,
+            E::EngineGone | E::EngineDamaged | E::CannotSave | E::CannotWriteFile | E::CannotReadBrain => 500,
             E::NoGenome | E::GenomeLoading => 409,
             E::NotImplemented => 501,
             E::RegionIdMissing | E::UnknownRegion | E::FileNameNotAllowed | E::WouldOverwriteAnotherFile | E::NoDataFolder => 400,

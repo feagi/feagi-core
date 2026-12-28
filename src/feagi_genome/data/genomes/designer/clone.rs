@@ -1,5 +1,6 @@
 //! Copying a cortical area of the genome, with its mappings
 
+use super::modulators::LeftOut;
 use super::board::BoardArea;
 use super::mapping_edit::PreparedRules;
 use super::{BoardRuleError, CreateMemoryInputError, GenomeConnectomeEditError, GenomeDesigner, ReplaceMappingError};
@@ -135,17 +136,19 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         let edit_paused = self.edit_will_pause();
         let result = match self.insert_cortical_area(copy_id, copy).await {
             Err(error) => Err(Error::AreaRefused(error)),
-            Ok(()) => match self.connect_copy(mappings, inputs, learned).await {
-                Ok(()) => Ok(()),
-                Err(error) => match self.is_engine_damaged {
-                    true => Err(Error::EngineDamaged),
-                    false => self.take_copy_away(copy_id).await.and(Err(error)),
-                },
-            },
-        };
-        let result = match result {
-            Ok(()) if has_modulators || learned_lists > 0 => self.restore_modulators().await.map_err(Error::Connectome),
-            other => other,
+            Ok(()) => {
+                let mut connected = self.connect_copy(mappings, inputs, learned).await;
+                if connected.is_ok() && (has_modulators || learned_lists > 0) {
+                    connected = self.send_modulators().await.map_err(Error::Connectome);
+                }
+                match connected {
+                    Ok(()) => Ok(()),
+                    Err(error) => match self.is_engine_damaged {
+                        true => Err(Error::EngineDamaged),
+                        false => self.take_copy_away(copy_id).await.and(Err(error)),
+                    },
+                }
+            }
         };
         let resumed = self.resume_after_edit(edit_paused).await;
         result?;
@@ -237,6 +240,20 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
 
     /// Removes a copy that could not be connected. Its memory inputs go first, as that takes their twins too
     async fn take_copy_away(&mut self, copy: CorticalIdentifier) -> Result<(), CloneCorticalAreaError<FIQ>> {
+        let has_modulators = self.has_modulators(LeftOut::Areas(&[copy]));
+        // The connectome removes nothing that still has a list of modulators
+        let mut removed = self.leave_out_modulators(LeftOut::Areas(&[copy])).await.map_err(CloneCorticalAreaError::from);
+        if removed.is_ok() {
+            removed = self.remove_copy(copy).await;
+        }
+        if removed.is_err() && has_modulators {
+            // What stays of the copy gets its lists again, or the engine is damaged
+            let _ = self.restore_modulators().await;
+        }
+        removed
+    }
+
+    async fn remove_copy(&mut self, copy: CorticalIdentifier) -> Result<(), CloneCorticalAreaError<FIQ>> {
         let inputs: Vec<CorticalMappingMemoryInputIdentifier> = self
             .memory_inputs
             .keys()

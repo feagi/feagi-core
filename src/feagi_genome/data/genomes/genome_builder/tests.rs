@@ -421,6 +421,7 @@ fn every_refusal_of_the_engine_about_memory_has_a_builder_error_that_comes_first
         use ConnectomeReshapeError as Error;
         match error {
             Error::UnknownFailure | Error::NeuronModelNotRunnable | Error::InvalidCorticalAreaIndex(_) | Error::ExceedsIndexQuantization | Error::InvalidSynaptogenesis | Error::TooManySynapses => None,
+            Error::ReadOutBundleMissing(_) | Error::ReadOutRangeOutsideBundle(_) => None,
             // Genomes hold no modulators yet
             Error::ModulationListUnknownModulator(_)
             | Error::ModulationUnknownMapping(_)

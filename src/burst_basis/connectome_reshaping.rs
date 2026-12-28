@@ -536,6 +536,7 @@ pub struct ConnectomeReshapeResultantLearnedMappingSettingsReplace;
 
 //endregion
 
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectomeReshapeError<FIQ: FeagiIndexQuantization> {
     #[error("Unknown Failure. Connectome Corruption assumed")]
@@ -634,6 +635,10 @@ pub enum ConnectomeReshapeError<FIQ: FeagiIndexQuantization> {
     LearnedMappingMissing,
     #[error("The learned mapping has a list of modulators, which must be removed first. Nothing was changed")]
     LearnedMappingHasModulatorList,
+    #[error("Axon bundle {0} can't be read out, as it does not exist. Nothing was changed")]
+    ReadOutBundleMissing(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>),
+    #[error("The asked synapse range is outside axon bundle {0}. Nothing was changed")]
+    ReadOutRangeOutsideBundle(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>),
     #[error("The brain would need {needed_bytes} bytes, and the most is {most_bytes}. Nothing was changed")]
     WouldExceedMemory { needed_bytes: u64, most_bytes: u64 },
 }

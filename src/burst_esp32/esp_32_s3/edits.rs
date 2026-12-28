@@ -4,6 +4,11 @@
 use super::connectome::{S3Connectome, S3NeuronModel, S3NeuronModelCollection};
 use super::neuron_block::{NeuronMask, NEURONS_PER_BLOCK};
 use super::neuron_model_dynamics::NeuronS3Dynamics;
+use crate::burst_basis::fire_record::{
+    ConnectomeEditHoldFireRecords, ConnectomeEditQueryFireRecord, ConnectomeEditResultantHoldFireRecords, ConnectomeEditResultantQueryFireRecord,
+    ConnectomeEditResultantSetFireRecording, ConnectomeEditSetFireRecording,
+};
+use crate::burst_basis::neuron_inspection::{ConnectomeEditQueryNeuronState, ConnectomeEditResultantQueryNeuronState};
 #[cfg(all(target_os = "none", not(feature = "allow-reshape-edits")))]
 use crate::burst_basis::connectome_editing::ConnectomeAllocator;
 use crate::burst_basis::connectome_editing::*;
@@ -117,6 +122,53 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditNothi
         Ok(ConnectomeEditResultantNothing)
     }
 }
+
+//region What tools read, which this engine doesn't keep or give yet
+
+const NO_FIRE_RECORD: &str = "This engine can't keep a history of fires yet";
+const NO_NEURON_STATE: &str = "This engine can't give the state of its neurons yet";
+
+impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditSetFireRecording<FIQ>, S3Connectome<FIQ>> for S3ConnectomeAllocator {
+    async fn handle_edit(
+        &mut self,
+        _edit: ConnectomeEditSetFireRecording<FIQ>,
+        _data: &mut S3Connectome<FIQ>,
+    ) -> Result<ConnectomeEditResultantSetFireRecording, ConnectomeEditError<FIQ>> {
+        Err(ConnectomeEditError::GeneralEngineFailure(NO_FIRE_RECORD, false))
+    }
+}
+
+impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditHoldFireRecords, S3Connectome<FIQ>> for S3ConnectomeAllocator {
+    async fn handle_edit(
+        &mut self,
+        _edit: ConnectomeEditHoldFireRecords,
+        _data: &mut S3Connectome<FIQ>,
+    ) -> Result<ConnectomeEditResultantHoldFireRecords, ConnectomeEditError<FIQ>> {
+        Err(ConnectomeEditError::GeneralEngineFailure(NO_FIRE_RECORD, false))
+    }
+}
+
+impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditQueryFireRecord<FIQ>, S3Connectome<FIQ>> for S3ConnectomeAllocator {
+    async fn handle_edit(
+        &mut self,
+        _edit: ConnectomeEditQueryFireRecord<FIQ>,
+        _data: &mut S3Connectome<FIQ>,
+    ) -> Result<ConnectomeEditResultantQueryFireRecord<FIQ>, ConnectomeEditError<FIQ>> {
+        Err(ConnectomeEditError::GeneralEngineFailure(NO_FIRE_RECORD, false))
+    }
+}
+
+impl<FIQ: FeagiIndexQuantization> ConnectomeEditHandler<FIQ, ConnectomeEditQueryNeuronState<FIQ>, S3Connectome<FIQ>> for S3ConnectomeAllocator {
+    async fn handle_edit(
+        &mut self,
+        _edit: ConnectomeEditQueryNeuronState<FIQ>,
+        _data: &mut S3Connectome<FIQ>,
+    ) -> Result<ConnectomeEditResultantQueryNeuronState, ConnectomeEditError<FIQ>> {
+        Err(ConnectomeEditError::GeneralEngineFailure(NO_NEURON_STATE, false))
+    }
+}
+
+//endregion
 
 //region Time, which the engine can't measure yet
 
