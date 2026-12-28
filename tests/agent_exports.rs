@@ -2,11 +2,11 @@
 #![cfg(feature = "zenoh")]
 #![allow(unused_imports)]
 
-use feagi_core::io_units::{CorticalUnitSpawnRequest, Frames, MotorUnit, Placement, SensorUnit, Unit};
-use feagi_core::pns::agent::{AgentEvent, BurstReport, FeagiAgent, FeagiAgentError, LostReason, NotConfirmed, ValueShape};
-use feagi_core::pns::connection::ConnectionError;
-use feagi_core::pns::frames::FrameError;
-use feagi_core::pns::registration::{FeagiAgentIdentifier, RegistrationRefusal};
+use feagi::io_units::{CorticalUnitSpawnRequest, Frames, MotorUnit, Placement, SensorUnit, Unit};
+use feagi::pns::agent::{AgentEvent, BurstReport, FeagiAgent, FeagiAgentError, LostReason, NotConfirmed, ValueShape};
+use feagi::pns::connection::ConnectionError;
+use feagi::pns::frames::FrameError;
+use feagi::pns::registration::{FeagiAgentIdentifier, RegistrationRefusal};
 
 #[test]
 fn a_motor_can_be_asked_for() {

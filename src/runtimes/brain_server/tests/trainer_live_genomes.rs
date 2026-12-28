@@ -1,5 +1,5 @@
 //! Builds the genome files that the Trainer's live test loads, as that test can't name the types to build them.
-//! `cargo test -p feagi-core --features runtime_feagi_design_server,old-formats --lib write_the_trainer_live_genomes -- --ignored` writes them again
+//! `cargo test -p feagi --features runtime_feagi_design_server,old-formats --lib write_the_trainer_live_genomes -- --ignored` writes them again
 
 use std::num::NonZeroU16;
 use std::path::PathBuf;

@@ -74,18 +74,18 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Build the workspace
-        run: cargo build --workspace --locked --features "feagi-core/runtime_feagi_design_server,feagi-core/old-formats"
+        run: cargo build --workspace --locked --features "feagi/runtime_feagi_design_server,feagi/old-formats"
 
       - name: Run all tests
-        run: 'cargo test --workspace --locked --no-fail-fast --features "feagi-core/burst-esp32,feagi-core/embassy,feagi-core/legacy-genomes,feagi-core/zenoh_udp,feagi-core/runtime_feagi_design_server,feagi-core/old-formats" -- --skip brain_server::tests::live_data::'
+        run: 'cargo test --workspace --locked --no-fail-fast --features "feagi/burst-esp32,feagi/embassy,feagi/legacy-genomes,feagi/zenoh_udp,feagi/runtime_feagi_design_server,feagi/old-formats" -- --skip brain_server::tests::live_data::'
 
       # Real brains with time limits, which the other tests of the same program slow down too much
       - name: Run the tests with a running brain
         if: ${{ !cancelled() }}
-        run: 'python -B scripts/require_tests.py cargo test -p feagi-core --lib --features "runtime_feagi_design_server,old-formats" brain_server::tests::live_data:: --locked'
+        run: 'python -B scripts/require_tests.py cargo test -p feagi --lib --features "runtime_feagi_design_server,old-formats" brain_server::tests::live_data:: --locked'
 
       - name: Run the converter's tests
-        run: 'python -B scripts/require_tests.py cargo test --workspace --locked --lib --features "feagi-core/burst-esp32,feagi-core/embassy,feagi-core/legacy-genomes,feagi-core/zenoh_udp,feagi-core/runtime_feagi_design_server,feagi-core/old-formats" migrator_legacy_v7::'
+        run: 'python -B scripts/require_tests.py cargo test --workspace --locked --lib --features "feagi/burst-esp32,feagi/embassy,feagi/legacy-genomes,feagi/zenoh_udp,feagi/runtime_feagi_design_server,feagi/old-formats" migrator_legacy_v7::'
 
       - name: Keep the commit that passed
         shell: bash

@@ -42,7 +42,7 @@ MACRO_CRATES = ("crates/feagi-macro-components/", "crates/feagi-basis/feagi-basi
 # Old crate names a program outside src/ may not name
 INNER = (set(ALLOWED) - {"basis", "runtimes"}) | {"feagi_basis", "feagi_basis_proc_common"}
 # Names the crate root has for itself. `extern crate self as x` adds to them
-ROOT_NAMES = {"feagi_basis", "feagi_core"}
+ROOT_NAMES = {"feagi_basis", "feagi", "feagi_core"}
 KEYWORDS = set("as async await break const continue crate dyn else enum extern false fn for if impl in let loop match "
                "mod move mut pub ref return self Self static struct super trait true type unsafe use where while "
                "abstract become box do final gen macro override priv try typeof unsized virtual yield".split())
@@ -963,7 +963,7 @@ class Walls:
             if head in GPU and part != GPU[head]:
                 self.add(f, p.at, part, head, f"only {GPU[head]} may name the GPU crate {head}")
             if part == "program" and head in INNER and (rooted or head not in local):
-                self.add(f, p.at, part, "::".join(segs).removeprefix("::"), "a program names only feagi_core::")
+                self.add(f, p.at, part, "::".join(segs).removeprefix("::"), "a program names only feagi::")
 
     def pulls(self, f):
         """Files a program takes in by `path` attributes and include macros: (token, kind, text or None, target)"""

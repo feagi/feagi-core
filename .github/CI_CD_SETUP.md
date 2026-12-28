@@ -1,7 +1,7 @@
 # CI/CD Setup for feagi-core
 
 **Date**: December 3, 2025  
-**Project**: feagi-core (single-crate publication)
+**Project**: feagi (single-crate publication)
 
 ## Overview
 
@@ -214,17 +214,17 @@ cargo publish
 
 ```bash
 # Visit
-https://crates.io/crates/feagi-core
+https://crates.io/crates/feagi
 
 # Or install
-cargo install feagi-core --version 2.0.1
+cargo install feagi --version 2.0.1
 ```
 
 ### Check docs.rs
 
 ```bash
 # Visit
-https://docs.rs/feagi-core/2.0.1
+https://docs.rs/feagi/2.0.1
 ```
 
 ### Check GitHub Release
@@ -258,7 +258,7 @@ https://github.com/feagi/feagi-core/releases/tag/v2.0.1
 
 1. **Single Crate Publication**
    - Old: Published 3 separate crates in order
-   - New: Publishes one `feagi-core` crate
+   - New: Publishes one `feagi` crate
 
 2. **Simpler Publishing**
    - Old: Loop through crates array, publish each
@@ -271,7 +271,7 @@ https://github.com/feagi/feagi-core/releases/tag/v2.0.1
 
 4. **Repository URLs**
    - Updated to `github.com/feagi/feagi-core`
-   - Updated crates.io links to `feagi-core`
+   - Updated crates.io links to `feagi`
 
 ### What Stayed the Same
 

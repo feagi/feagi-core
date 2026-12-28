@@ -14,7 +14,7 @@
 
 [package]
 exclude = ["src/**/tests/", "/tests/"]
-name = "feagi-core"
+name = "feagi"
 description = "Build and run adaptive spiking neural networks for embodied systems"
 version.workspace = true
 edition.workspace = true

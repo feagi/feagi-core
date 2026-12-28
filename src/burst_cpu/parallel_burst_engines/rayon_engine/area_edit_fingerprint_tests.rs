@@ -13,7 +13,7 @@ enum Edit {
 fn add_to(fingerprint: &mut u64, value: &impl Debug) {
     // The numbers below were written down under the memory model's former type names, which the text holds
     // `PhantomData` puts its type's path into the text, which now starts with the one crate's name
-    let text = format!("{value:?}").replace("feagi_core::connectome_basis::", "connectome_basis::");
+    let text = format!("{value:?}").replace("feagi::connectome_basis::", "connectome_basis::");
     let mut text = text.replace("FeagiLegacyMemory", "MemoryFireHashing").replace("feagi_legacy_memory", "memory_fire_hashing");
     // They were also written down before a legacy neuron held its leak state. What a homeostat measures is compared apart
     while let Some(start) = text.find(", leak_state: LeakNeuronState {") {

@@ -2,13 +2,13 @@
 #![cfg(feature = "feagi-io-units")]
 #![allow(unused_imports)]
 
-use feagi_core::connectome::neuron_layout::voxel::{NeuronLayoutRestrictionVoxelError, NeuronLayoutVoxel};
-use feagi_core::connectome::neuron_layout::{NeuronLayoutError, NeuronLayoutParameters};
-use feagi_core::connectome::quantization_levels::{FeagiIndexQuantization, FeagiIndexQuantizationLow};
-use feagi_core::io_units::{
+use feagi::connectome::neuron_layout::voxel::{NeuronLayoutRestrictionVoxelError, NeuronLayoutVoxel};
+use feagi::connectome::neuron_layout::{NeuronLayoutError, NeuronLayoutParameters};
+use feagi::connectome::quantization_levels::{FeagiIndexQuantization, FeagiIndexQuantizationLow};
+use feagi::io_units::{
     AreaCoder, AreaCoding, BooleanLayout, CheckedUnit, CoderError, Column, RequestError, SinkFull, UnitArea, UnitAreaError, UnitCoder, Voxel,
 };
-use feagi_core::io_units::{CorticalUnitSpawnRequest, SensorUnit, Unit};
+use feagi::io_units::{CorticalUnitSpawnRequest, SensorUnit, Unit};
 
 #[test]
 fn a_digital_input_has_an_on_off_coder() {

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Publishes the outer crate only. Not ready to run: the release waits until it is settled how the macros reach users.
-# The dependencies by path have no version yet, and the outer package is named `feagi-core` while this list says `feagi`.
+# The dependencies by path have no version yet.
 
 name: Release to crates.io
 
@@ -373,13 +373,13 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Run Clippy (lib and tests only)
-        run: cargo clippy --workspace --lib --tests --features feagi-core/runtime_feagi_design_server,feagi-core/old-formats -- -D warnings
+        run: cargo clippy --workspace --lib --tests --features feagi/runtime_feagi_design_server,feagi/old-formats -- -D warnings
 
       - name: Run tests (lib only)
-        run: 'cargo test --workspace --lib --verbose --features feagi-core/burst-esp32,feagi-core/embassy,feagi-core/legacy-genomes,feagi-core/zenoh_udp,feagi-core/runtime_feagi_design_server,feagi-core/old-formats -- --skip brain_server::tests::live_data::'
+        run: 'cargo test --workspace --lib --verbose --features feagi/burst-esp32,feagi/embassy,feagi/legacy-genomes,feagi/zenoh_udp,feagi/runtime_feagi_design_server,feagi/old-formats -- --skip brain_server::tests::live_data::'
 
       - name: Run tests in release mode (lib only)
-        run: 'cargo test --workspace --lib --release --verbose --features feagi-core/burst-esp32,feagi-core/embassy,feagi-core/legacy-genomes,feagi-core/zenoh_udp,feagi-core/runtime_feagi_design_server,feagi-core/old-formats -- --skip brain_server::tests::live_data::'
+        run: 'cargo test --workspace --lib --release --verbose --features feagi/burst-esp32,feagi/embassy,feagi/legacy-genomes,feagi/zenoh_udp,feagi/runtime_feagi_design_server,feagi/old-formats -- --skip brain_server::tests::live_data::'
 
       - name: Build release
         run: cargo build --release --lib --verbose --features runtime_feagi_design_server,old-formats

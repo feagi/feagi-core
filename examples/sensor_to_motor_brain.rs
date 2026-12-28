@@ -5,15 +5,15 @@
 
 use std::process::ExitCode;
 use core::net::AddrParseError;
-use feagi_core::connectome::quantization_levels::FeagiIndexQuantizationLegacy;
-use feagi_core::feagi_basis::parallelism::feagi_worker::feagi_worker_builder::{FeagiWorkerBuilder, WorkerStartError};
-use feagi_core::feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
-use feagi_core::genome::data::genomes::file::{GenomeFileLoadError, GenomeFileSaveError};
-use feagi_core::genome::data::genomes::storage::GenomeStorageLiteOrFull;
-use feagi_core::interop::transport::rest::server::web_page_access::WebPageAccess;
-use feagi_core::interop::transport::zenoh::zenoh_configuration::{ZenohConfigurationBuilder, ZenohConfigurationError};
-use feagi_core::runtimes::brain_server::designer_brain_server::{DesignerBrainServerLaunchError, DesignerBrainServerWorkerBuilder};
-use feagi_core::runtimes::brain_server::request_network::{AdvertisedAddress, AdvertisedAddresses};
+use feagi::connectome::quantization_levels::FeagiIndexQuantizationLegacy;
+use feagi::feagi_basis::parallelism::feagi_worker::feagi_worker_builder::{FeagiWorkerBuilder, WorkerStartError};
+use feagi::feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
+use feagi::genome::data::genomes::file::{GenomeFileLoadError, GenomeFileSaveError};
+use feagi::genome::data::genomes::storage::GenomeStorageLiteOrFull;
+use feagi::interop::transport::rest::server::web_page_access::WebPageAccess;
+use feagi::interop::transport::zenoh::zenoh_configuration::{ZenohConfigurationBuilder, ZenohConfigurationError};
+use feagi::runtimes::brain_server::designer_brain_server::{DesignerBrainServerLaunchError, DesignerBrainServerWorkerBuilder};
+use feagi::runtimes::brain_server::request_network::{AdvertisedAddress, AdvertisedAddresses};
 
 /// 30 bursts per second. Built in `src/runtimes/brain_server/tests/live_data/genome.rs`
 const GENOME: &[u8] = include_bytes!("sensor_to_motor_brain.genome");

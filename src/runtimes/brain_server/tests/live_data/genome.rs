@@ -1,5 +1,5 @@
 //! A brain of one proximity sensor and one servo, for the live tests. The example `sensor_to_motor_brain` loads it from a file:
-//! `cargo test -p feagi-core --features runtime_feagi_design_server,old-formats --lib write_the_example_genome -- --ignored` writes that file again
+//! `cargo test -p feagi --features runtime_feagi_design_server,old-formats --lib write_the_example_genome -- --ignored` writes that file again
 
 use super::{allowed_burst, free_address, id, network, next_burst, start_brain_with_genome, stop_brain, FeagiAgent, SafeStop, LIMIT};
 use std::time::Instant;

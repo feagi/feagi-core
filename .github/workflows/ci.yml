@@ -55,27 +55,27 @@ jobs:
           # Not covered yet, needs Amir's agreement: feagi-basis-proc-common and feagi-macro-components
           wrong=$(cargo metadata --no-deps --format-version 1 | jq -r '
             ["feagi-basis-proc-common", "feagi-macro-components"] as $waiting
-            | ([.packages[] | select(.name != "feagi-core" and .publish != []) | .name] - $waiting
+            | ([.packages[] | select(.name != "feagi" and .publish != []) | .name] - $waiting
                | map("\(.) lacks publish = false"))
               + ($waiting - [.packages[].name] | map("\(.) is listed as not covered and does not exist"))
             | .[]')
           if [ -n "$wrong" ]; then echo "$wrong"; exit 1; fi
 
       - name: Build the workspace
-        run: cargo build --workspace --locked --features feagi-core/runtime_feagi_design_server,feagi-core/old-formats
+        run: cargo build --workspace --locked --features feagi/runtime_feagi_design_server,feagi/old-formats
 
       # With the features that make every library test compile. The tests with a running brain are skipped here
       - name: Run all tests
-        run: 'cargo test --workspace --locked --no-fail-fast --features feagi-core/burst-esp32,feagi-core/embassy,feagi-core/legacy-genomes,feagi-core/zenoh_udp,feagi-core/runtime_feagi_design_server,feagi-core/old-formats -- --skip brain_server::tests::live_data::'
+        run: 'cargo test --workspace --locked --no-fail-fast --features feagi/burst-esp32,feagi/embassy,feagi/legacy-genomes,feagi/zenoh_udp,feagi/runtime_feagi_design_server,feagi/old-formats -- --skip brain_server::tests::live_data::'
 
       # Real brains with time limits, which the other tests of the same program slow down too much
       - name: Run the tests with a running brain
         if: ${{ !cancelled() }}
-        run: 'python3 -B scripts/require_tests.py cargo test -p feagi-core --lib --features "runtime_feagi_design_server,old-formats" brain_server::tests::live_data:: --locked'
+        run: 'python3 -B scripts/require_tests.py cargo test -p feagi --lib --features "runtime_feagi_design_server,old-formats" brain_server::tests::live_data:: --locked'
 
       # Needs the old crates, to read the circuit's genome
       - name: Compare firing with a recording of the old core
-        run: 'python3 -B scripts/require_tests.py cargo test --workspace --locked --lib --features feagi-core/burst-esp32,feagi-core/embassy,feagi-core/legacy-genomes,feagi-core/zenoh_udp,feagi-core/runtime_feagi_design_server,feagi-core/old-formats feagi_migrator::tests::replay_recordings::'
+        run: 'python3 -B scripts/require_tests.py cargo test --workspace --locked --lib --features feagi/burst-esp32,feagi/embassy,feagi/legacy-genomes,feagi/zenoh_udp,feagi/runtime_feagi_design_server,feagi/old-formats feagi_migrator::tests::replay_recordings::'
 
       # The old formats can be dropped: a brain still uploads without them
       - name: Upload a brain without the old formats
@@ -86,17 +86,17 @@ jobs:
         run: cargo test --locked --no-default-features --features feagi-io-units --test chip_exports
 
       - name: Run the converter's tests
-        run: 'python3 -B scripts/require_tests.py cargo test --workspace --locked --lib --features feagi-core/burst-esp32,feagi-core/embassy,feagi-core/legacy-genomes,feagi-core/zenoh_udp,feagi-core/runtime_feagi_design_server,feagi-core/old-formats migrator_legacy_v7::'
+        run: 'python3 -B scripts/require_tests.py cargo test --workspace --locked --lib --features feagi/burst-esp32,feagi/embassy,feagi/legacy-genomes,feagi/zenoh_udp,feagi/runtime_feagi_design_server,feagi/old-formats migrator_legacy_v7::'
 
       # The Trainer's connection to a live brain needs its feature
       - name: Run the Trainer against a live brain
         run: cargo test -p feagi-trainer --features remote-runtime --locked
 
       - name: Run the tests of the UDP link
-        run: 'python3 -B scripts/require_tests.py cargo test --workspace --locked --lib --features feagi-core/burst-esp32,feagi-core/embassy,feagi-core/legacy-genomes,feagi-core/zenoh_udp,feagi-core/runtime_feagi_design_server,feagi-core/old-formats feagi_interop::'
+        run: 'python3 -B scripts/require_tests.py cargo test --workspace --locked --lib --features feagi/burst-esp32,feagi/embassy,feagi/legacy-genomes,feagi/zenoh_udp,feagi/runtime_feagi_design_server,feagi/old-formats feagi_interop::'
 
       - name: Run the tests of the Embassy channels
-        run: 'python3 -B scripts/require_tests.py cargo test --workspace --locked --lib --features feagi-core/burst-esp32,feagi-core/embassy,feagi-core/legacy-genomes,feagi-core/zenoh_udp,feagi-core/runtime_feagi_design_server,feagi-core/old-formats basis::tests::embassy_channels::'
+        run: 'python3 -B scripts/require_tests.py cargo test --workspace --locked --lib --features feagi/burst-esp32,feagi/embassy,feagi/legacy-genomes,feagi/zenoh_udp,feagi/runtime_feagi_design_server,feagi/old-formats basis::tests::embassy_channels::'
 
   # Measures the wait between bursts on each system and writes the numbers into the run's summary. It never
   # fails on the numbers, as they depend on the machine. The full build and tests of the workspace on Windows
@@ -208,12 +208,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo tree -p feagi-core --no-default-features -e normal --locked > tree.log
+          cargo tree -p feagi --no-default-features -e normal --locked > tree.log
           if grep -E '(^|[^a-z_-])(tracing|defmt)( |$)' tree.log; then
-            echo "feagi-core pulls in a logging crate without a log feature"
+            echo "feagi pulls in a logging crate without a log feature"
             exit 1
           fi
-          echo "No tracing or defmt in feagi-core without a log feature"
+          echo "No tracing or defmt in feagi without a log feature"
 
   lint-report:
     name: Lint report
@@ -237,7 +237,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo clippy --workspace --all-targets --locked --features feagi-core/runtime_feagi_design_server,feagi-core/old-formats 2>&1 | tee clippy.log
+          cargo clippy --workspace --all-targets --locked --features feagi/runtime_feagi_design_server,feagi/old-formats 2>&1 | tee clippy.log
           count=$(grep -E '^warning(\[|:)' clippy.log | grep -vcE 'generated [0-9]+ warning' || true)
           echo "Clippy warnings: $count" | tee -a "$GITHUB_STEP_SUMMARY"
 

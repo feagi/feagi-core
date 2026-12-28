@@ -5,12 +5,12 @@
 use std::process::ExitCode;
 use core::net::AddrParseError;
 use core::time::Duration;
-use feagi_core::interop::transport::zenoh::zenoh_configuration::{ZenohConfigurationBuilder, ZenohConfigurationError};
-use feagi_core::io_units::{CorticalUnitSpawnRequest, MotorUnit, RequestError, SensorUnit, Unit};
-use feagi_core::pns::agent::{AgentEvent, FeagiAgent, FeagiAgentError};
-use feagi_core::pns::motor_gate::SpeedLimit;
-use feagi_core::pns::registration::FeagiAgentIdentifier;
-use feagi_core::pns::safe_stop::SafeStop;
+use feagi::interop::transport::zenoh::zenoh_configuration::{ZenohConfigurationBuilder, ZenohConfigurationError};
+use feagi::io_units::{CorticalUnitSpawnRequest, MotorUnit, RequestError, SensorUnit, Unit};
+use feagi::pns::agent::{AgentEvent, FeagiAgent, FeagiAgentError};
+use feagi::pns::motor_gate::SpeedLimit;
+use feagi::pns::registration::FeagiAgentIdentifier;
+use feagi::pns::safe_stop::SafeStop;
 
 const DEFAULT_BRAIN_ADDRESS: &str = "127.0.0.1:7446";
 const DEFAULT_AGENT_NAME: &str = "simple_agent";

@@ -206,15 +206,15 @@ class Walls(unittest.TestCase):
         self.refused({"examples/a.rs": "use cust::x;"}, "GPU crate")
 
     def test_programs(self):
-        good = ("use feagi_core::connectome::burst_basis;\nuse feagi_core::feagi_basis::x;\n"
+        good = ("use feagi::connectome::burst_basis;\nuse feagi_core::feagi_basis::x;\n"
                 "mod feagi_pns;\nfn f() { burst_basis::y(); feagi_pns::z(); crate::burst_cpu(); std::mem::drop(1) }")
         self.allowed({"tests/a.rs": good, "crates/feagi-trainer/src/lib.rs": good,
                       "crates/feagi-macro-components/src/lib.rs": "use feagi_basis::x;", "target/a.rs": "use burst_cpu::x;"})
         for folder in ("tests", "examples", "benches", "crates/feagi-trainer/src"):
-            self.refused({f"{folder}/a.rs": "use feagi_basis::x;"}, f"{folder}/a.rs:1", "only feagi_core::")
+            self.refused({f"{folder}/a.rs": "use feagi_basis::x;"}, f"{folder}/a.rs:1", "only feagi::")
         for code in ("fn f() { connectome_burst::x() }", "extern crate feagi_genome;",
                      "mod burst_cpu; use ::burst_cpu::x;"):
-            self.refused({"tests/a.rs": code}, "only feagi_core::")
+            self.refused({"tests/a.rs": code}, "only feagi::")
 
     def test_benches(self):
         take = '#[path = "../src/%s/mod.rs"]\nmod %s;\n'
@@ -226,7 +226,7 @@ class Walls(unittest.TestCase):
             self.allowed({"benches/a.rs": include + basis + cpu, "benches/shared.rs": use.split("\n")[1]})
         self.refused({"benches/a.rs": basis + "use crate::burst_cpu::y;"}, "parts it declares")
         self.refused({"benches/a.rs": use, "benches/b.rs": basis + cpu}, "parts it declares", count=3)
-        self.refused({"benches/a.rs": "use feagi_basis::x;"}, "only feagi_core::")
+        self.refused({"benches/a.rs": "use feagi_basis::x;"}, "only feagi::")
         for code in (take % ("basis", "other"), '#[path = "../src/basis/x.rs"]\nmod basis;',
                      '#[path = "../src/lib.rs"]\nmod basis;'):
             self.refused({"benches/a.rs": code}, "takes a part from src/")
@@ -279,7 +279,7 @@ class Walls(unittest.TestCase):
                      "fn f(a: *const ::burst_cpu::X) {}"):
             self.refused(self.part("basis", code), "not burst_cpu")
         self.refused(self.part("feagi_migrator", "impl<T> ::feagi_basis::X for T {}"), "not basis")
-        self.refused({"tests/a.rs": "impl<T> ::feagi_basis::X for T {}"}, "only feagi_core::")
+        self.refused({"tests/a.rs": "impl<T> ::feagi_basis::X for T {}"}, "only feagi::")
 
     def test_nested_cfg(self):
         use = "use crate::basis::x;"
@@ -437,7 +437,7 @@ class Walls(unittest.TestCase):
         self.refused(self.part("burst_cpu", engine), "not burst_esp32")
         plain = "struct S<'a>(&'a ::feagi_basis::X);"
         self.refused(self.part("feagi_migrator", plain), "not basis")
-        self.refused({"tests/a.rs": plain}, "only feagi_core::")
+        self.refused({"tests/a.rs": plain}, "only feagi::")
         for code in ("fn f<'a>(x: &'a ::burst_cpu::X) {}", "fn f(x: &'static dyn ::burst_cpu::X) {}",
                      "impl<'a> ::burst_cpu::X for &'a T {}"):
             self.refused(self.part("basis", code), "not burst_cpu")

@@ -5,17 +5,17 @@
 mod ports;
 
 use ports::free_address;
-use feagi_core::feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
-use feagi_core::feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
-use feagi_core::feagi_basis::target_frequency::TargetFrequency;
-use feagi_core::connectome::quantization_levels::FeagiIndexQuantizationLegacy;
-use feagi_core::runtimes::brain_server::designer_brain_server::{DesignerBrainServerWorker, DesignerBrainServerWorkerBuilder};
-use feagi_core::interop::transport::zenoh::zenoh_reached_at::ZenohReachedAt;
-use feagi_core::runtimes::brain_server::request_network::{AdvertisedAddress, AdvertisedAddresses};
-use feagi_core::genome::data::genomes::genome_builder::GenomeBuilder;
-use feagi_core::genome::data::genomes::storage::GenomeStorageLiteOrFull;
-use feagi_core::interop::transport::rest::server::web_page_access::WebPageAccess;
-use feagi_core::interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
+use feagi::feagi_basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
+use feagi::feagi_basis::parallelism::feagi_worker::worker_internals::worker_spawner_implementation::impl_std::FeagiStdThreadSpawner;
+use feagi::feagi_basis::target_frequency::TargetFrequency;
+use feagi::connectome::quantization_levels::FeagiIndexQuantizationLegacy;
+use feagi::runtimes::brain_server::designer_brain_server::{DesignerBrainServerWorker, DesignerBrainServerWorkerBuilder};
+use feagi::interop::transport::zenoh::zenoh_reached_at::ZenohReachedAt;
+use feagi::runtimes::brain_server::request_network::{AdvertisedAddress, AdvertisedAddresses};
+use feagi::genome::data::genomes::genome_builder::GenomeBuilder;
+use feagi::genome::data::genomes::storage::GenomeStorageLiteOrFull;
+use feagi::interop::transport::rest::server::web_page_access::WebPageAccess;
+use feagi::interop::transport::zenoh::zenoh_configuration::ZenohConfigurationBuilder;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
