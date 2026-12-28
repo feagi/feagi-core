@@ -70,7 +70,7 @@ fn run() -> Result<(), ExampleError> {
     // Without its brain for this long the body stops, and a pause or loss then needs a new permission
     agent.stop_without_brain(Duration::from_millis(500))?;
 
-    // A person allows motion with Enter, and again after every pause or loss of the brain
+    // A person allows motion with Enter after every connect. With the stop timer also again after every pause or loss
     let (allow, allowed) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         for _ in std::io::stdin().lines().map_while(Result::ok) {
@@ -122,18 +122,18 @@ fn run() -> Result<(), ExampleError> {
                     }
                     Err(error) => println!("Sensor value not used: {error}"),
                 }
-                // A real controller reports what its servo says, and writes what `read_servo` gives
-                // A refused reading is left out, and said once: ending here could leave a motor moving
-                if let Err(error) = agent.report_position(SERVO, 0, position) {
-                    if !said_reading_refused {
-                        said_reading_refused = true;
-                        println!("Servo position not used: {error}");
-                    }
-                }
                 if step.is_multiple_of(30) {
                     to_print = Some((report.burst, distance));
                 }
                 step += 1;
+            }
+        }
+        // A real controller reports what its servo says, and writes what `read_servo` gives. On every pass, as no burst
+        // comes in a pause. A refused reading is left out, and said once: ending here could leave a motor moving
+        if let Err(error) = agent.report_position(SERVO, 0, position) {
+            if !said_reading_refused {
+                said_reading_refused = true;
+                println!("Servo position not used: {error}");
             }
         }
         // Every press is taken at once, so that one made while no brain is there never allows motion later
