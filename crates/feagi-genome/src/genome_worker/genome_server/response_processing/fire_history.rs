@@ -123,6 +123,14 @@ struct Part {
     reached: Option<(u32, u64)>,
 }
 
+impl Part {
+    /// Whether all fires of the burst of this age were read. One that is gone counts, as it has none to read
+    fn is_whole(&self, age: u32, is_oldest_first: bool) -> bool {
+        let is_before = |(stopped, _): (u32, u64)| if is_oldest_first { age > stopped } else { age < stopped };
+        age > self.held || self.reached.is_none_or(is_before)
+    }
+}
+
 /// The fires of one area, asked for at one burst
 #[derive(Clone, Copy)]
 struct Reader<'a> {
@@ -154,7 +162,7 @@ impl Reader<'_> {
         })
     }
 
-    /// Everything of `ages`, or more than `enough` fires of it. No reply holds more, so a burst the reading stopped in is never taken whole
+    /// Everything of `ages`, or more than `enough` fires of it, which is more than a reply holds. `reached` then says where it stopped
     async fn read<FIQ: FeagiIndexQuantization>(&self, graph: &mut GenomeDesigner<FIQ>, ages: Range<u32>, enough: usize) -> Option<Part> {
         let mut all = self.part(graph, ages.clone(), 0).await?;
         while let Some((age, from_neuron)) = all.reached.filter(|_| all.fired.len() <= enough) {
@@ -324,14 +332,16 @@ async fn collect<FIQ: FeagiIndexQuantization>(
                     })
                     .collect(),
             };
-            let is_cut = skip > 0 || used + burst.bytes() > budget;
+            // A round's read stops early, and `read_part` below may drop a burst whose fires counted toward that stop
+            let is_whole = parts.iter().all(|part| part.is_whole(age, !newest_first));
+            let is_cut = skip > 0 || !is_whole || used + burst.bytes() > budget;
             if is_cut {
                 if !history.bursts.is_empty() && skip == 0 {
                     history.truncated = true;
                     history.next_since = Some(if newest_first { first } else { number });
                     break;
                 }
-                // One burst alone is too large, or the last page stopped in it
+                // One burst alone is too large or not read to its end, or the last page stopped in it
                 let (part, goes_on) = read_part(graph, areas, (at, age, number), skip, budget).await?;
                 burst = part;
                 skip = 0;

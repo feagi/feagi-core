@@ -80,6 +80,8 @@ pub struct Script {
     /// Its index in the engine
     pub area: usize,
     pub neurons: usize,
+    /// Bursts that run just before the engine next answers for the fires of one burst, so between two queries of one reply
+    pub between_queries: Option<Receiver<usize>>,
 }
 
 impl Script {
@@ -147,6 +149,15 @@ impl BurstEngine<FIQ, ()> for CountingEngine {
         if matches!(edit, ConnectomeEditEnum::EditConnectomeStep(_)) {
             let _ = self.parameters.steps.send(());
             self.steps_run += 1;
+        }
+        if matches!(&edit, ConnectomeEditEnum::QueryFireRecord(query) if query.ages.len() == 1) {
+            let between = self.parameters.script.as_ref().and_then(|script| script.between_queries.as_ref());
+            if let Some(bursts) = between.and_then(|bursts| bursts.try_recv().ok()) {
+                self.bursts_left = bursts;
+                while self.bursts_left > 0 {
+                    self.run_burst(false).await;
+                }
+            }
         }
         self.inner.run_connectome_edit(edit).await
     }
