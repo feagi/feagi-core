@@ -29,12 +29,14 @@ macro_rules! create_step_and_result_enums {
     } => {
 
         /// Commands relevant to a specific burst engine as a passable enum
+        #[non_exhaustive]
         pub enum ConnectomeEditEnum<FIQ: FeagiIndexQuantization> {
             $($StepSpecificName($Step),)+
             #[cfg(feature = "allow-reshape-edits")]
             EditConnectomeStep(ConnectomeReshapeStepEnum<FIQ>),
         }
 
+        #[non_exhaustive]
         pub enum ConnectomeEditResultantEnum<FIQ: FeagiIndexQuantization> {
             $($StepSpecificName($Resultant),)+
             #[cfg(feature = "allow-reshape-edits")]
