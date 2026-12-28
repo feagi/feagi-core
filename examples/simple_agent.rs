@@ -95,7 +95,7 @@ fn run() -> Result<(), ExampleError> {
             AgentEvent::Nothing => {}
             AgentEvent::Connected => {
                 said_not_connected = false;
-                println!("Connected. Press Enter to let the brain move the servo");
+                println!("Connected. Press Enter to let the brain move the servo.");
             }
             // Said at every attempt, so it is printed for the first one only
             AgentEvent::NotConnected(error) => {
@@ -109,7 +109,7 @@ fn run() -> Result<(), ExampleError> {
             // safe state here
             AgentEvent::Lost(_) => {
                 just_lost = true;
-                println!("The brain can't be heard any more.");
+                println!("The connection to the brain is lost. Check that the brain is still running.");
             }
             // Once per burst, so this is the pace of the brain
             AgentEvent::Burst(report) => {
@@ -140,7 +140,7 @@ fn run() -> Result<(), ExampleError> {
         }
         // Every press is taken at once, so that one made while no brain is there never allows motion later
         if allowed.try_iter().count() > 0 && !agent.allow_motion() {
-            println!("The brain isn't ready yet. Press Enter again in a moment.");
+            println!("The brain isn't ready yet or runs too slowly. Press Enter to try again.");
         }
         // Also when the stop timer runs out before any event says why
         let may_move = agent.may_move();

@@ -133,7 +133,7 @@ impl core::fmt::Display for StoredDataPlace {
 #[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum GenomeFileSaveError {
-    #[error("This brain can hold learned data, so it can't be saved as a genome. Save it as a Genome+ or a connectome")]
+    #[error("This version of FEAGI can't save what a brain has learned. To save it without that, export it with `export_as_storage_genome_lite`.")]
     FullGenomeNotSupported,
     #[error("Brain region {0} cannot be reached from the root region, so it cannot be put in order, parents first")]
     UnreachableBrainRegion(BrainRegionID),
