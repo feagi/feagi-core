@@ -116,9 +116,9 @@ pub enum GenomeLoadError {
     GenomeLoading,
     #[error("Another circuit is already waiting to be added. Add it or cancel it first. The brain is unchanged")]
     AmalgamationAlreadyPending,
-    #[error("A Genome+ file holds a whole brain, so it can't be added as a circuit. Load it as a brain, or choose a genome file. The brain is unchanged")]
+    #[error("This file holds a whole brain, so it can't be added as a circuit. Load it as a brain, or choose a file that holds a circuit. The running brain is unchanged")]
     IsAGenomePlus,
-    #[error("A connectome file holds a whole brain, so it can't be added as a circuit. Load it as a brain, or choose a genome file. The brain is unchanged")]
+    #[error("This file holds a whole brain, so it can't be added as a circuit. Load it as a brain, or choose a file that holds a circuit. The running brain is unchanged")]
     IsAConnectome,
     #[error("The file has no cortical areas. Choose another file. The brain is unchanged")]
     GenomeWithoutCorticalAreas,

@@ -1032,8 +1032,8 @@ fn send_file(address: SocketAddr, path: &str, file: &[u8]) -> (u16, Value) {
 fn a_file_with_what_was_learned_loads_and_is_refused_as_a_block() {
     let brain = Brain::start(essentials(), None);
     let design = brain.download();
-    let forms = [("genome_plus", "IsAGenomePlus", "A Genome+ file", false), ("connectome", "IsAConnectome", "A connectome file", true)];
-    for (name, refusal, named, run_state) in forms {
+    let forms = [("genome_plus", "IsAGenomePlus", false), ("connectome", "IsAConnectome", true)];
+    for (name, refusal, run_state) in forms {
         let (status, _, file) = raw(brain.address, "GET", &format!("/v1/genome/download_{name}"), &[]);
         assert_eq!(status, 200, "{name}");
         let (status, reply) = send_file(brain.address, "/v1/genome/upload", &file);
@@ -1043,7 +1043,7 @@ fn a_file_with_what_was_learned_loads_and_is_refused_as_a_block() {
         assert_eq!(reply.get("left_out"), missing.as_ref(), "{name}");
         assert_eq!(brain.download(), design, "{name}: the design changed on the way");
 
-        let message = format!("{named} holds a whole brain, so it can't be added as a circuit. Load it as a brain, or choose a genome file. The brain is unchanged");
+        let message = "This file holds a whole brain, so it can't be added as a circuit. Load it as a brain, or choose a file that holds a circuit. The running brain is unchanged";
         let (status, reply) = send_file(brain.address, "/v1/genome/amalgamation_by_payload", &file);
         assert_eq!((status, reply), (400, json!({ "error": refusal, "message": message })), "{name}");
 
