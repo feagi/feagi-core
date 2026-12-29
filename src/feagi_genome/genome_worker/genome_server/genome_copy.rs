@@ -88,10 +88,10 @@ async fn copy_of_brain<FIQ: FeagiIndexQuantization>(
         GenomeFileKind::GenomePlus => false,
         GenomeFileKind::Connectome => true,
     };
-    let read = match designer.to_storage_full(connectome).await {
-        Ok(brain) => designer.left_out(connectome).await.map(|left_out| (GenomeStorageLiteOrFull::Full(brain), left_out)),
-        Err(error) => Err(error),
-    };
+    let read = designer.to_storage_full(connectome).await.map(|brain| {
+        let replay_patterns = brain.learned().is_some_and(|learned| learned.replay_patterns_left_out);
+        (GenomeStorageLiteOrFull::Full(brain), LeftOut { learned_links: false, replay_patterns, run_state: connectome })
+    });
     read.map_err(|error| why_not_read(&error, designer.is_engine_damaged()))
 }
 

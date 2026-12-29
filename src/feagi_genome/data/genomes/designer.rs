@@ -1,4 +1,5 @@
 use crate::feagi_genome::basis::cortical_area::cortical_identifiers::inner::random_byte_generator::CorticalIDInnerRNGSTD;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::stored_links::StoredLearnedSources;
 use crate::feagi_genome::basis::cortical_area::cortical_identifiers::{CorticalIdentifier, CorticalIdentifierParseError};
 use crate::feagi_genome::basis::cortical_area::{CorticalAllowedRegions, CorticalTypedSpawningRequest, CorticalTypedStorageOrGenerator};
 use crate::feagi_genome::data::containers::{GenomeObjectMetadata, GenomeObjectPositioning};
@@ -25,7 +26,7 @@ use crate::feagi_connectome::connectome_burst::burst_basis::connectome_editing::
     LEARNED_SYNAPSES_REPLY_CAPACITY,
 };
 use crate::feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
-    ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepLearnedMappingAdd, ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepMemoryReplayAdd,
+    ConnectomeReshapeResultantCorticalAreaAdd, ConnectomeReshapeStepCorticalAreaAdd, ConnectomeReshapeStepLearnedLinksAdd, ConnectomeReshapeStepLearnedMappingAdd, ConnectomeReshapeStepMemoryInputAdd, ConnectomeReshapeStepMemoryReplayAdd,
     ConnectomeReshapeStepMemoryTemporalDepthSet, ConnectomeReshapeStepResultantEnum, ConnectomeReshapeStepVoxelToVoxelMappingEntriesAdd,
     ConnectomeReshapeStepVoxelToVoxelMappingEntryAdd,
 };
@@ -83,6 +84,7 @@ mod board;
 mod clone;
 mod delete;
 mod export;
+pub(super) use export::memory_births;
 pub(in crate::feagi_genome) use export::ReadOutError;
 mod insert_parts;
 mod fire_record;
@@ -229,6 +231,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             modulators,
             unit_owners,
             owner_scope,
+            learned,
         } = storage;
 
         let mut designer = Self {
@@ -274,6 +277,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             modulators,
         };
         designer.insert_parts(parts).await?;
+        // After the memory areas hold their memories, which the links name
+        if let Some(learned) = learned {
+            for (mapping, sources) in learned.links {
+                designer.insert_learned_links(mapping, sources).await.map_err(LoadGenomeError::LearnedMapping)?;
+            }
+        }
 
         // Every edit above pauses the connectome. Whoever loads resumes it
         designer.refresh_ports();
@@ -844,6 +853,23 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         Ok(())
     }
 
+    /// Puts saved links into a learned mapping of the genome, which is in the connectome. Links of a memory that isn't there are
+    /// left out. Pauses the connectome
+    async fn insert_learned_links(
+        &mut self,
+        this_id: CorticalMappingLearnedMappingIdentifier,
+        sources: StoredLearnedSources<FIQ::NeuronIndexCountQuant>,
+    ) -> Result<(), GenomeConnectomeEditError<FIQ>> {
+        let index_of = |id: &CorticalIdentifier, error| self.cortical_areas.get(id).expect(error).1.cortical_area_index;
+        let source_index = index_of(&this_id.source, "Tried to insert learned links with an invalid source area");
+        let destination_index = index_of(&this_id.destination, "Tried to insert learned links with an invalid destination area");
+        let add = ConnectomeReshapeStepLearnedLinksAdd { source_index, destination_index, sources };
+        match self.request_edit(add.into()).await? {
+            ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::LearnedLinksAdd(_)) => Ok(()),
+            _ => Err(FeagiRequestResponseError::UnexpectedResponse.into()),
+        }
+    }
+
     /// Asks the connectome, without pausing it, about the learned mapping from one area to another: how many links it holds, its limit,
     /// how many it refused, and if it was ever full. `None` if the connectome has no such mapping
     pub(in crate::feagi_genome) async fn query_learned_mapping(
@@ -1118,7 +1144,9 @@ fn only_reads<FIQ: FeagiIndexQuantization>(request: &NeuralProcessingUnitRequest
         edit,
         ConnectomeEditEnum::QueryLearnedMapping(_)
             | ConnectomeEditEnum::QueryMemoryArea(_)
-            | ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::CorticalAreaReadOut(_) | ConnectomeReshapeStepEnum::AxonBundleReadOut(_))
+            | ConnectomeEditEnum::EditConnectomeStep(ConnectomeReshapeStepEnum::CorticalAreaReadOut(_)
+                | ConnectomeReshapeStepEnum::AxonBundleReadOut(_)
+                | ConnectomeReshapeStepEnum::LearnedLinksReadOut(_))
     )
 }
 

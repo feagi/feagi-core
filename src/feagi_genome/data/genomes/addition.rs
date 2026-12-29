@@ -182,6 +182,7 @@ pub(in crate::feagi_genome) fn prepare_addition<FIQ: FeagiIndexQuantization>(
         modulators,
         unit_owners: _,
         owner_scope: _,
+        learned: _,
     } = block;
     let block_root = *root_brain_region.get_root_id();
 

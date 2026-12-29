@@ -5,12 +5,13 @@
 
 use crate::burst_basis::connectome_editing::{AxonBundleRemovalRefusal, ConnectomeEditEnum, ConnectomeEditResultantEnum, EngineConnectomeData};
 use crate::connectome_basis::modulation::{ModulatorIndex, ModulatorListIndex, ModulatorSettings};
+use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::stored_links::StoredLearnedSources;
 use crate::connectome_basis::neuron_models::model_basis::payload_tag::{NMCorticalPropertiesTag, NMInternalDataTag, NMNeurogenesisStorageOrGeneratorTag};
 use crate::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
 use crate::connectome_basis::neuron_models::neuron_models::NMEnum;
 use crate::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use crate::connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, AxonBundleLocalSynapseIndex, EngineAxonBundleIndex, SynapseCount};
-use crate::basis::neurons::CorticalAreaNeuronCount;
+use crate::basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronLocalIndex};
 use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::voxel_plastic::{
     SMV2VPlasticPropertiesError, SMV2VPlasticQuantEnum,
 };
@@ -134,13 +135,16 @@ create_step_and_result_enums! {
     MemoriesForget: ConnectomeReshapeStepMemoriesForget<FIQ> => ConnectomeReshapeResultantMemoriesForget,
     CorticalAreaReadOut: ConnectomeReshapeStepCorticalAreaReadOut<FIQ> => ConnectomeReshapeResultantCorticalAreaReadOut,
     AxonBundleReadOut: ConnectomeReshapeStepAxonBundleReadOut<FIQ> => ConnectomeReshapeResultantAxonBundleReadOut,
+    LearnedLinksReadOut: ConnectomeReshapeStepLearnedLinksReadOut<FIQ> => ConnectomeReshapeResultantLearnedLinksReadOut<FIQ>,
+    LearnedLinksAdd: ConnectomeReshapeStepLearnedLinksAdd<FIQ> => ConnectomeReshapeResultantLearnedLinksAdd,
 }
 
 impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepEnum<FIQ> {
     /// Only steps that change nothing may return false. Lists every step, so a new one has to decide
     pub fn pauses_bursting(&self) -> bool {
         match self {
-            Self::CheckRoom(_) | Self::CorticalAreaReadOut(_) | Self::AxonBundleReadOut(_) => false,
+            Self::CheckRoom(_) | Self::CorticalAreaReadOut(_) | Self::AxonBundleReadOut(_) | Self::LearnedLinksReadOut(_) => false,
+            Self::LearnedLinksAdd(_) => true,
             Self::CorticalAreaAdd(_) | Self::VoxelToVoxelMappingEntryAdd(_) | Self::VoxelToVoxelMappingEntriesAdd(_) | Self::Clear(_) => true,
             Self::MemoryInputAdd(_) | Self::MemoryReplayAdd(_) | Self::MemoryInputRemove(_) | Self::MemoryTemporalDepthSet(_) => true,
             Self::ModulationReplace(_) | Self::CorticalAreaRemove(_) | Self::CorticalAreaResize(_) | Self::AxonBundleRemove(_) => true,
@@ -297,6 +301,58 @@ pub struct AxonBundleSynapseRange<FIQ: FeagiIndexQuantization> {
 pub struct ConnectomeReshapeResultantAxonBundleReadOut {
     /// One per range of the step, in its order: exactly its synapses, and what their bundle holds
     pub ranges: Vec<SMV2VData<SMV2VInternalDataTag>>,
+}
+
+//endregion
+
+//region Learned Links
+
+/// Copies the links of ranges of memories of learned mappings, between two bursts. The asker chooses the ranges, as the next burst
+/// waits for the copy. Changes nothing
+pub struct ConnectomeReshapeStepLearnedLinksReadOut<FIQ: FeagiIndexQuantization> {
+    pub ranges: Vec<LearnedLinkRange<FIQ>>,
+}
+
+/// Source slots of one learned mapping. The part past its last slot holds nothing
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LearnedLinkRange<FIQ: FeagiIndexQuantization> {
+    pub source_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    pub destination_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    pub first: CorticalAreaNeuronLocalIndex<FIQ::NeuronIndexCountQuant>,
+    pub count: CorticalAreaNeuronCount<FIQ::NeuronIndexCountQuant>,
+    /// The read stops after the source slot at which its links reach this many
+    pub most_links: SynapseCount<FIQ::SynapseIndexCountQuant>,
+}
+
+#[derive(Debug)]
+pub struct ConnectomeReshapeResultantLearnedLinksReadOut<FIQ: FeagiIndexQuantization> {
+    /// One per range of the step, in its order
+    pub ranges: Vec<LearnedLinksRead<FIQ>>,
+}
+
+/// What one range holds
+#[derive(Debug)]
+pub struct LearnedLinksRead<FIQ: FeagiIndexQuantization> {
+    /// How many source slots the mapping has, so the asker knows where the ranges end
+    pub source_slots: CorticalAreaNeuronCount<FIQ::NeuronIndexCountQuant>,
+    /// How many slots of the range were read, from its first. Also those without links, and those past the last slot
+    pub covered: CorticalAreaNeuronCount<FIQ::NeuronIndexCountQuant>,
+    /// Those of the covered slots that have links, by slot
+    pub sources: StoredLearnedSources<FIQ::NeuronIndexCountQuant>,
+}
+
+/// Puts saved links into a learned mapping, after its memory areas hold their memories. Links of a memory that isn't there with
+/// the same birth number are left out. An error changes nothing
+pub struct ConnectomeReshapeStepLearnedLinksAdd<FIQ: FeagiIndexQuantization> {
+    pub source_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    pub destination_index: EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>,
+    pub sources: StoredLearnedSources<FIQ::NeuronIndexCountQuant>,
+}
+
+#[derive(Debug)]
+pub struct ConnectomeReshapeResultantLearnedLinksAdd {
+    /// Links left out, as a memory they name is not there
+    pub links_dropped: u32,
 }
 
 //endregion
@@ -651,6 +707,12 @@ pub enum ConnectomeReshapeError<FIQ: FeagiIndexQuantization> {
     LearnedMappingMissing,
     #[error("The learned mapping has a list of modulators, which must be removed first. Nothing was changed")]
     LearnedMappingHasModulatorList,
+    #[error("A learned connection names a neuron that cortical area {0} does not have. Nothing was changed")]
+    LearnedLinkOutsideArea(EngineCorticalIndex<FIQ::CorticalAreaIndexCountQuant>),
+    #[error("There are more learned connections than the learned mapping can hold. Nothing was changed")]
+    LearnedLinksOverLimit,
+    #[error("A learned connection is listed twice. Nothing was changed")]
+    LearnedLinkNamedTwice,
     #[error("Axon bundle {0} can't be read out, as it does not exist. Nothing was changed")]
     ReadOutBundleMissing(EngineAxonBundleIndex<FIQ::AxonBundleIndexCountQuant>),
     #[error("The asked synapse range is outside axon bundle {0}. Nothing was changed")]

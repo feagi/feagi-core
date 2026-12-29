@@ -480,7 +480,8 @@ impl<FIQ: FeagiIndexQuantization> S3ConnectomeFiller<FIQ> {
             ConnectomeReshapeStepEnum::ModulationReplace(_) => Err(S3FillingError::UnsupportedModulators),
             ConnectomeReshapeStepEnum::LearnedMappingAdd(_)
             | ConnectomeReshapeStepEnum::LearnedMappingRemove(_)
-            | ConnectomeReshapeStepEnum::LearnedMappingSettingsReplace(_) => Err(S3FillingError::UnsupportedLearnedMapping),
+            | ConnectomeReshapeStepEnum::LearnedMappingSettingsReplace(_)
+            | ConnectomeReshapeStepEnum::LearnedLinksAdd(_) => Err(S3FillingError::UnsupportedLearnedMapping),
             // Only asks, and what fits is known once the brain is finished
             ConnectomeReshapeStepEnum::CheckRoom(_) => Ok(()),
             ConnectomeReshapeStepEnum::Clear(_)
@@ -490,7 +491,8 @@ impl<FIQ: FeagiIndexQuantization> S3ConnectomeFiller<FIQ> {
             | ConnectomeReshapeStepEnum::AxonBundlePlasticityReplace(_)
             // Nothing here holds a brain that could be read out
             | ConnectomeReshapeStepEnum::CorticalAreaReadOut(_)
-            | ConnectomeReshapeStepEnum::AxonBundleReadOut(_) => Err(S3FillingError::UnsupportedEdit),
+            | ConnectomeReshapeStepEnum::AxonBundleReadOut(_)
+            | ConnectomeReshapeStepEnum::LearnedLinksReadOut(_) => Err(S3FillingError::UnsupportedEdit),
         }
     }
 }

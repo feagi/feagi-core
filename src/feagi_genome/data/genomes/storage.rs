@@ -4,6 +4,8 @@ use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIde
 use crate::feagi_genome::data::containers::brain_region::{BrainRegionContainer, BrainRegionContainerUniversalMut, BrainRegionHierarchyContextInner, BrainRegionHierarchyContextRoot};
 use crate::feagi_genome::data::containers::cortical_area::CorticalAreaContainer;
 use crate::basis::target_frequency::TargetFrequency;
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::stored_links::StoredLearnedSources;
 use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantization;
 use sealed::{GenesisDensityGeneratorOnly, GenesisDensityStorageOrGenerator};
 use std::collections::{HashMap, HashSet};
@@ -62,9 +64,25 @@ pub struct GenomeStorage<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDe
     pub(super) unit_owners: OwnerRecords,
     /// Where the owners were made
     pub(super) owner_scope: Option<String>,
+    /// None for a genome, and for a saved brain of a file that doesn't say it (schema 11 and 12)
+    pub(super) learned: Option<StoredLearned<FIQ::NeuronIndexCountQuant>>,
+}
+
+/// What a saved brain holds of what was learned, besides its areas and connections
+#[derive(Clone)]
+pub(in crate::feagi_genome) struct StoredLearned<N: QuantizedUnsignedIntegerTrait> {
+    /// The links of each learned mapping that has some, in the order of the learned mappings
+    pub links: Vec<(CorticalMappingLearnedMappingIdentifier, StoredLearnedSources<N>)>,
+    /// The brain had data to play memories back, which is not held
+    pub replay_patterns_left_out: bool,
 }
 
 impl<FIQ: FeagiIndexQuantization, Density: sealed::GenesisDensity> GenomeStorage<FIQ, Density> {
+    /// What this says it holds of what was learned
+    pub(in crate::feagi_genome) fn learned(&self) -> Option<&StoredLearned<FIQ::NeuronIndexCountQuant>> {
+        self.learned.as_ref()
+    }
+
     /// Names the genome, which is the name of its root region
     pub(in crate::feagi_genome) fn set_title(&mut self, title: String) {
         self.root_brain_region.get_metadata_mut().name = title;

@@ -28,6 +28,8 @@ mod gaze;
 mod genome;
 #[path = "live_data/learned_files.rs"]
 mod learned_files;
+#[path = "live_data/learned_recall.rs"]
+mod learned_recall;
 #[path = "live_data/lost_motor_values.rs"]
 mod lost_motor_values;
 #[path = "live_data/manual_stimulation.rs"]
@@ -48,6 +50,8 @@ mod old_motor_values;
 mod ordered;
 #[path = "live_data/pictures.rs"]
 mod pictures;
+#[path = "live_data/released_files.rs"]
+mod released_files;
 #[path = "live_data/sliders.rs"]
 mod sliders;
 #[path = "live_data/slow_genome_manager.rs"]

@@ -702,7 +702,7 @@ fn the_stored_file_still_loads_with_the_same_values() {
         panic!("The stored file no longer loads ({error}). Released files stay readable: give a changed layout a new schema number, keep the reader of this one and never make this file again")
     });
     support::assert_same_genome(&made_up_genome(), &loaded);
-    assert_eq!(as_schema_12(STORED_FILE), loaded.to_file_bytes().unwrap(), "The stored file loads, but saving it gives other bytes: the layout changed, which needs a new schema number");
+    assert_eq!(as_schema_13(STORED_FILE), loaded.to_file_bytes().unwrap(), "The stored file loads, but saving it gives other bytes: the layout changed, which needs a new schema number");
 }
 
 /// A file of an older layout is refused for its schema number, and also when its number says it is of this one
@@ -785,7 +785,7 @@ fn damaged_headers_are_errors() {
     changed[MARKER_LENGTH] += 1;
     assert!(matches!(
         load(&changed),
-        Err(GenomeFileLoadError::UnsupportedSchema { found: 13, expected: 12 })
+        Err(GenomeFileLoadError::UnsupportedSchema { found: 14, expected: 13 })
     ));
     let mut changed = file.clone();
     changed[INDEX_SIZE_OFFSET] = FeagiIndexQuantizationStandard::LEVEL as u8;
@@ -1273,11 +1273,11 @@ fn the_stored_file_holds_the_learned_mappings_in_the_order_of_their_ids() {
     let saved = postcard::from_bytes::<GenomeStorageSaved<Fiq>>(&file[GENOME_FILE_HEADER_LENGTH..]).unwrap();
     let keys: Vec<Vec<u8>> = saved.learned_mappings.iter().map(|learned| postcard::to_allocvec(&(learned.source, learned.destination)).unwrap()).collect();
     assert!(keys.windows(2).all(|two| two[0] < two[1]), "not sorted by their IDs");
-    // The list is followed only by the modulators and the owners, so a list that is cut off is an error and never a genome with
+    // The list is followed only by the modulators, the owners and what was learned, so a list that is cut off is an error and never a genome with
     // fewer mappings
     let mut shorter = saved;
     shorter.learned_mappings.pop();
-    assert!(load(&resealed(&file, &[postcard::to_allocvec(&shorter).unwrap(), vec![0, 0]].concat())).is_ok());
+    assert!(load(&resealed(&file, &[postcard::to_allocvec(&shorter).unwrap(), vec![0; 5]].concat())).is_ok());
     let without_the_list = postcard::to_allocvec(&shorter).unwrap();
     assert!(matches!(load(&resealed(&file, &without_the_list[..without_the_list.len() - 1])), Err(GenomeFileLoadError::Decode(_))));
 }
@@ -1290,8 +1290,8 @@ fn the_order_the_learned_mappings_were_added_in_does_not_change_the_file() {
     let mut saved = postcard::from_bytes::<GenomeStorageSaved<Fiq>>(&file[GENOME_FILE_HEADER_LENGTH..]).unwrap();
     saved.learned_mappings.reverse();
     // A list in another order is no error, and saving what loads gives the sorted list again
-    // Without owners or a scope behind it
-    let reordered = load(&resealed(&file, &[postcard::to_allocvec(&saved).unwrap(), vec![0, 0]].concat())).unwrap();
+    // Without owners, a scope or learned data behind it
+    let reordered = load(&resealed(&file, &[postcard::to_allocvec(&saved).unwrap(), vec![0; 5]].concat())).unwrap();
     assert!(reordered.to_file_bytes().unwrap() == first);
 }
 
@@ -1743,11 +1743,32 @@ fn a_memory_area_takes_only_whole_periods_of_0_or_more_from_a_file() {
 
 const OWNED_UNIT: Unit = Unit::Motor(MotorUnit::RotaryMotor);
 
-/// The file as this core saves what a schema 11 file holds: no scope and no owners behind it
+/// What a schema 11 file holds, as schema 12 saved it: no scope and no owners behind it
 fn as_schema_12(schema_11: &[u8]) -> Vec<u8> {
     let mut bytes = resealed(schema_11, &[&schema_11[GENOME_FILE_HEADER_LENGTH..], &[0, 0]].concat());
     bytes[MARKER_LENGTH..MARKER_LENGTH + SCHEMA_LENGTH].copy_from_slice(&12u16.to_le_bytes());
     bytes
+}
+
+/// The same as this core saves it: and nothing left out, no links and no replay patterns
+fn as_schema_13(schema_11: &[u8]) -> Vec<u8> {
+    let schema_12 = as_schema_12(schema_11);
+    let mut bytes = resealed(&schema_12, &[&schema_12[GENOME_FILE_HEADER_LENGTH..], &[0, 0, 0]].concat());
+    bytes[MARKER_LENGTH..MARKER_LENGTH + SCHEMA_LENGTH].copy_from_slice(&GENOME_FILE_SCHEMA.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn genome_files_of_schema_12_load_and_a_genome_that_holds_learned_data_is_damaged() {
+    support::assert_same_genome(&made_up_genome(), &load(&as_schema_12(STORED_FILE)).unwrap());
+    let current = as_schema_13(STORED_FILE);
+    let content = &current[GENOME_FILE_HEADER_LENGTH..];
+    // Data to play memories back left out, and a replay pattern that no version writes yet
+    for (tail, held) in [([1, 0, 0], true), ([0, 0, 1], false)] {
+        let changed = resealed(&current, &[&content[..content.len() - 3], &tail].concat());
+        let refused = load(&changed).err().expect("loaded");
+        assert_eq!(matches!(refused, GenomeFileLoadError::LearnedDataInGenome), held, "{refused}");
+    }
 }
 
 fn owner_uuid(number: u8) -> AgentUuidBytes {
@@ -1832,7 +1853,7 @@ fn owners_and_their_scope_survive_save_and_load() {
     let (genome, _) = owned_genome();
     let (owners, scope, expected) = (genome.unit_owners.clone(), genome.owner_scope.clone(), connections(&genome));
     let file = bytes_of(genome);
-    assert_eq!(file[MARKER_LENGTH], 12);
+    assert_eq!(file[MARKER_LENGTH], 13);
     let loaded = lite(&file);
     assert_eq!(loaded.unit_owners, owners);
     assert_eq!(loaded.owner_scope, scope);

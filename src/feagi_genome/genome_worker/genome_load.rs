@@ -135,14 +135,17 @@ pub(in crate::feagi_genome) fn check<FIQ: FeagiIndexQuantization>(
     Ok(Checked { genome, cortical_areas: count(cortical_areas)?, brain_regions: count(brain_regions)?, left_out })
 }
 
-/// What a learned file of this brain does not hold. A file holds neither learned links nor replay patterns
+/// What a learned file of this brain does not hold. A file of schema 13 says it; an older one may lack learned links and replay patterns
 fn left_out_of<FIQ: FeagiIndexQuantization>(genome: &GenomeStorageLiteOrFull<FIQ>, connectome: bool) -> LeftOut {
     match genome {
         GenomeStorageLiteOrFull::Lite(_) => LeftOut::default(),
-        GenomeStorageLiteOrFull::Full(genome) => LeftOut {
-            learned_links: !genome.get_learned_mappings().is_empty(),
-            replay_patterns: genome.get_memory_inputs().values().any(|input| input.twin.is_some()),
-            run_state: connectome,
+        GenomeStorageLiteOrFull::Full(genome) => match genome.learned() {
+            Some(learned) => LeftOut { learned_links: false, replay_patterns: learned.replay_patterns_left_out, run_state: connectome },
+            None => LeftOut {
+                learned_links: !genome.get_learned_mappings().is_empty(),
+                replay_patterns: genome.get_memory_inputs().values().any(|input| input.twin.is_some()),
+                run_state: connectome,
+            },
         },
     }
 }

@@ -1,6 +1,12 @@
 //! The binary genome file: marker, schema, index size level, kind, checksum, then the saved form in `postcard`.
 //! Mappers and pairs are rebuilt on load through [`GenomeBuilder`], so all data is checked.
 
+use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::stored_links::{StoredLearnedSources, DEFAULT_MOST_LEARNED_LINKS};
+use crate::feagi_genome::basis::cortical_mapping::learned_mapping::CorticalMappingLearnedMappingIdentifier;
+use crate::feagi_genome::data::genomes::storage::StoredLearned;
+use crate::feagi_genome::data::genomes::designer::memory_births;
+use crate::feagi_connectome::connectome_basis::synapse_models::plasticity::SynapseLearning;
 use crate::basis::feagi_id::feagi_id::FeagiID;
 use crate::feagi_genome::data::genomes::designer::{check_owner_record, OwnedUnit, OwnerLabel, OwnerRecord, WrongOwnerRecord};
 use crate::feagi_io_units::agent_uuid::AgentUuidBytes;
@@ -47,7 +53,7 @@ pub const GENOME_FILE_MARKER: [u8; 8] = *b"FEAGIGEN";
 
 /// The schema of the saved form. Released ones stay readable (0.1.2 releases 11): a change of the format takes a
 /// new number and keeps the reader of the old ones
-pub const GENOME_FILE_SCHEMA: u16 = 12;
+pub const GENOME_FILE_SCHEMA: u16 = 13;
 
 /// Which form of a brain a genome file holds, told by its kind byte
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,6 +127,7 @@ impl core::fmt::Display for MappingEntryLocation {
 pub enum StoredDataPlace {
     Area(CorticalIdentifier),
     Entry(MappingEntryLocation),
+    LearnedMapping { source: CorticalIdentifier, destination: CorticalIdentifier },
 }
 
 impl core::fmt::Display for StoredDataPlace {
@@ -128,6 +135,7 @@ impl core::fmt::Display for StoredDataPlace {
         match self {
             Self::Area(area) => write!(f, "cortical area {area}"),
             Self::Entry(entry) => entry.fmt(f),
+            Self::LearnedMapping { source, destination } => write!(f, "learned mapping from area {source} to area {destination}"),
         }
     }
 }
@@ -182,6 +190,8 @@ pub enum GenomeFileLoadError {
     IsAConnectome,
     #[error("The data saved for {0} doesn't fit the brain in this file. Choose another file")]
     StoredDataMismatch(StoredDataPlace),
+    #[error("The file is a genome, but holds learned data, so it is damaged. Choose another file")]
+    LearnedDataInGenome,
     #[error("The file is of unknown kind {0}")]
     UnknownKind(u8),
     #[error("The checksum of the file is {computed:#010x}, but it says {stored:#010x}, so the file is damaged")]
@@ -447,6 +457,141 @@ impl SavedOwnership {
         genome.owner_scope = self.scope;
         Ok(())
     }
+}
+
+/// Schema 13 is schema 12 with this behind it. Its fields are stored by position: add to it only while no release holds the schema
+#[derive(Serialize, Deserialize)]
+#[serde(bound = "")]
+struct SavedLearned<N: QuantizedUnsignedIntegerTrait> {
+    /// The brain had data to play memories back, which is not saved
+    replay_patterns_left_out: bool,
+    /// In the order of the learned mappings, only those with links
+    links: Vec<SavedLinks<N>>,
+    /// Always empty. It keeps the place of the data to play memories back
+    replay_patterns: Vec<SavedReplayPattern>,
+}
+
+/// The links of one learned mapping as saved
+#[derive(Serialize, Deserialize)]
+#[serde(bound = "")]
+struct SavedLinks<N: QuantizedUnsignedIntegerTrait> {
+    source: CorticalIdentifier,
+    destination: CorticalIdentifier,
+    sources: StoredLearnedSources<N>,
+}
+
+/// None can be read yet, so a file with one is damaged
+#[derive(Serialize, Deserialize)]
+enum SavedReplayPattern {}
+
+impl<N: QuantizedUnsignedIntegerTrait> Default for SavedLearned<N> {
+    fn default() -> Self {
+        Self { replay_patterns_left_out: false, links: Vec::new(), replay_patterns: Vec::new() }
+    }
+}
+
+fn saved_learned_of<FIQ: FeagiIndexQuantization, Density: GenesisDensity>(genome: &GenomeStorage<FIQ, Density>) -> SavedLearned<FIQ::NeuronIndexCountQuant> {
+    let Some(learned) = genome.learned() else {
+        return SavedLearned::default();
+    };
+    SavedLearned {
+        replay_patterns_left_out: learned.replay_patterns_left_out,
+        links: learned
+            .links
+            .iter()
+            .map(|(mapping, sources)| SavedLinks { source: mapping.source, destination: mapping.destination, sources: sources.clone() })
+            .collect(),
+        replay_patterns: Vec::new(),
+    }
+}
+
+/// Gives the genome its links, after checking all that the engine would refuse, so that a damaged file is refused before
+/// the running brain is gone
+fn put_learned_into<FIQ: FeagiIndexQuantization, Density: GenesisDensity>(
+    saved_learned: SavedLearned<FIQ::NeuronIndexCountQuant>,
+    genome: &mut GenomeStorage<FIQ, Density>,
+) -> Result<(), GenomeFileLoadError> {
+    let neurons = |area: &CorticalIdentifier| {
+        genome.cortical_areas.get(area).map(|area| match area.neurogenesis.get_layout_cortical_context::<FIQ>() {
+            CorticalLayoutContextEnum::Linear(count) => count.quant_to_usize(),
+            CorticalLayoutContextEnum::Voxel(dimensions) => {
+                dimensions.as_slice().iter().fold(1_usize, |total, side| total.saturating_mul(side.quant_to_usize()))
+            }
+        })
+    };
+    let mut links = Vec::with_capacity(saved_learned.links.len());
+    let mut listed = HashSet::new();
+    for saved in saved_learned.links {
+        let mapping = CorticalMappingLearnedMappingIdentifier { source: saved.source, destination: saved.destination };
+        let damaged = || GenomeFileLoadError::StoredDataMismatch(StoredDataPlace::LearnedMapping { source: saved.source, destination: saved.destination });
+        let learned = genome.learned_mappings.get(&mapping).ok_or_else(damaged)?;
+        let (source_neurons, destination_neurons) = neurons(&mapping.source).zip(neurons(&mapping.destination)).ok_or_else(damaged)?;
+        if !listed.insert(mapping) {
+            return Err(damaged());
+        }
+        // As the engine limits a mapping
+        let most_links = learned
+            .most_links
+            .map_or(DEFAULT_MOST_LEARNED_LINKS, |most| most.get())
+            .min(u32::MAX - 1) as usize;
+        let most_links = most_links.min(<FIQ::SynapseIndexCountQuant as QuantizedUnsignedIntegerTrait>::QUANT_MAX_USIZE);
+        let StoredLearnedSources::Float32(sources) = &saved.sources;
+        let count = sources.iter().fold(0_usize, |total, source| total.saturating_add(source.links.len()));
+        if count > most_links {
+            return Err(damaged());
+        }
+        let mut pairs = Vec::with_capacity(count);
+        for source in sources {
+            let slot = source.source.quant_to_usize();
+            if slot >= source_neurons {
+                return Err(damaged());
+            }
+            for link in &source.links {
+                let destination = link.destination.quant_to_usize();
+                if destination >= destination_neurons {
+                    return Err(damaged());
+                }
+                // Learning never takes a weight below 0
+                let SynapseLearning { weight, trace } = link.learning;
+                if !weight.is_finite() || weight < 0.0 || !trace.is_finite() {
+                    return Err(damaged());
+                }
+                pairs.push((slot, source.birth, destination, link.destination_birth));
+            }
+        }
+        pairs.sort_unstable();
+        if pairs.windows(2).any(|two| two[0] == two[1]) {
+            return Err(damaged());
+        }
+        links.push((mapping, saved.sources));
+    }
+    genome.learned = Some(StoredLearned { links, replay_patterns_left_out: saved_learned.replay_patterns_left_out });
+    Ok(())
+}
+
+/// Refuses links of memories that the file doesn't hold in their slots
+fn check_learned_memories<FIQ: FeagiIndexQuantization>(genome: &GenomeStorageFull<FIQ>) -> Result<(), GenomeFileLoadError> {
+    let Some(learned) = &genome.learned else {
+        return Ok(());
+    };
+    for (mapping, StoredLearnedSources::Float32(sources)) in &learned.links {
+        // By slot, the birth number of the memory in it. Other areas have 0 everywhere
+        let births = |area| genome.cortical_areas.get(area).and_then(|area| memory_births::<FIQ>(&area.neurogenesis));
+        let (source_births, destination_births) = (births(&mapping.source), births(&mapping.destination));
+        let is_held = |births: &Option<Vec<Option<u32>>>, slot: usize, birth: u32| match births {
+            Some(births) => births.get(slot) == Some(&Some(birth)),
+            None => birth == 0,
+        };
+        let all_held = sources.iter().all(|source| {
+            is_held(&source_births, source.source.quant_to_usize(), source.birth)
+                && source.links.iter().all(|link| is_held(&destination_births, link.destination.quant_to_usize(), link.destination_birth))
+        });
+        if !all_held {
+            let place = StoredDataPlace::LearnedMapping { source: mapping.source, destination: mapping.destination };
+            return Err(GenomeFileLoadError::StoredDataMismatch(place));
+        }
+    }
+    Ok(())
 }
 
 //endregion
@@ -880,7 +1025,14 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageLiteOrFull<FIQ> {
     /// Reads bytes of [`Self::to_file_bytes`], checking header, checksum and contents through [`GenomeBuilder`]. Never panics.
     pub fn from_file_bytes(bytes: &[u8]) -> Result<Self, GenomeFileLoadError> {
         let (schema, content) = file_content::<FIQ>(bytes, GenomeFileKind::Genome)?;
-        Ok(GenomeStorageLiteOrFull::Lite(decode(schema, content)?))
+        let mut genome: GenomeStorageLite<FIQ> = decode(schema, content)?;
+        // A genome holds nothing that was learned
+        if let Some(learned) = genome.learned.take() {
+            if !learned.links.is_empty() || learned.replay_patterns_left_out {
+                return Err(GenomeFileLoadError::LearnedDataInGenome);
+            }
+        }
+        Ok(GenomeStorageLiteOrFull::Lite(genome))
     }
 
     /// Reads any of the three forms of a brain file, checked as [`Self::from_file_bytes`] checks a genome. Never panics
@@ -908,7 +1060,11 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageFull<FIQ> {
         let (schema, content) = file_content::<FIQ>(bytes, expected)?;
         match expected {
             GenomeFileKind::Genome => Err(GenomeFileLoadError::IsAGenome),
-            GenomeFileKind::GenomePlus | GenomeFileKind::Connectome => decode(schema, content),
+            GenomeFileKind::GenomePlus | GenomeFileKind::Connectome => {
+                let genome = decode(schema, content)?;
+                check_learned_memories(&genome)?;
+                Ok(genome)
+            }
         }
     }
 }
@@ -929,7 +1085,7 @@ fn file_bytes<FIQ: FeagiIndexQuantization, Density: GenesisDensity>(
 where
     GenomeStorageSaved<FIQ, Density>: Serialize,
 {
-    let saved = (GenomeStorageSaved::from_storage(genome)?, SavedOwnership::of(genome));
+    let saved = (GenomeStorageSaved::from_storage(genome)?, SavedOwnership::of(genome), saved_learned_of(genome));
     let content = postcard::to_allocvec(&saved).map_err(GenomeFileSaveError::Encode)?;
     let mut bytes = Vec::with_capacity(GENOME_FILE_HEADER_LENGTH + content.len());
     bytes.extend_from_slice(&GENOME_FILE_MARKER);
@@ -986,17 +1142,27 @@ fn decode<FIQ: FeagiIndexQuantization, Density: GenesisDensity>(schema: u16, con
 where
     GenomeStorageSaved<FIQ, Density>: serde::de::DeserializeOwned,
 {
-    let (saved, ownership) = saved_form::<FIQ, Density>(schema, content)?;
+    let (saved, ownership, learned) = saved_form::<FIQ, Density>(schema, content)?;
     let mut genome = saved.into_storage()?;
     ownership.put_into(&mut genome)?;
+    if let Some(learned) = learned {
+        put_learned_into(learned, &mut genome)?;
+    }
     Ok(genome)
 }
+
+/// The parts of a saved form. The last one only since schema 13
+type SavedParts<FIQ, Density> = (
+    GenomeStorageSaved<FIQ, Density>,
+    SavedOwnership,
+    Option<SavedLearned<<FIQ as FeagiIndexQuantization>::NeuronIndexCountQuant>>,
+);
 
 /// The saved form as decoded, with nothing left over
 fn saved_form<FIQ: FeagiIndexQuantization, Density: GenesisDensity>(
     schema: u16,
     content: &[u8],
-) -> Result<(GenomeStorageSaved<FIQ, Density>, SavedOwnership), GenomeFileLoadError>
+) -> Result<SavedParts<FIQ, Density>, GenomeFileLoadError>
 where
     GenomeStorageSaved<FIQ, Density>: serde::de::DeserializeOwned,
 {
@@ -1005,16 +1171,25 @@ where
         schema_11::SCHEMA => (SavedOwnership::default(), left_over),
         _ => postcard::take_from_bytes(left_over).map_err(GenomeFileLoadError::Decode)?,
     };
+    let (learned, left_over) = match schema {
+        schema_11::SCHEMA | schema_12::SCHEMA => (None, left_over),
+        _ => {
+            let (learned, left_over) =
+                postcard::take_from_bytes::<SavedLearned<FIQ::NeuronIndexCountQuant>>(left_over).map_err(GenomeFileLoadError::Decode)?;
+            (Some(learned), left_over)
+        }
+    };
     if !left_over.is_empty() {
         return Err(GenomeFileLoadError::TrailingBytes(left_over.len()));
     }
-    Ok((saved, ownership))
+    Ok((saved, ownership, learned))
 }
 
 //endregion
 
 pub mod description;
 mod schema_11;
+mod schema_12;
 
 #[cfg(test)]
 pub(in crate::feagi_genome) mod tests;

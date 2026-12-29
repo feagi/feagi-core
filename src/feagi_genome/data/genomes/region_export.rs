@@ -51,6 +51,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageLite<FIQ> {
             mut modulators,
             unit_owners: _,
             owner_scope: _,
+            learned: _,
         } = self;
 
         let (root_id, ancestor_id) = BrainRegionIDBuilder::default().into_ids();
@@ -104,6 +105,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageLite<FIQ> {
             modulators,
             unit_owners: Default::default(),
             owner_scope: None,
+            learned: None,
         })
     }
 }

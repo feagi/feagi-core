@@ -449,6 +449,8 @@ fn every_refusal_of_the_engine_about_memory_has_a_builder_error_that_comes_first
             | Error::PlasticityReplaceBundleMissing(_)
             | Error::PlasticityReplaceBundleNotPlastic(_)
             | Error::PlasticityReplaceInvalidSettings(..) => None,
+            // A builder puts no saved links back
+            Error::LearnedLinkOutsideArea(_) | Error::LearnedLinksOverLimit | Error::LearnedLinkNamedTwice => None,
             // A builder never resizes or gives another temporal depth, and has no memory limit of its own
             Error::TemporalDepthAreaNotMemory(_)
             | Error::TemporalDepthForgetsMemories(_)

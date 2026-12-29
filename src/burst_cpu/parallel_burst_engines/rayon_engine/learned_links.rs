@@ -43,9 +43,9 @@ use crate::basis::BurstIndex;
 use rayon::iter::{IndexedParallelIterator, IntoParallelRefMutIterator, ParallelIterator};
 use rayon::slice::ParallelSliceMut;
 
-/// The link limit of a learned mapping when the genome sets none. Links are not covered by the engine's `most_bytes` while a brain runs,
-/// so this limit bounds them (up to 20 MB per mapping), plus source lists per piece.
-pub const DEFAULT_MOST_LEARNED_LINKS: u32 = 1_000_000;
+// The link limit of a learned mapping when the genome sets none. Links are not covered by the engine's `most_bytes` while a brain runs,
+// so this limit bounds them (up to 20 MB per mapping), plus source lists per piece.
+pub use crate::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::stored_links::DEFAULT_MOST_LEARNED_LINKS;
 
 /// Words of 64 neurons a task looks at in the least, when it works out who fired in the window
 const MIN_WORDS_PER_TASK: usize = 16;

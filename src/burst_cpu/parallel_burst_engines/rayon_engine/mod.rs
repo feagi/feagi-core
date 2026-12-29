@@ -18,6 +18,8 @@ mod learned_link_allocator;
 #[cfg(feature = "allow-reshape-edits")]
 mod learned_mapping_edits;
 #[cfg(feature = "allow-reshape-edits")]
+mod learned_links_saved;
+#[cfg(feature = "allow-reshape-edits")]
 mod memory_allocator;
 mod modulation;
 #[cfg(feature = "allow-reshape-edits")]

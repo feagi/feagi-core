@@ -2969,6 +2969,8 @@ use crate::feagi_genome::basis::cortical_area::CorticalTypedEnum;
 use crate::feagi_genome::data::genomes::file::{GenomeFileKind, GenomeFileLoadError, StoredDataPlace};
 use crate::feagi_genome::data::genomes::genome_builder::tests::{counters_not_default, neuron_not_default};
 use crate::feagi_genome::data::genomes::storage::GenomeStorageFull;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::stored_links::{StoredLearnedSource, StoredLearnedSources};
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_file::GenomeLoadError;
 use crate::feagi_connectome::connectome_basis::neuron_layout::NeuronLayoutParameters;
 use crate::feagi_connectome::connectome_basis::neuron_layout::linear::NeuronLayoutLinear;
 use crate::basis::neurons::CorticalAreaNeuronCount;
@@ -3141,6 +3143,7 @@ fn keeps_learned_forms_changed(genome: GenomeStorageLite<F>, connectome: bool, m
         modulators: genome.modulators,
         unit_owners: genome.unit_owners,
         owner_scope: genome.owner_scope,
+        learned: None,
     }
 }
 
@@ -3475,8 +3478,7 @@ fn keeps_learned_forms_a_running_brain_comes_back_from_its_genome_plus_and_conne
             let (genome, ids) = keeps_learned_forms_driven(converted);
             let mut brain = TestBrain::new(genome);
             let original = brain.rules();
-            brain.run(300);
-            brain.pause();
+            keeps_learned_forms_pause_with_links(&mut brain, &ids);
             let report = block_on_thread(brain.designer.query_memory_area(&ids.memory)).unwrap().expect("a memory area");
             assert!(report.memories > 0, "{kind:?}: no memory is held when saving");
             let held = brain.read(kind);
@@ -3484,12 +3486,19 @@ fn keeps_learned_forms_a_running_brain_comes_back_from_its_genome_plus_and_conne
             assert_eq!(used, usize::try_from(report.memories).unwrap(), "{kind:?}: the memories are not in the saved data");
             let synapses = keeps_learned_forms_synapses(&held, ids.d, ids.e);
             assert!(synapses.iter().any(|synapse| *synapse != SynapseLearning::new(1.0)), "{kind:?}: nothing was learned");
+            let links = keeps_learned_forms_links(&held);
+            let counted = block_on_thread(brain.designer.query_learned_mapping(ids.memory, ids.b)).unwrap().expect("a learned mapping").links;
+            assert!(counted > 0, "{kind:?}: no links were learned");
+            assert_eq!(links.len(), counted as usize, "{kind:?}: not every link is in the saved data");
             let learned = held.to_learned_file_bytes(kind).unwrap();
             let mut copy = keeps_learned_forms_from_file(&learned, kind);
             assert!(copy.file(kind) == learned, "{kind:?}: the data changed on the way");
             assert!(copy.rules() == original, "{kind:?}: the rules changed");
             let of_copy = block_on_thread(copy.designer.query_memory_area(&ids.memory)).unwrap();
             assert_eq!(of_copy, Some(report), "{kind:?}: the copy holds other memories");
+            let read = copy.read(kind);
+            assert_eq!(keeps_learned_forms_links(&read), links, "{kind:?}: ends or weights of links changed");
+            assert_eq!(block_on_thread(copy.designer.query_learned_mapping(ids.memory, ids.b)).unwrap().unwrap().links, counted, "{kind:?}");
             brain.stop();
             copy.stop();
         }
@@ -3499,13 +3508,14 @@ fn keeps_learned_forms_a_running_brain_comes_back_from_its_genome_plus_and_conne
 /// The checks of a load take both learned forms, and say what each file does not hold
 #[test]
 fn keeps_learned_forms_the_checks_of_a_load_take_them_and_say_what_is_left_out() {
-    let (genome, _) = keeps_learned_forms_driven(false);
+    let (genome, ids) = keeps_learned_forms_driven(false);
     let mut brain = TestBrain::new(genome);
-    brain.run(100);
+    // Memories live a few bursts: paused where some are held
+    keeps_learned_forms_pause_with_links(&mut brain, &ids);
     for kind in [GenomeFileKind::GenomePlus, GenomeFileKind::Connectome] {
         let checked = check::<F>(GenomeSource::Upload(brain.file(kind)), &BuiltInGenomes::default()).unwrap_or_else(|error| panic!("{kind:?}: {error}"));
         let connectome = kind == GenomeFileKind::Connectome;
-        assert_eq!(checked.left_out, LeftOut { learned_links: true, replay_patterns: true, run_state: connectome }, "{kind:?}");
+        assert_eq!(checked.left_out, LeftOut { learned_links: false, replay_patterns: true, run_state: connectome }, "{kind:?}");
         assert!(matches!(checked.genome, GenomeStorageLiteOrFull::Full(_)), "{kind:?}");
         check_runnable(&checked.genome).unwrap();
     }
@@ -3711,11 +3721,10 @@ fn keeps_learned_forms_downloaded_files_load_and_download_the_same() {
         let mut brain = TestBrain::new(genome);
         let mut files = FileWorker::start(&brain);
         let original = brain.rules();
-        brain.run(300);
-        assert!(block_on_thread(brain.designer.query_memory_area(&ids.memory)).unwrap().expect("a memory area").memories > 0);
+        keeps_learned_forms_pause_with_links(&mut brain, &ids);
         let (file, left_out) = files.download(&mut brain, kind).unwrap();
         let connectome = kind == GenomeFileKind::Connectome;
-        assert_eq!(left_out, LeftOut { learned_links: true, replay_patterns: true, run_state: connectome }, "{kind:?}");
+        assert_eq!(left_out, LeftOut { learned_links: false, replay_patterns: true, run_state: connectome }, "{kind:?}");
 
         // Without a burst since it was loaded
         let mut copy = keeps_learned_forms_from_file(&file, kind);
@@ -3723,7 +3732,6 @@ fn keeps_learned_forms_downloaded_files_load_and_download_the_same() {
         let (again, left_out) = files_of_copy.download(&mut copy, kind).unwrap();
         assert!(again == file, "{kind:?}: the file changed on the way");
         assert!(copy.rules() == original, "{kind:?}: the genome changed");
-        // The links were not in the file, so the loaded brain holds none
         assert_eq!(left_out, LeftOut { learned_links: false, replay_patterns: true, run_state: connectome }, "{kind:?}");
         files.stop();
         files_of_copy.stop();
@@ -5400,4 +5408,165 @@ fn a_connection_made_for_other_sizes_is_refused_not_built() {
         panic!("loaded");
     };
     assert!(format!("{error:?}").contains("InvalidSynaptogenesis"), "{error:?}");
+}
+
+/// Every saved link: its mapping, its two memories by slot and birth number, and what it learned
+type KeepsLearnedFormsLink = (CorticalMappingLearnedMappingIdentifier, u32, u32, u32, u32, SynapseLearning<f32>);
+
+fn keeps_learned_forms_links(full: &GenomeStorageFull<F>) -> Vec<KeepsLearnedFormsLink> {
+    let learned = full.learned().expect("a saved brain says what it holds");
+    learned
+        .links
+        .iter()
+        .flat_map(|(mapping, StoredLearnedSources::Float32(sources))| {
+            sources.iter().flat_map(move |source| {
+                source.links.iter().map(move |link| {
+                    let slot = source.source.quant_to_u32_unchecked();
+                    (*mapping, slot, source.birth, link.destination.quant_to_u32_unchecked(), link.destination_birth, link.learning)
+                })
+            })
+        })
+        .collect()
+}
+
+/// Pauses the brain at a burst where the memory area holds memories with links. Memories live a few bursts here
+fn keeps_learned_forms_pause_with_links(brain: &mut TestBrain, ids: &Ids) {
+    let started = Instant::now();
+    brain.run(100);
+    loop {
+        brain.pause();
+        if block_on_thread(brain.designer.query_learned_mapping(ids.memory, ids.b)).unwrap().expect("a learned mapping").links > 0 {
+            return;
+        }
+        assert!(started.elapsed() < Duration::from_secs(60), "no links are learned");
+        block_on_thread(brain.designer.resume_connectome()).unwrap();
+        brain.run(1);
+    }
+}
+
+/// Memories here are made and end all the time, so the saves fall before, between and after that
+#[test]
+fn keeps_learned_forms_a_save_while_learning_goes_on_loads_with_its_links_and_their_memories() {
+    let (genome, ids) = keeps_learned_forms_driven(false);
+    let mut brain = TestBrain::new(genome);
+    brain.run(100);
+    let (mut saves, mut with_links) = (0_u32, 0);
+    while saves < 20 || with_links < 5 {
+        assert!(saves < 200, "links in only {with_links} of {saves} saves");
+        brain.run(1 + u64::from(saves % 5));
+        let kind = if saves % 2 == 0 { GenomeFileKind::GenomePlus } else { GenomeFileKind::Connectome };
+        saves += 1;
+        let held = brain.read(kind);
+        assert!(matches!(brain.designer.state, DesignerGenomeState::Running), "the save paused the engine");
+        let links = keeps_learned_forms_links(&held);
+        with_links += u32::from(!links.is_empty());
+        // Each names a memory that the file holds, under the same birth number
+        let used = keeps_learned_forms_births(&held, ids.memory);
+        for (_, slot, birth, ..) in &links {
+            assert_eq!(used.get(*slot as usize), Some(&Some(*birth)), "{kind:?}");
+        }
+        let mut copy = keeps_learned_forms_from_file(&held.to_learned_file_bytes(kind).unwrap(), kind);
+        assert_eq!(keeps_learned_forms_links(&copy.read(kind)), links, "{kind:?}: links were lost on the way");
+        copy.stop();
+    }
+    brain.stop();
+}
+
+/// The birth number of the memory in each slot of the saved data of a memory area
+fn keeps_learned_forms_births(full: &GenomeStorageFull<F>, area: CorticalIdentifier) -> Vec<Option<u32>> {
+    let CorticalTypedEnum::Processing(CTProcessingEnum::Memory(CSTProcessingMemoryNMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(
+        NeurogenesisStorageOrGenerator::Storage(storage),
+    )))) = &full.cortical_areas[&area].neurogenesis
+    else {
+        panic!("no saved memory area")
+    };
+    let layout = storage.get_neuron_layout();
+    (0..layout.get_number_neurons_to_allocate_for().quant_to_usize())
+        .map(|slot| {
+            let neuron: NMFeagiLegacyMemoryDataNeuronInternal<MemoryModel> = storage.spawn_neuron_data_at(layout, &CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(slot)).0;
+            neuron.memory.is_in_use().then_some(neuron.memory.birth_number)
+        })
+        .collect()
+}
+
+#[test]
+fn keeps_learned_forms_a_link_of_a_memory_that_is_not_held_is_not_saved() {
+    let (genome, ids) = keeps_learned_forms_driven(false);
+    let mut brain = TestBrain::new(genome);
+    keeps_learned_forms_pause_with_links(&mut brain, &ids);
+    let held = brain.read(GenomeFileKind::GenomePlus);
+    let learned = held.learned().unwrap();
+    let mut stale = learned.links.clone();
+    let StoredLearnedSources::Float32(sources) = &mut stale[0].1;
+    let mut of_another = sources[0].clone();
+    of_another.birth += 100;
+    sources.push(of_another);
+    let mut gone = sources[0].links[0];
+    gone.destination_birth += 100;
+    sources[0].links.push(gone);
+    let kept = GenomeDesigner::<F>::keep_links_of_held_memories(&held.memory_inputs, &held.cortical_areas, stale);
+    assert!(kept.links == learned.links, "only the links of held memories");
+    assert!(!keeps_learned_forms_births(&held, ids.memory).is_empty());
+    brain.stop();
+}
+
+#[test]
+fn keeps_learned_forms_hostile_learned_links_are_refused_while_the_file_is_read() {
+    let (genome, ids) = keeps_learned_forms_driven(false);
+    let mut brain = TestBrain::new(genome);
+    keeps_learned_forms_pause_with_links(&mut brain, &ids);
+    let kind = GenomeFileKind::GenomePlus;
+    let pair = CorticalMappingLearnedMappingIdentifier { source: ids.memory, destination: ids.b };
+    type Change = fn(&mut Vec<StoredLearnedSource<u32, f32>>, &mut Option<core::num::NonZeroU32>, u32);
+    let hostile: [(&str, Change); 12] = [
+        ("source slot out of range", |sources, _, _| sources[0].source = u32::MAX - 1),
+        ("destination out of range", |sources, _, _| sources[0].links[0].destination = 3 * 2),
+        ("source without a memory", |sources, _, empty| sources[0].source = empty),
+        ("another source birth", |sources, _, _| sources[0].birth += 1),
+        ("another destination birth", |sources, _, _| sources[0].links[0].destination_birth += 1),
+        ("a weight that is no number", |sources, _, _| sources[0].links[0].learning.weight = f32::NAN),
+        ("an endless weight", |sources, _, _| sources[0].links[0].learning.weight = f32::INFINITY),
+        ("a weight below 0", |sources, _, _| sources[0].links[0].learning.weight = -1.0),
+        ("a trace that is no number", |sources, _, _| sources[0].links[0].learning.trace = f32::NAN),
+        ("an endless trace", |sources, _, _| sources[0].links[0].learning.trace = f32::NEG_INFINITY),
+        ("too many links", |sources, most, _| {
+            let mut other = sources[0].links[0];
+            other.destination ^= 1;
+            sources[0].links.push(other);
+            *most = core::num::NonZeroU32::new(1);
+        }),
+        ("a pair twice", |sources, _, _| {
+            let again = sources[0].links[0];
+            sources[0].links.push(again);
+        }),
+    ];
+    for (name, change) in hostile {
+        let mut held = brain.read(kind);
+        let empty = keeps_learned_forms_births(&held, ids.memory).iter().position(Option::is_none).expect("an empty slot") as u32;
+        let mapping = held.learned_mappings.get_mut(&pair).unwrap();
+        let StoredLearnedSources::Float32(sources) = &mut held.learned.as_mut().unwrap().links[0].1;
+        change(sources, &mut mapping.most_links, empty);
+        let bytes = held.to_learned_file_bytes(kind).unwrap();
+        let refused = GenomeStorageFull::<F>::from_learned_file_bytes(&bytes, kind).err().unwrap_or_else(|| panic!("{name}: loaded"));
+        assert!(matches!(refused, GenomeFileLoadError::StoredDataMismatch(StoredDataPlace::LearnedMapping { .. })), "{name}: {refused}");
+        // The checks of a load, which run while the old brain still does
+        assert!(matches!(check::<F>(GenomeSource::Upload(bytes), &BuiltInGenomes::default()), Err(GenomeLoadError::FileDamaged)), "{name}");
+    }
+    brain.stop();
+}
+
+/// Written by FEAGI Core's schema 12, which 0.1.3 released. Never made again
+#[test]
+fn keeps_learned_forms_files_of_schema_12_load() {
+    for (kind, file) in [
+        (GenomeFileKind::GenomePlus, &include_bytes!("../../../tests/data/learned_schema_12_genome_plus.bin")[..]),
+        (GenomeFileKind::Connectome, &include_bytes!("../../../tests/data/learned_schema_12_connectome.bin")[..]),
+    ] {
+        assert_eq!(file[8], 12, "{kind:?}");
+        let checked = check::<F>(GenomeSource::Upload(file.to_vec()), &BuiltInGenomes::default()).unwrap_or_else(|error| panic!("{kind:?}: {error}"));
+        assert_eq!(checked.left_out, LeftOut { learned_links: true, replay_patterns: true, run_state: kind == GenomeFileKind::Connectome }, "{kind:?}");
+        let mut brain = keeps_learned_forms_from_file(file, kind);
+        assert!(keeps_learned_forms_links(&brain.read(kind)).is_empty(), "{kind:?}");
+        brain.stop();
+    }
 }

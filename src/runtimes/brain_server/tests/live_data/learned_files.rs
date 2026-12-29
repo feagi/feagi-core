@@ -36,11 +36,12 @@ use crate::feagi_connectome::connectome_basis::synapse_models::plasticity::Plast
 use crate::basis::target_frequency::TargetFrequency;
 use crate::feagi_genome::basis::brain_region_ports::RegionPorts;
 use crate::feagi_genome::basis::cortical_area::CorticalSubTypeLayoutDefault;
+use crate::feagi_genome::data::genomes::storage::GenomeStorageFull;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 
 /// Sends these bytes as the body. Gives the status and the body of the reply
-fn send(address: SocketAddr, method: &str, path: &str, body: &[u8]) -> (u16, Vec<u8>) {
+pub(super) fn send(address: SocketAddr, method: &str, path: &str, body: &[u8]) -> (u16, Vec<u8>) {
     let mut stream = TcpStream::connect(address).expect("server accepts connections");
     let head = format!(
         "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: {content}\r\nContent-Length: {}\r\n\r\n",
@@ -56,11 +57,11 @@ fn send(address: SocketAddr, method: &str, path: &str, body: &[u8]) -> (u16, Vec
     (status, response.split_off(end + 4))
 }
 
-fn layout(dimensions: [usize; 3]) -> NeuronLayoutVoxel<Fiq> {
+pub(super) fn layout(dimensions: [usize; 3]) -> NeuronLayoutVoxel<Fiq> {
     NeuronLayoutVoxel::new_with_writer::<SpatialIndexerWriterIncrementing>(DimensionalCorticalAreaDimensions::new_from_usizes_unchecked([dimensions[0], dimensions[1], dimensions[2], 1]))
 }
 
-/// Power drives a source of a memory area, and both ends of a connection that learns. The memory area learns to make B fire
+/// Power drives a source of a memory area, both ends of a connection that learns, and B, to which the memory area learns links
 fn learning_genome() -> (GenomeStorageLiteOrFull<Fiq>, [String; 3]) {
     let mut builder = GenomeBuilder::<Fiq>::init_void(GenomeObjectMetadata::new("Learns".to_string(), String::new()), TargetFrequency::new_from_frequency(200.0).unwrap(), BrainRegionIDBuilder::default());
     let root = *builder.get_root_region_id();
@@ -85,10 +86,10 @@ fn learning_genome() -> (GenomeStorageLiteOrFull<Fiq>, [String; 3]) {
         .add_cortical_area_with_spawning_request(named("Memory"), Default::default(), region, CSTProcessingMemory::new_default_spawning_request_for::<Fiq, NMFeagiLegacyMemoryQuantStandard32Bit>(()))
         .unwrap();
     // Power is outside of Inner, so what it connects to is a port of it
-    builder.set_region_ports(region, RegionPorts::new(vec![d, e, s], Vec::new(), Vec::new())).unwrap();
+    builder.set_region_ports(region, RegionPorts::new(vec![b, d, e, s], Vec::new(), Vec::new())).unwrap();
     builder.add_memory_input(s, memory, None).unwrap();
     let power_layout = <CSTFoundationPower as CorticalSubType>::NeuronLayoutDefault::<Fiq>::default_neuron_layout();
-    for (to, dimensions) in [(d, [1, 1, 4]), (e, [2, 3, 1]), (s, [2, 1, 2])] {
+    for (to, dimensions) in [(b, [3, 1, 2]), (d, [1, 1, 4]), (e, [2, 3, 1]), (s, [2, 1, 2])] {
         let mapper = ConnectivityRuleMapperAllToAll::init_generator(power_layout.clone(), layout(dimensions), ()).unwrap().into_enum();
         let synaptogenesis = SMV2VMultiplierFloat32Definition::default_voxel_to_voxel_synaptogenesis(mapper);
         builder
@@ -121,12 +122,18 @@ fn learning_genome() -> (GenomeStorageLiteOrFull<Fiq>, [String; 3]) {
     (GenomeStorageLiteOrFull::Lite(builder.export_as_storage_genome_lite()), ids)
 }
 
-/// The changed weights and the stored memories of a Genome+ file
-fn learned(genome_plus: &[u8]) -> (Option<String>, Option<String>) {
+/// A Genome+ file as read
+pub(super) fn read(genome_plus: &[u8]) -> GenomeStorageFull<Fiq> {
     let GenomeStorageLiteOrFull::Full(held) = GenomeStorageLiteOrFull::<Fiq>::from_any_file_bytes(genome_plus).unwrap() else {
         panic!("no learned data")
     };
-    (held.learned_weights(), held.stored_memories())
+    held
+}
+
+/// The changed weights, the stored memories and the learned links of a Genome+ file
+fn learned(genome_plus: &[u8]) -> [Option<String>; 3] {
+    let held = read(genome_plus);
+    [held.learned_weights(), held.stored_memories(), held.learned_links()]
 }
 
 /// Lets a brain learn, then saves both forms of the same moment: Genome+ first, then the connectome
@@ -136,15 +143,16 @@ fn learned_files() -> [Vec<u8>; 2] {
     let brain = start_brain_that(zenoh, rest, genome, true);
     let mut agent = new_agent(zenoh, "body");
     let start = Instant::now();
-    loop {
-        for _ in 0..200 {
+    // Memories live a few bursts, so the brain is held after a different number of them each time until one with links is held
+    for round in 0.. {
+        for _ in 0..200 + round % 17 {
             next_burst(&mut agent);
         }
         assert_eq!(call(rest, "/v1/burst_engine/hold", &serde_json::Value::Null).0, 200);
-        if let (Some(_), Some(_)) = learned(&download(rest, "genome_plus")) {
+        if learned(&download(rest, "genome_plus")).iter().all(Option::is_some) {
             break;
         }
-        assert!(start.elapsed() < LIMIT, "the brain learns no weight and stores no memory");
+        assert!(start.elapsed() < LIMIT, "the brain learns no weight, stores no memory or learns no link");
         assert_eq!(call(rest, "/v1/burst_engine/resume", &serde_json::Value::Null).0, 200);
     }
     // A loaded brain bursts at once. Both switches are saved with it, so that it learns nothing on top of what is compared
@@ -156,12 +164,13 @@ fn learned_files() -> [Vec<u8>; 2] {
         assert_eq!(status, 200, "{path}: {}", String::from_utf8_lossy(&reply));
     }
     let files = ["genome_plus", "connectome"].map(|form| download(rest, form));
+    assert!(learned(&files[0]).iter().all(Option::is_some), "the links ended before the save");
     drop(agent);
     stop_brain(brain);
     files
 }
 
-fn download(rest: SocketAddr, form: &str) -> Vec<u8> {
+pub(super) fn download(rest: SocketAddr, form: &str) -> Vec<u8> {
     let (status, file) = send(rest, "GET", &format!("/v1/genome/download_{form}"), b"");
     assert_eq!(status, 200, "{form}: {}", String::from_utf8_lossy(&file));
     file
@@ -175,11 +184,23 @@ fn what_was_learned_comes_back_over_rest_with_a_program_connected() {
         let brain = start_brain_that(zenoh, rest, sensor_to_motor_genome(BURSTS_PER_SECOND), true);
         let mut agent = new_agent(zenoh, "body");
         next_burst(&mut agent);
+        // A damaged file is refused while it is read, and the running brain goes on as it was
+        let design = |rest| send(rest, "GET", "/v1/genome/download", b"");
+        let before = design(rest);
+        assert_eq!(before.0, 200);
+        for (number, hostile) in GenomeStorageFull::<Fiq>::hostile_link_files(|| read(&genome_plus)).iter().enumerate() {
+            let (status, reply) = send(rest, "POST", "/v1/genome/upload", hostile);
+            let reply = String::from_utf8_lossy(&reply);
+            assert!(status >= 400 && reply.contains("damaged"), "file {number}: {status} {reply}");
+        }
+        assert!(matches!(agent.next_event(LIMIT), AgentEvent::Burst(_)), "{form}: the program lost the brain");
+        assert_eq!(design(rest), before, "{form}: the running brain changed");
         let (status, reply) = send(rest, "POST", "/v1/genome/upload", file);
         assert_eq!(status, 200, "{form}: {}", String::from_utf8_lossy(&reply));
         // The Genome+ form holds what was learned and no charges
         let reply: serde_json::Value = serde_json::from_slice(&reply).unwrap();
         assert_eq!(reply["left_out"]["run_state"].as_bool().unwrap_or(false), form == "connectome", "{form}: {reply}");
+        assert!(!reply["left_out"]["learned_links"].as_bool().unwrap_or(false), "{form}: {reply}");
         // The connected program learns that the areas changed, connects again and goes on with the loaded brain
         let start = Instant::now();
         let mut connected_again = false;
@@ -190,10 +211,11 @@ fn what_was_learned_comes_back_over_rest_with_a_program_connected() {
                 other => assert!(start.elapsed() < LIMIT, "{form}: the program does not go on: {other:?}"),
             }
         }
-        let (weights, memories) = learned(&download(rest, "genome_plus"));
-        let (weights_saved, memories_saved) = learned(&genome_plus);
+        let [weights, memories, links] = learned(&download(rest, "genome_plus"));
+        let [weights_saved, memories_saved, links_saved] = learned(&genome_plus);
         assert_eq!(weights, weights_saved, "{form}: weights or traces changed on the way");
         assert_eq!(memories, memories_saved, "{form}: memories changed on the way");
+        assert_eq!(links, links_saved, "{form}: links changed on the way");
         drop(agent);
         stop_brain(brain);
     }

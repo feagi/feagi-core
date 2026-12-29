@@ -8,6 +8,8 @@ pub mod quantizations;
 pub mod pattern;
 pub mod lifecycle;
 pub mod replay;
+#[cfg(feature = "alloc")]
+pub mod stored_links;
 
 
 pub use data::*;

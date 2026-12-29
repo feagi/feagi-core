@@ -3,14 +3,27 @@
 use super::{GenomeConnectomeEditError, GenomeDesigner};
 use std::collections::HashMap;
 use std::ops::Range;
-use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_file::LeftOut;
+use crate::basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronLocalIndex};
+use crate::feagi_connectome::connectome_basis::neuron_layout::{CorticalLayoutContextEnum, NeuronLayoutParameters};
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::neurogenesis::{NeurogenesisMethod, NeurogenesisStorageOrGenerator};
+use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMNeurogenesisStorageOrGeneratorTag;
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::quantizations::{quant_standard_32_bit::NMFeagiLegacyMemoryQuantStandard32Bit, NMFeagiLegacyMemoryQuantEnum};
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::stored_links::{StoredLearnedLink, StoredLearnedSources};
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::NMFeagiLegacyMemoryDataNeuronInternal;
+use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
+use crate::feagi_genome::basis::cortical_area::processing::memory::CSTProcessingMemoryNMEnum;
+use crate::feagi_genome::basis::cortical_area::processing::CTProcessingEnum;
+use crate::feagi_genome::basis::cortical_area::{CSTNeurogenesisTag, CorticalTypedEnum};
+use crate::feagi_genome::basis::cortical_mapping::learned_mapping::CorticalMappingLearnedMappingIdentifier;
+use crate::feagi_genome::basis::cortical_mapping::memory_input::{CorticalMappingMemoryInput, CorticalMappingMemoryInputIdentifier};
+use crate::feagi_genome::data::genomes::storage::StoredLearned;
 use crate::feagi_genome::data::genomes::storage::sealed::{GenesisDensity, GenesisDensityStorageOrGenerator};
 use crate::feagi_genome::data::genomes::storage::GenomeStorageFull;
 use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
 use crate::feagi_connectome::connectome_burst::burst_basis::connectome_editing::ConnectomeEditResultantEnum;
 use crate::feagi_connectome::connectome_burst::burst_basis::connectome_reshaping::{
     AxonBundleSynapseRange, ConnectomeReshapeStepAxonBundleReadOut, ConnectomeReshapeStepCorticalAreaReadOut,
-    ConnectomeReshapeStepResultantEnum,
+    ConnectomeReshapeStepLearnedLinksReadOut, ConnectomeReshapeStepResultantEnum, LearnedLinkRange,
 };
 use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::payload_tag::NMInternalDataTag;
 use crate::feagi_connectome::connectome_basis::neuron_models::model_basis::wrapped_indexing::EngineCorticalIndex;
@@ -21,7 +34,7 @@ use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::p
 use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::storage::{
     VoxelToVoxelInternalData,
 };
-use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, AxonBundleLocalSynapseIndex, EngineAxonBundleIndex, SynapseV2VModelDefinition};
+use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::{AxonBundleLocalSynapseCount, AxonBundleLocalSynapseIndex, EngineAxonBundleIndex, SynapseCount, SynapseV2VModelDefinition};
 use crate::feagi_genome::basis::cortical_mapping::voxel_to_voxel::container::{CorticalMappingEntryContainer, CorticalMappingVoxelToVoxelContainer};
 use crate::feagi_genome::data::containers::brain_region::BrainRegionContainer;
 use crate::feagi_genome::data::containers::cortical_area::CorticalAreaContainer;
@@ -32,6 +45,33 @@ use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::i
 use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
 use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::SMVoxelToVoxelSynaptogenesisGeneratorTag;
 use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::synaptogenesis::VoxelToVoxelSynaptogenesis;
+
+/// The birth number of the memory in each slot of a memory area, None for an empty slot. None for other areas
+pub(in crate::feagi_genome::data::genomes) fn memory_births<FIQ: FeagiIndexQuantization>(
+    neurogenesis: &CorticalTypedEnum<CSTNeurogenesisTag<NMNeurogenesisStorageOrGeneratorTag<FIQ>>>,
+) -> Option<Vec<Option<u32>>> {
+    let CorticalTypedEnum::Processing(CTProcessingEnum::Memory(CSTProcessingMemoryNMEnum::FeagiLegacyMemory(NMFeagiLegacyMemoryQuantEnum::Standard32Bit(
+        memory,
+    )))) = neurogenesis
+    else {
+        return None;
+    };
+    // A memory area without saved data holds no memories
+    let NeurogenesisStorageOrGenerator::Storage(storage) = memory else {
+        return Some(Vec::new());
+    };
+    let layout = storage.get_neuron_layout();
+    let slots = 0..layout.get_number_neurons_to_allocate_for().quant_to_usize();
+    Some(
+        slots
+            .map(|slot| {
+                let neuron: NMFeagiLegacyMemoryDataNeuronInternal<NMFeagiLegacyMemoryQuantStandard32Bit> =
+                    storage.spawn_neuron_data_at(layout, &CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(slot)).0;
+                neuron.memory.is_in_use().then_some(neuron.memory.birth_number)
+            })
+            .collect(),
+    )
+}
 
 /// The generator of an entry once more. What it learned, and what belongs to the running brain, starts over
 fn copy_of<FIQ: FeagiIndexQuantization>(
@@ -131,6 +171,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             modulators: modulators.clone(),
             unit_owners: unit_owners.clone(),
             owner_scope: owner_scope.clone(),
+            learned: None,
         }
     }
 }
@@ -222,6 +263,9 @@ fn add_range<FIQ: FeagiIndexQuantization>(
 
 //region Planning the steps of a read out
 
+/// The links read for one learned mapping
+type ReadLinks<FIQ> = (CorticalMappingLearnedMappingIdentifier, StoredLearnedSources<<FIQ as FeagiIndexQuantization>::NeuronIndexCountQuant>);
+
 /// The most bytes one step reads out, as the next burst waits for the copy
 pub(super) const MOST_BYTES_PER_STEP: usize = 2 * 1024 * 1024;
 /// What each area or range of a step counts besides its data, so that many tiny ones are bounded too
@@ -295,6 +339,9 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
     pub(in crate::feagi_genome) async fn to_storage_full(&mut self, connectome: bool) -> Result<GenomeStorageFull<FIQ>, ReadOutError<FIQ>> {
         let genome = self.to_storage();
 
+        // Before the areas: see [`Self::keep_links_of_held_memories`]
+        let links = self.read_learned_links(&genome).await?;
+
         // Read in the order the areas are gone through below
         let areas: Vec<_> = genome.cortical_areas.into_iter().collect();
         let mut wanted = Vec::new();
@@ -351,6 +398,8 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             mappings_voxel_to_voxel.insert(id, CorticalMappingVoxelToVoxelContainer::new(entries));
         }
 
+        let learned = Self::keep_links_of_held_memories(&genome.memory_inputs, &cortical_areas, links);
+
         Ok(GenomeStorageFull {
             target_frequency: genome.target_frequency,
             root_brain_region: genome.root_brain_region,
@@ -363,29 +412,91 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             modulators: genome.modulators,
             unit_owners: genome.unit_owners,
             owner_scope: genome.owner_scope,
+            learned: Some(learned),
         })
     }
 
-    /// What the brain holds that the copy of [`Self::to_storage_full`] does not
-    pub(in crate::feagi_genome) async fn left_out(&mut self, connectome: bool) -> Result<LeftOut, ReadOutError<FIQ>> {
-        let mut left_out = LeftOut { run_state: connectome, ..LeftOut::default() };
-        let learned: Vec<_> = self.learned_mappings.keys().map(|pair| (pair.source, pair.destination)).collect();
-        for (source, destination) in learned {
-            let report = self.query_learned_mapping(source, destination).await.map_err(ReadOutError::Connectome)?;
-            if report.is_some_and(|report| report.links > 0) {
-                left_out.learned_links = true;
-                break;
-            }
+    /// The links of every learned mapping, in the order of the learned mappings. Read while the brain runs, in steps that
+    /// each copy about [`MOST_BYTES_PER_STEP`] of links at the most
+    async fn read_learned_links(&mut self, genome: &GenomeStorageLite<FIQ>) -> Result<Vec<ReadLinks<FIQ>>, ReadOutError<FIQ>> {
+        let mut mappings = Vec::with_capacity(genome.learned_mappings.len());
+        for mapping in genome.learned_mappings.keys() {
+            mappings.push((mapping.sort_key().map_err(|_| ReadOutError::Mismatch)?, *mapping));
         }
-        let replaying: Vec<_> = self.memory_inputs.iter().filter(|(_, input)| input.twin.is_some()).map(|(id, _)| id.memory).collect();
-        for memory in replaying {
-            let report = self.query_memory_area(&memory).await.map_err(ReadOutError::Connectome)?;
-            if report.is_some_and(|report| report.memories > 0) {
-                left_out.replay_patterns = true;
-                break;
+        mappings.sort_by(|left, right| left.0.cmp(&right.0));
+        let most_links = MOST_BYTES_PER_STEP / size_of::<StoredLearnedLink<FIQ::NeuronIndexCountQuant, f32>>();
+
+        let mut read = Vec::new();
+        for (_, mapping) in mappings {
+            let index_of = |id| self.cortical_areas.get(id).map(|(_, context)| context.cortical_area_index).ok_or(ReadOutError::Mismatch);
+            let (source_index, destination_index) = (index_of(&mapping.source)?, index_of(&mapping.destination)?);
+            let slots = genome
+                .cortical_areas
+                .get(&mapping.source)
+                .map(|area| match area.neurogenesis.get_layout_cortical_context::<FIQ>() {
+                    CorticalLayoutContextEnum::Linear(count) => count.quant_to_usize(),
+                    CorticalLayoutContextEnum::Voxel(dimensions) => {
+                        dimensions.as_slice().iter().map(|side| side.quant_to_usize()).product()
+                    }
+                })
+                .ok_or(ReadOutError::Mismatch)?;
+
+            let mut sources = Vec::new();
+            let mut first = 0;
+            while first < slots {
+                let range = LearnedLinkRange {
+                    source_index,
+                    destination_index,
+                    first: CorticalAreaNeuronLocalIndex::quant_from_usize_unchecked(first),
+                    count: CorticalAreaNeuronCount::quant_from_usize_unchecked(slots - first),
+                    most_links: SynapseCount::quant_from_usize_unchecked(most_links),
+                };
+                let step = ConnectomeReshapeStepLearnedLinksReadOut { ranges: vec![range] };
+                let answer = self.request_edit(step.into()).await.map_err(ReadOutError::Connectome)?;
+                let ConnectomeEditResultantEnum::EditConnectomeStep(ConnectomeReshapeStepResultantEnum::LearnedLinksReadOut(mut answer)) = answer else {
+                    return Err(ReadOutError::OtherAnswer);
+                };
+                let (Some(part), true) = (answer.ranges.pop(), answer.ranges.is_empty()) else {
+                    return Err(ReadOutError::OtherAnswer);
+                };
+                first += part.covered.quant_to_usize();
+                let StoredLearnedSources::Float32(part) = part.sources;
+                sources.extend(part);
             }
+            read.push((mapping, StoredLearnedSources::Float32(sources)));
         }
-        Ok(left_out)
+        Ok(read)
+    }
+
+    /// The links whose two memories are still in the areas, which were read after the links. A link is only freed with one of
+    /// its memories, so those kept were all there at once: within the mapping's limit and no pair twice
+    pub(super) fn keep_links_of_held_memories(
+        memory_inputs: &HashMap<CorticalMappingMemoryInputIdentifier, CorticalMappingMemoryInput>,
+        areas: &HashMap<CorticalIdentifier, CorticalAreaContainer<FIQ, NMNeurogenesisStorageOrGeneratorTag<FIQ>>>,
+        links: Vec<ReadLinks<FIQ>>,
+    ) -> StoredLearned<FIQ::NeuronIndexCountQuant> {
+        // By slot, the birth number of the memory in it. An area that holds no memories has 0 everywhere
+        let births: HashMap<CorticalIdentifier, Vec<Option<u32>>> =
+            areas.iter().filter_map(|(id, area)| Some((*id, memory_births::<FIQ>(&area.neurogenesis)?))).collect();
+        let is_held = |area: &CorticalIdentifier, slot: usize, birth: u32| match births.get(area) {
+            Some(births) => births.get(slot) == Some(&Some(birth)),
+            None => birth == 0,
+        };
+        let links = links
+            .into_iter()
+            .filter_map(|(mapping, StoredLearnedSources::Float32(mut sources))| {
+                sources.retain_mut(|source| {
+                    source.links.retain(|link| is_held(&mapping.destination, link.destination.quant_to_usize(), link.destination_birth));
+                    is_held(&mapping.source, source.source.quant_to_usize(), source.birth) && !source.links.is_empty()
+                });
+                (!sources.is_empty()).then_some((mapping, StoredLearnedSources::Float32(sources)))
+            })
+            .collect();
+        // Replay patterns are not saved yet
+        let replay_patterns_left_out = memory_inputs
+            .iter()
+            .any(|(id, input)| input.twin.is_some() && births.get(&id.memory).is_some_and(|births| births.iter().any(Option::is_some)));
+        StoredLearned { links, replay_patterns_left_out }
     }
 
     /// What each of these areas, given with the bytes it holds, holds, in their order

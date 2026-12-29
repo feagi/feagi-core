@@ -198,6 +198,7 @@ fn saved(brain: &TestBrain) -> Vec<u8> {
         modulators: designer.modulators.clone(),
         unit_owners: designer.unit_owners.clone(),
         owner_scope: designer.owner_scope.clone(),
+        learned: None,
     };
     Saved::Lite(genome).to_file_bytes().unwrap()
 }

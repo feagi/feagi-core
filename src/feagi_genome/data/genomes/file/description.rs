@@ -134,7 +134,7 @@ pub struct GenomeDescription {
 
 /// The file schemas this core reads
 pub const fn supported_genome_schemas() -> &'static [u16] {
-    &[super::schema_11::SCHEMA, GENOME_FILE_SCHEMA]
+    &[super::schema_11::SCHEMA, super::schema_12::SCHEMA, GENOME_FILE_SCHEMA]
 }
 
 /// Loads a genome file as a brain would be loaded, so every reference in it is checked. The forms with what a brain
@@ -399,7 +399,7 @@ mod tests {
         assert_eq!(description.modulators.len(), genome.modulators.len());
         assert!((description.refresh_rate_hz - 37.5).abs() < 1e-6);
         assert!(serde_json::to_string(&description).is_ok());
-        assert_eq!(supported_genome_schemas(), [11, 12]);
+        assert_eq!(supported_genome_schemas(), [11, 12, 13]);
     }
 
     /// `DAMAGED_FILES` says how many, to run more than the default

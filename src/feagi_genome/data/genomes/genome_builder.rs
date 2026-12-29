@@ -972,6 +972,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeBuilder<FIQ> {
             modulators: self.modulators,
             unit_owners: Default::default(),
             owner_scope: None,
+            learned: None,
         }
     }
 
