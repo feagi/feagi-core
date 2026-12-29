@@ -1,7 +1,6 @@
 # FEAGI Core
 
-Framework for Evolutionary Artificial General Intelligence - High-performance 
-Rust libraries shared by various FEAGI applications and runtimes.
+High-performance Rust libraries shared by various FEAGI applications and runtimes.
 
 ## What is FEAGI?
 
@@ -14,26 +13,9 @@ Unlike traditional neural networks, FEAGI:
 - Runs in real-time with spike-based computation
 - Scales from microcontrollers to servers
 
-## Included Crates
-
-FEAGI Core is organized as a workspace of focused crates:
-
-### feagi-agent
-- Server client interfaces for interactions between FEAGI agents and the FEAGI server
-
-TODO the rest description
-
-
-
-## Feature Flags
-
-There are various feature flags for selecting feature sets and target platforms
-
-TODO description
-
 ## Community and Support
 
-- **[Discord](https://discord.gg/PTVC8fyGN8)**
+- **[Discord](https://discord.gg/RktzUqQ7Nm)**
 - **[Website](https://neuraville.com/feagi)**
 
 ## License
