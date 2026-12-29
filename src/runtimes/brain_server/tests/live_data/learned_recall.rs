@@ -160,7 +160,7 @@ fn taught_files() -> ([Vec<u8>; 2], Areas) {
 
 /// Loads the file into a brain, then shows it each picture alone. Gives how often exactly its answer fired, how often anything
 /// did, and the links the loaded brain saves
-fn recall(file: &[u8], areas: &Areas) -> (usize, usize, Vec<(u32, u32, u32, u32, String)>) {
+fn recall(file: &[u8], areas: &Areas) -> (usize, usize, Vec<(u32, u32, u32, Option<u32>, String)>) {
     let (zenoh, rest) = (free_address(), free_address());
     let brain = start_brain_that(zenoh, rest, sensor_to_motor_genome(BURSTS_PER_SECOND), false);
     let (status, reply) = send(rest, "POST", "/v1/genome/upload", file);

@@ -6,9 +6,6 @@ use crate::connectome_basis::synapse_models::voxel_to_voxel::implementations::vo
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
-/// The most links a learned mapping holds when the genome sets none. A saved brain with more is damaged
-pub const DEFAULT_MOST_LEARNED_LINKS: u32 = 1_000_000;
-
 /// One memory's links in one learned mapping, as saved: the memory by slot and birth number, its links in the order they were made
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(bound = "")] // only the number types are written
@@ -18,12 +15,12 @@ pub struct StoredLearnedSource<N: QuantizedUnsignedIntegerTrait, W: QuantizedDec
     pub links: Vec<StoredLearnedLink<N, W>>,
 }
 
-/// One learned link as saved: its destination by slot and birth number (0 outside memory areas), and what it learned
+/// One learned link as saved: its destination by slot, with a birth number if it is a memory, and what it learned
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(bound = "")]
 pub struct StoredLearnedLink<N: QuantizedUnsignedIntegerTrait, W: QuantizedDecimalUnwrappedTrait> {
     pub destination: N,
-    pub destination_birth: u32,
+    pub destination_birth: Option<u32>,
     pub learning: SynapseLearning<W>,
 }
 

@@ -553,7 +553,7 @@ pub struct ConnectomeReshapeStepLearnedMappingAdd<FIQ: FeagiIndexQuantization> {
     pub properties: SMV2VPlasticQuantEnum<SMVoxelToVoxelSynaptogenesisPropertiesTag>,
     /// When what its links pass on arrives
     pub delay: SynapticDelay,
-    /// The most links it holds. None: the default, which is in `learned_links.rs`
+    /// The most links it holds. None: the default of the engine. The genome always gives a number
     pub most_links: Option<NonZeroU32>,
     /// What a mapping removed and added again had counted: the new links it had no room for
     pub links_refused: u32,

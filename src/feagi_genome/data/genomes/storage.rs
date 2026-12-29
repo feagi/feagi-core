@@ -1,4 +1,5 @@
 use crate::feagi_genome::data::genomes::designer::OwnerRecords;
+use core::num::NonZeroU32;
 use crate::feagi_genome::basis::brain_region::{BrainRegionID};
 use crate::feagi_genome::basis::cortical_area::cortical_identifiers::CorticalIdentifier;
 use crate::feagi_genome::data::containers::brain_region::{BrainRegionContainer, BrainRegionContainerUniversalMut, BrainRegionHierarchyContextInner, BrainRegionHierarchyContextRoot};
@@ -21,6 +22,9 @@ use crate::feagi_genome::data::containers::modulator::ModulatorContainer;
 // TODO naming disagreements with team, settle this asap!
 
 //region External Types
+
+/// The most links a learned mapping holds when the genome sets none. The engine is always given a number
+pub(in crate::feagi_genome) const DEFAULT_MOST_LEARNED_LINKS: NonZeroU32 = NonZeroU32::MIN.saturating_add(999_999);
 
 /// A storage genome that cannot store per element data. Light on memory but cannot hold trained
 /// data

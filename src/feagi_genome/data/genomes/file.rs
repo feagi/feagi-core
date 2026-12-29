@@ -2,7 +2,8 @@
 //! Mappers and pairs are rebuilt on load through [`GenomeBuilder`], so all data is checked.
 
 use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
-use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::stored_links::{StoredLearnedSources, DEFAULT_MOST_LEARNED_LINKS};
+use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::feagi_legacy_memory::stored_links::StoredLearnedSources;
+use crate::feagi_genome::data::genomes::storage::DEFAULT_MOST_LEARNED_LINKS;
 use crate::feagi_genome::basis::cortical_mapping::learned_mapping::CorticalMappingLearnedMappingIdentifier;
 use crate::feagi_genome::data::genomes::storage::StoredLearned;
 use crate::feagi_genome::data::genomes::designer::memory_births;
@@ -529,12 +530,8 @@ fn put_learned_into<FIQ: FeagiIndexQuantization, Density: GenesisDensity>(
         if !listed.insert(mapping) {
             return Err(damaged());
         }
-        // As the engine limits a mapping
-        let most_links = learned
-            .most_links
-            .map_or(DEFAULT_MOST_LEARNED_LINKS, |most| most.get())
-            .min(u32::MAX - 1) as usize;
-        let most_links = most_links.min(<FIQ::SynapseIndexCountQuant as QuantizedUnsignedIntegerTrait>::QUANT_MAX_USIZE);
+        // The limit the engine will be given. What an engine can hold of it, it checks when the links are added
+        let most_links = learned.most_links.unwrap_or(DEFAULT_MOST_LEARNED_LINKS).get() as usize;
         let StoredLearnedSources::Float32(sources) = &saved.sources;
         let count = sources.iter().fold(0_usize, |total, source| total.saturating_add(source.links.len()));
         if count > most_links {
@@ -574,19 +571,19 @@ fn check_learned_memories<FIQ: FeagiIndexQuantization>(genome: &GenomeStorageFul
     let Some(learned) = &genome.learned else {
         return Ok(());
     };
-    // By slot, the birth number of the memory in it. Other areas have 0 everywhere. Read once for each area, as many mappings share one
+    // By slot, the birth number of the memory in it. None for other areas, whose links have no birth number. Read once for each area, as many mappings share one
     let mut births = HashMap::new();
     for (mapping, StoredLearnedSources::Float32(sources)) in &learned.links {
         for id in [mapping.source, mapping.destination] {
             births.entry(id).or_insert_with(|| genome.cortical_areas.get(&id).and_then(|area| memory_births::<FIQ>(&area.neurogenesis)));
         }
         let (source_births, destination_births) = (&births[&mapping.source], &births[&mapping.destination]);
-        let is_held = |births: &Option<Vec<Option<u32>>>, slot: usize, birth: u32| match births {
-            Some(births) => births.get(slot) == Some(&Some(birth)),
-            None => birth == 0,
+        let is_held = |births: &Option<Vec<Option<u32>>>, slot: usize, birth: Option<u32>| match births {
+            Some(births) => birth.is_some() && births.get(slot) == Some(&birth),
+            None => birth.is_none(),
         };
         let all_held = sources.iter().all(|source| {
-            is_held(source_births, source.source.quant_to_usize(), source.birth)
+            is_held(source_births, source.source.quant_to_usize(), Some(source.birth))
                 && source.links.iter().all(|link| is_held(destination_births, link.destination.quant_to_usize(), link.destination_birth))
         });
         if !all_held {

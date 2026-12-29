@@ -475,19 +475,19 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
         areas: &HashMap<CorticalIdentifier, CorticalAreaContainer<FIQ, NMNeurogenesisStorageOrGeneratorTag<FIQ>>>,
         links: Vec<ReadLinks<FIQ>>,
     ) -> StoredLearned<FIQ::NeuronIndexCountQuant> {
-        // By slot, the birth number of the memory in it. An area that holds no memories has 0 everywhere
+        // By slot, the birth number of the memory in it. Areas that hold no memories are not listed
         let births: HashMap<CorticalIdentifier, Vec<Option<u32>>> =
             areas.iter().filter_map(|(id, area)| Some((*id, memory_births::<FIQ>(&area.neurogenesis)?))).collect();
-        let is_held = |area: &CorticalIdentifier, slot: usize, birth: u32| match births.get(area) {
-            Some(births) => births.get(slot) == Some(&Some(birth)),
-            None => birth == 0,
+        let is_held = |area: &CorticalIdentifier, slot: usize, birth: Option<u32>| match births.get(area) {
+            Some(births) => birth.is_some() && births.get(slot) == Some(&birth),
+            None => birth.is_none(),
         };
         let links = links
             .into_iter()
             .filter_map(|(mapping, StoredLearnedSources::Float32(mut sources))| {
                 sources.retain_mut(|source| {
                     source.links.retain(|link| is_held(&mapping.destination, link.destination.quant_to_usize(), link.destination_birth));
-                    is_held(&mapping.source, source.source.quant_to_usize(), source.birth) && !source.links.is_empty()
+                    is_held(&mapping.source, source.source.quant_to_usize(), Some(source.birth)) && !source.links.is_empty()
                 });
                 (!sources.is_empty()).then_some((mapping, StoredLearnedSources::Float32(sources)))
             })

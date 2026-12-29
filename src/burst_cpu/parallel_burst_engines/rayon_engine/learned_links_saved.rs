@@ -33,26 +33,43 @@ fn bytes_per_learned_link<FIQ: FeagiIndexQuantization>() -> usize {
     core::mem::size_of::<LearnedLink<Neuron<FIQ>, Synapse<FIQ>, Weight>>() + core::mem::size_of::<LearnedLinkSource<Synapse<FIQ>>>()
 }
 
-/// What the places at one end of a mapping hold, by slot: a birth number, or None for no memory. Other areas always have 0
-fn births<FIQ: FeagiIndexQuantization>(
+/// What the places at one end of a mapping hold
+enum Places {
+    /// By slot, the birth number of the memory, or None for no memory
+    Memories(Vec<Option<u32>>),
+    /// An area without memories, with this many neurons. They have no birth number
+    Neurons(usize),
+}
+
+impl Places {
+    /// Whether what a saved link names is still in this place. None: the area has no such place
+    fn holds(&self, place: usize, birth: Option<u32>) -> Option<bool> {
+        match self {
+            Places::Memories(births) => births.get(place).map(|now| birth.is_some() && *now == birth),
+            Places::Neurons(count) => (place < *count).then_some(birth.is_none()),
+        }
+    }
+}
+
+fn places<FIQ: FeagiIndexQuantization>(
     allocator: &RayonConnectomeAllocator<FIQ>,
     area: Area<FIQ>,
     data: &RayonConnectome<FIQ>,
-) -> Result<Vec<Option<u32>>, ConnectomeReshapeError<FIQ>> {
+) -> Result<Places, ConnectomeReshapeError<FIQ>> {
     let details = allocator.area_details(&area)?;
     let NMKind::FeagiLegacyMemory(kind) = details.neuron_model else {
-        return Ok(vec![Some(0); number_neurons(details)]);
+        return Ok(Places::Neurons(number_neurons(details)));
     };
     let memory = data.memory_areas.find(area).ok_or(ConnectomeReshapeError::UnknownFailure)?;
     let slots = memory.model_neuron_start..memory.model_neuron_start + memory.slots;
     with_memory_model!(kind, NM => {
         let neurons = NM::neurons(&data.neuron_model_data).store().as_slice();
-        Ok(neurons
+        Ok(Places::Memories(neurons
             .get(slots)
             .ok_or(ConnectomeReshapeError::UnknownFailure)?
             .iter()
             .map(|neuron| neuron.internal.memory.is_in_use().then_some(neuron.internal.memory.birth_number))
-            .collect())
+            .collect()))
     })
 }
 
@@ -67,7 +84,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
         let mut ranges = Vec::with_capacity(step.ranges.len());
         for range in step.ranges {
             self.area_details(&range.source_index)?;
-            self.area_details(&range.destination_index)?;
+            let into_memories = matches!(self.area_details(&range.destination_index)?.neuron_model, NMKind::FeagiLegacyMemory(_));
             let mapping = data
                 .learned_mappings
                 .find_mut(range.source_index, range.destination_index)
@@ -107,7 +124,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
                     store.visit(slot as u32, |link| {
                         out.push(StoredLearnedLink {
                             destination: link.destination,
-                            destination_birth: link.destination_birth,
+                            destination_birth: into_memories.then_some(link.destination_birth),
                             learning: link.learning,
                         });
                         LearnedLinkVisit::Keep
@@ -141,8 +158,8 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
         let StoredLearnedSources::Float32(sources) = step.sources;
 
         //region Checks, which change nothing
-        let source_births = births(self, source_index, data)?;
-        let destination_births = births(self, destination_index, data)?;
+        let source_places = places(self, source_index, data)?;
+        let destination_places = places(self, destination_index, data)?;
         let mapping = data
             .learned_mappings
             .find_mut(source_index, destination_index)
@@ -152,12 +169,12 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
         let mut links_dropped = 0u32;
         for source in &sources {
             let slot = source.source.quant_to_usize();
-            let now = source_births.get(slot).ok_or(ConnectomeReshapeError::LearnedLinkOutsideArea(source_index))?;
+            let source_held = source_places.holds(slot, Some(source.birth)).ok_or(ConnectomeReshapeError::LearnedLinkOutsideArea(source_index))?;
             for link in &source.links {
-                let destination = destination_births
-                    .get(link.destination.quant_to_usize())
+                let destination_held = destination_places
+                    .holds(link.destination.quant_to_usize(), link.destination_birth)
                     .ok_or(ConnectomeReshapeError::LearnedLinkOutsideArea(destination_index))?;
-                if *now == Some(source.birth) && *destination == Some(link.destination_birth) {
+                if source_held && destination_held {
                     kept.push((slot, source.birth, *link));
                 } else {
                     links_dropped = links_dropped.saturating_add(1);
@@ -234,7 +251,7 @@ impl<FIQ: FeagiIndexQuantization> ConnectomeReshapeStepHandler<FIQ, ConnectomeRe
                 store.free_all(slot as u32);
             }
             store.set_birth(slot as u32, birth);
-            let added = store.add(slot as u32, LearnedLink::new(link.destination, link.destination_birth, link.learning));
+            let added = store.add(slot as u32, LearnedLink::new(link.destination, link.destination_birth.unwrap_or(0), link.learning));
             added.map_err(|_| ConnectomeReshapeError::UnknownFailure)?;
             if let Some(word) = has_links.get_mut(slot / 64) {
                 *word |= 1 << (slot % 64);
@@ -358,6 +375,29 @@ mod tests {
     }
 
     #[test]
+    fn a_link_to_the_memory_with_birth_number_0_is_not_a_link_outside_memories() {
+        let mut from = brain(true);
+        let (into_memories, into_neurons) = (read(&mut from, MEM, 100), read(&mut from, ORD, 100));
+        let births = |sources: &Sources| sources.iter().flat_map(|source| source.links.iter().map(|link| link.destination_birth)).collect::<Vec<_>>();
+        assert!(births(&into_memories).contains(&Some(0)), "{:?}", births(&into_memories));
+        assert!(births(&into_memories).iter().all(Option::is_some));
+        assert!(!births(&into_neurons).is_empty() && births(&into_neurons).iter().all(Option::is_none));
+
+        let mut onto = fresh();
+        for (to, sources) in [(MEM, &into_memories), (ORD, &into_neurons)] {
+            assert!(matches!(put(&mut onto, to, sources.clone()), Ok(0)));
+            assert_eq!(&read(&mut onto, to, 100), sources);
+        }
+        // Named the other way round, a link names nothing that is there
+        let mut swapped = into_memories.clone();
+        swapped[0].links[0].destination_birth = None;
+        assert!(matches!(put(&mut fresh(), MEM, swapped), Ok(1)));
+        let mut swapped = into_neurons.clone();
+        swapped[0].links[0].destination_birth = Some(0);
+        assert!(matches!(put(&mut fresh(), ORD, swapped), Ok(1)));
+    }
+
+    #[test]
     fn links_read_in_any_ranges_are_put_back_with_the_same_ends_and_weights() {
         let mut old = brain(true);
         for to in DESTINATIONS {
@@ -464,9 +504,9 @@ mod tests {
             assert_eq!(put(&mut new, to, other_source).ok(), Some(lost as u32));
             assert_eq!(links(&mut new, MEM, to).len(), total - lost);
 
-            // A destination born at another time, which for an ordinary area means not 0
+            // A destination born at another time, which for an ordinary area means any birth number
             let mut other_destination = whole.clone();
-            other_destination[0].links[0].destination_birth += 100;
+            other_destination[0].links[0].destination_birth = Some(other_destination[0].links[0].destination_birth.unwrap_or(0) + 100);
             let mut new = fresh();
             assert_eq!(put(&mut new, to, other_destination).ok(), Some(1));
             assert_eq!(links(&mut new, MEM, to).len(), total - 1);

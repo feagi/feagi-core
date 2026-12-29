@@ -52,7 +52,7 @@ use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::i
 use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::implementations::SMV2VData;
 use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::payload_tag::{SMVoxelToVoxelSynaptogenesisGeneratorTag, SMVoxelToVoxelSynaptogenesisStorageOrGeneratorTag};
 use crate::feagi_connectome::connectome_basis::synapse_models::voxel_to_voxel::EngineAxonBundleIndex;
-use crate::feagi_genome::data::genomes::storage::{GenomeStorage, GenomeStorageLiteOrFull};
+use crate::feagi_genome::data::genomes::storage::{GenomeStorage, GenomeStorageLiteOrFull, DEFAULT_MOST_LEARNED_LINKS};
 use crate::feagi_genome::data::genomes::storage::sealed::GenesisDensity;
 
 /// Edits sent ahead of their answers, the connectome's request queue
@@ -972,7 +972,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeDesigner<FIQ> {
             destination_index,
             properties: SMV2VPlasticQuantEnum::Float32(learned.properties.clone()),
             delay: learned.delay,
-            most_links: learned.most_links,
+            most_links: Some(learned.most_links.unwrap_or(DEFAULT_MOST_LEARNED_LINKS)),
             links_refused,
             was_ever_full,
         };

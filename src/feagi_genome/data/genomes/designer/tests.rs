@@ -5411,7 +5411,7 @@ fn a_connection_made_for_other_sizes_is_refused_not_built() {
 }
 
 /// Every saved link: its mapping, its two memories by slot and birth number, and what it learned
-type KeepsLearnedFormsLink = (CorticalMappingLearnedMappingIdentifier, u32, u32, u32, u32, SynapseLearning<f32>);
+type KeepsLearnedFormsLink = (CorticalMappingLearnedMappingIdentifier, u32, u32, u32, Option<u32>, SynapseLearning<f32>);
 
 fn keeps_learned_forms_links(full: &GenomeStorageFull<F>) -> Vec<KeepsLearnedFormsLink> {
     let learned = full.learned().expect("a saved brain says what it holds");
@@ -5502,7 +5502,7 @@ fn keeps_learned_forms_a_link_of_a_memory_that_is_not_held_is_not_saved() {
     of_another.birth += 100;
     sources.push(of_another);
     let mut gone = sources[0].links[0];
-    gone.destination_birth += 100;
+    gone.destination_birth = Some(gone.destination_birth.unwrap_or(0) + 100);
     sources[0].links.push(gone);
     let kept = GenomeDesigner::<F>::keep_links_of_held_memories(&held.memory_inputs, &held.cortical_areas, stale);
     assert!(kept.links == learned.links, "only the links of held memories");
@@ -5523,7 +5523,7 @@ fn keeps_learned_forms_hostile_learned_links_are_refused_while_the_file_is_read(
         ("destination out of range", |sources, _, _| sources[0].links[0].destination = 3 * 2),
         ("source without a memory", |sources, _, empty| sources[0].source = empty),
         ("another source birth", |sources, _, _| sources[0].birth += 1),
-        ("another destination birth", |sources, _, _| sources[0].links[0].destination_birth += 1),
+        ("another destination birth", |sources, _, _| sources[0].links[0].destination_birth = Some(sources[0].links[0].destination_birth.map_or(0, |birth| birth + 1))),
         ("a weight that is no number", |sources, _, _| sources[0].links[0].learning.weight = f32::NAN),
         ("an endless weight", |sources, _, _| sources[0].links[0].learning.weight = f32::INFINITY),
         ("a weight below 0", |sources, _, _| sources[0].links[0].learning.weight = -1.0),

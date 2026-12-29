@@ -66,7 +66,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorage<FIQ, GenesisDensityStorageOrGene
 
 impl GenomeStorage<FeagiIndexQuantizationLegacy, GenesisDensityStorageOrGenerator> {
     /// Every learned link as (source slot, source birth, destination slot, destination birth, what it learned)
-    pub(crate) fn link_list(&self) -> Vec<(u32, u32, u32, u32, String)> {
+    pub(crate) fn link_list(&self) -> Vec<(u32, u32, u32, Option<u32>, String)> {
         let mappings = self.learned.iter().flat_map(|learned| &learned.links);
         mappings
             .flat_map(|(_, StoredLearnedSources::Float32(sources))| sources)
@@ -98,7 +98,7 @@ impl GenomeStorage<FeagiIndexQuantizationLegacy, GenesisDensityStorageOrGenerato
                 sources[0].links.push(again);
             },
             |sources, _| sources[0].birth += 1,
-            |sources, _| sources[0].links[0].destination_birth += 1,
+            |sources, _| sources[0].links[0].destination_birth = Some(sources[0].links[0].destination_birth.map_or(0, |birth| birth + 1)),
             |sources, _| sources[0].links[0].learning.weight = f32::NAN,
             |sources, _| sources[0].links[0].learning.weight = -1.0,
             |sources, _| sources[0].links[0].learning.trace = f32::INFINITY,
