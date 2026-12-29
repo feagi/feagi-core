@@ -71,13 +71,54 @@ use crate::basis::create_wrapped_quantized_signed_integer;
 #[allow(unused_imports)]
 use crate::basis::create_wrapped_quantized_unsigned_integer;
 use crate::basis::feagi_message;
+/// How many neurons an area has and which of them is meant, as in what a chip's burst loop gets and sends
+#[cfg(feature = "burst-esp32")]
+pub mod neurons {
+    pub use crate::basis::neurons::{CorticalAreaNeuronCount, CorticalAreaNeuronLocalIndex};
+}
+#[cfg(not(feature = "burst-esp32"))]
 #[allow(unused_imports)]
 use crate::basis::neurons;
+/// Where a voxel is in its area, to ask the area's layout for its neurons
+#[cfg(feature = "feagi-io-units")]
+pub mod voxels {
+    pub use crate::basis::voxels::{CorticalAreaVoxelCoordinates, CorticalAreaVoxelLinearIndex};
+}
+/// To make and read the numbers in counts and indices
+#[cfg(any(feature = "burst-esp32", feature = "feagi-io-units"))]
+pub mod prelude {
+    pub use crate::basis::prelude::QuantizedUnsignedIntegerTrait;
+}
 #[allow(unused_imports)]
 use crate::basis::quantization;
 pub mod parallelism {
     #[cfg(feature = "std")]
     pub use crate::basis::parallelism::block_on_thread;
+    /// What a chip's burst loop and the rest of its firmware talk through
+    #[cfg(feature = "burst-esp32")]
+    pub mod feagi_channel {
+        pub mod base_channels {
+            pub mod base_channels {
+                pub use crate::basis::parallelism::feagi_channel::base_channels::base_channels::{
+                    FeagiChannelReceiver, FeagiChannelTransmitter,
+                };
+            }
+            #[cfg(feature = "embassy")]
+            pub mod implementations {
+                pub mod embassy_channels {
+                    pub use crate::basis::parallelism::feagi_channel::base_channels::implementations::embassy_channels::{
+                        FeagiChannelEmbassy, FeagiEmbassyReceiver, FeagiEmbassyTransmitter,
+                    };
+                }
+            }
+        }
+        pub mod recycling {
+            pub use crate::basis::parallelism::feagi_channel::recycling::Recyclable;
+        }
+        // Code that the request macros generate names more of it, through `::feagi_basis`
+        #[allow(unused_imports)]
+        pub(crate) use crate::basis::parallelism::feagi_channel::*;
+    }
     pub mod feagi_worker {
         pub mod feagi_worker_builder {
             pub use crate::basis::parallelism::feagi_worker::feagi_worker_builder::FeagiWorkerBuilder;
