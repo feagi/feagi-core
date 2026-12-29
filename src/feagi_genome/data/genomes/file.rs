@@ -574,17 +574,20 @@ fn check_learned_memories<FIQ: FeagiIndexQuantization>(genome: &GenomeStorageFul
     let Some(learned) = &genome.learned else {
         return Ok(());
     };
+    // By slot, the birth number of the memory in it. Other areas have 0 everywhere. Read once for each area, as many mappings share one
+    let mut births = HashMap::new();
     for (mapping, StoredLearnedSources::Float32(sources)) in &learned.links {
-        // By slot, the birth number of the memory in it. Other areas have 0 everywhere
-        let births = |area| genome.cortical_areas.get(area).and_then(|area| memory_births::<FIQ>(&area.neurogenesis));
-        let (source_births, destination_births) = (births(&mapping.source), births(&mapping.destination));
+        for id in [mapping.source, mapping.destination] {
+            births.entry(id).or_insert_with(|| genome.cortical_areas.get(&id).and_then(|area| memory_births::<FIQ>(&area.neurogenesis)));
+        }
+        let (source_births, destination_births) = (&births[&mapping.source], &births[&mapping.destination]);
         let is_held = |births: &Option<Vec<Option<u32>>>, slot: usize, birth: u32| match births {
             Some(births) => births.get(slot) == Some(&Some(birth)),
             None => birth == 0,
         };
         let all_held = sources.iter().all(|source| {
-            is_held(&source_births, source.source.quant_to_usize(), source.birth)
-                && source.links.iter().all(|link| is_held(&destination_births, link.destination.quant_to_usize(), link.destination_birth))
+            is_held(source_births, source.source.quant_to_usize(), source.birth)
+                && source.links.iter().all(|link| is_held(destination_births, link.destination.quant_to_usize(), link.destination_birth))
         });
         if !all_held {
             let place = StoredDataPlace::LearnedMapping { source: mapping.source, destination: mapping.destination };

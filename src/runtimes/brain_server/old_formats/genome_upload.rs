@@ -319,7 +319,7 @@ impl OldCalls for GenomeUploadRequestCategory {
     fn body_limit(call: &GenomeUploadPathMatch) -> Option<(usize, &'static str)> {
         match call {
             GenomeUploadPathMatch::CreateAmalgamationByFilename(_) => None,
-            // A genome of the old FEAGI may be longer than a genome file, which is checked once it is known which it is
+            // The limit of a genome of the old FEAGI. That of a genome file is checked once it is known which it is
             _ => Some((MAX_OLD_GENOME_BYTES, TOO_LARGE)),
         }
     }

@@ -22,7 +22,7 @@ use crate::feagi_genome::genome_worker::genome_server::requests::category_struct
 use crate::basis::parallelism::feagi_channel::request_response_channel::dynamic::FeagiRequestResponseChannelsAllocBackend;
 use crate::feagi_interop::transport::rest::server::server_basis::{ReadError, Refusal, RestForm, RestReply, SentRequest, WriteRefusal};
 
-const TOO_LARGE: &str = r#"{"error":"FileTooLarge","message":"The file is larger than the limit of 16 MB. The brain is unchanged"}"#;
+const TOO_LARGE: &str = r#"{"error":"FileTooLarge","message":"The file is larger than the limit of 64 MB. The brain is unchanged"}"#;
 
 /// There are no calls that only the old interface had
 pub(crate) type OldCallRequesters = NNull;

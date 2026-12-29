@@ -199,11 +199,11 @@ fn a_bad_file_changes_nothing() {
     other_version[8] = other_version[8].wrapping_add(1);
     let too_large = vec![b'F'; 1];
     let mut new_file_too_large = good.clone();
-    new_file_too_large.resize(16 * 1024 * 1024 + 1, 0);
+    new_file_too_large.resize(64 * 1024 * 1024 + 1, 0);
     // The kind is byte 11 of the header. A design under the kind of a connectome doesn't decode as one
     let mut connectome = good.clone();
     connectome[11] = 2;
-    let cases: [(&str, &str, &[u8], u16, &str); 9] = [
+    let cases: [(&str, &str, &[u8], u16, &str); 10] = [
         ("design marked as a connectome", "/v1/genome/upload", &connectome, 400, "FileDamaged"),
         ("text", "/v1/genome/upload", b"not a genome", 400, "NotAGenome"),
         ("empty JSON object", "/v1/genome/upload", b"{}", 400, "NotAGenome"),
@@ -212,6 +212,7 @@ fn a_bad_file_changes_nothing() {
         ("other layout", "/v1/genome/upload", &other_version, 400, "UnsupportedVersion"),
         ("one byte", "/v1/genome/upload/file", &too_large, 400, "NotAGenome"),
         ("too large", "/v1/genome/upload", &new_file_too_large, 413, "FileTooLarge"),
+        ("too large as a file", "/v1/genome/upload/file", &new_file_too_large, 413, "FileTooLarge"),
         ("no built in", "/v1/genome/upload/barebones", b"", 400, "BuiltInGenomeMissing"),
     ];
     for (name, path, body, expected, error) in cases {

@@ -122,7 +122,7 @@ pub enum GenomeLoadError {
     IsAConnectome,
     #[error("The file has no cortical areas. Choose another file. The brain is unchanged")]
     GenomeWithoutCorticalAreas,
-    #[error("The file is larger than the limit of 16 MB. The brain is unchanged")]
+    #[error("The file is larger than the limit of 64 MB. The brain is unchanged")]
     FileTooLarge,
     #[error("This FEAGI has no such built-in brain. Upload a file instead. The brain is unchanged")]
     BuiltInGenomeMissing,

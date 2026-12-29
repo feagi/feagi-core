@@ -27,7 +27,7 @@ use crate::feagi_connectome::connectome_burst::worker_commands::{ConnectomeReque
 
 /// Longest genome file that is loaded
 // Bytes of a file, not a quantity of the brain: fixed
-pub const MAX_GENOME_FILE_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_GENOME_FILE_BYTES: usize = 64 * 1024 * 1024;
 
 /// The genomes that are part of the program, as genome files
 #[derive(Debug, Clone, Copy, Default)]
@@ -261,3 +261,18 @@ fn part_of<FIQ: FeagiIndexQuantization>(error: &LoadGenomeError<FIQ>) -> GenomeP
 }
 
 //endregion
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::feagi_connectome::connectome_basis::quantization_levels::FeagiIndexQuantizationLegacy;
+
+    /// Asked here, as a web call may refuse a long body before the file is checked
+    #[test]
+    fn a_file_is_refused_for_its_length_only_over_64_mib() {
+        let checked = |length| check::<FeagiIndexQuantizationLegacy>(GenomeSource::Upload(vec![0; length]), &BuiltInGenomes::default()).err();
+        assert!(matches!(checked(16 * 1024 * 1024 + 1), Some(GenomeLoadError::NotAGenome)));
+        assert!(matches!(checked(64 * 1024 * 1024), Some(GenomeLoadError::NotAGenome)));
+        assert!(matches!(checked(64 * 1024 * 1024 + 1), Some(GenomeLoadError::FileTooLarge)));
+    }
+}
