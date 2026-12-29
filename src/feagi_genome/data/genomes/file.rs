@@ -190,7 +190,7 @@ pub enum GenomeFileLoadError {
     IsAConnectome,
     #[error("The data saved for {0} doesn't fit the brain in this file. Choose another file")]
     StoredDataMismatch(StoredDataPlace),
-    #[error("The file is a genome, but holds learned data, so it is damaged. Choose another file")]
+    #[error("This brain file is damaged. Choose another file")]
     LearnedDataInGenome,
     #[error("The file is of unknown kind {0}")]
     UnknownKind(u8),
