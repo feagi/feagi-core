@@ -934,6 +934,12 @@ where
     Ok(bytes)
 }
 
+/// The kind of the genome file that starts with `start`, or `None` if it is not one
+pub(in crate::feagi_genome) fn kind_of_file_start(start: &[u8]) -> Option<GenomeFileKind> {
+    start.strip_prefix(&GENOME_FILE_MARKER)?;
+    GenomeFileKind::of_byte(*start.get(KIND_OFFSET)?)
+}
+
 /// The schema and content of a file of the `expected` kind, after checking its header and checksum
 fn file_content<FIQ: FeagiIndexQuantization>(bytes: &[u8], expected: GenomeFileKind) -> Result<(u16, &[u8]), GenomeFileLoadError> {
     if bytes.len() < GENOME_FILE_HEADER_LENGTH {

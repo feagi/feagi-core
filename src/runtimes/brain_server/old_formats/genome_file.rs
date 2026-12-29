@@ -160,7 +160,7 @@ impl WriteRefusal<GenomeFileError> for OldFormats {
             E::EngineGone | E::EngineDamaged | E::CannotSave | E::CannotWriteFile | E::CannotReadBrain => 500,
             E::NoGenome | E::GenomeLoading => 409,
             E::NotImplemented => 501,
-            E::RegionIdMissing | E::UnknownRegion | E::FileNameNotAllowed | E::WouldOverwriteAnotherFile | E::NoDataFolder => 400,
+            E::RegionIdMissing | E::UnknownRegion | E::FileNameNotAllowed | E::WouldOverwriteAnotherFile | E::WouldOverwriteLearnedBrain | E::NoDataFolder => 400,
         };
         file_refusal(status, error, error.to_string())
     }

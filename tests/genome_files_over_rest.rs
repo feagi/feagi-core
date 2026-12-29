@@ -990,6 +990,39 @@ fn a_block_refused_for_its_position_is_added_when_sent_again() {
 }
 
 #[test]
+fn saving_over_what_was_learned_warns_first() {
+    let folder = std::env::temp_dir().join(format!("feagi-save-learned-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let brain = Brain::start(essentials(), None);
+    for name in ["genome_plus", "connectome"] {
+        let (status, _, file) = raw(brain.address, "GET", &format!("/v1/genome/download_{name}"), &[]);
+        assert_eq!(status, 200, "{name}");
+        let path = folder.join(format!("{name}.genome"));
+        std::fs::write(&path, &file).unwrap();
+        let save = |body: Value| call(brain.address, "POST", "/v1/genome/save", Some(&body));
+        let refused = json!({
+            "error": "WouldOverwriteLearnedBrain",
+            "message": "This name holds a saved brain with what it learned, which was not changed. Saving over it would lose that learning. Choose another name, or choose to overwrite it",
+        });
+        for body in [json!({ "file_path": path }), json!({ "file_path": path, "overwrite": false })] {
+            assert_eq!(save(body), (400, refused.clone()), "{name}");
+            assert_eq!(std::fs::read(&path).unwrap(), file, "{name}");
+        }
+        let (status, saved) = save(json!({ "file_path": path, "overwrite": true }));
+        assert_eq!((status, &saved["message"]), (200, &json!("Genome saved")), "{name}: {saved}");
+        assert_eq!(std::fs::read(&path).unwrap(), brain.download(), "{name}");
+    }
+    // Only a brain file can be overwritten
+    let other = folder.join("notes.genome");
+    std::fs::write(&other, b"not a genome").unwrap();
+    let (status, reply) = call(brain.address, "POST", "/v1/genome/save", Some(&json!({ "file_path": other, "overwrite": true })));
+    assert_eq!((status, &reply["error"]), (400, &json!("WouldOverwriteAnotherFile")), "{reply}");
+    assert_eq!(std::fs::read(&other).unwrap(), b"not a genome");
+    brain.stop();
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
 fn keeps_learned_forms_are_downloaded_under_their_paths() {
     let brain = Brain::start(essentials(), None);
     let paths = [

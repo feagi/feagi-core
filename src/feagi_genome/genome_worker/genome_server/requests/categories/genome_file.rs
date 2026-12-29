@@ -22,6 +22,8 @@ pub enum GenomeFileError {
     FileNameNotAllowed,
     #[error("This name is already used by another file, which was not changed. Choose another name")]
     WouldOverwriteAnotherFile,
+    #[error("This name holds a saved brain with what it learned, which was not changed. Saving over it would lose that learning. Choose another name, or choose to overwrite it")]
+    WouldOverwriteLearnedBrain,
     #[error("FEAGI doesn't know where to save. Choose a folder. The brain is unchanged")]
     NoDataFolder,
     #[error("Choose a circuit to download. The brain is unchanged")]
@@ -243,6 +245,7 @@ define_request_message_category! {
             payload: {
                 genome_title: Option<String>, "Title of the saved copy",
                 file_path: Option<String>, "Defaults to <data folder>/cache/.genome/saved_genome_<milliseconds>.genome",
+                overwrite: Option<bool>, "true: save over a file that holds what a brain learned. If left out, such a save is answered with a warning and the file stays",
             },
             response: {
                 message: String,

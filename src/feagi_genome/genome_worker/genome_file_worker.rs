@@ -13,7 +13,7 @@
 use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome::AmalgamationPendingSummary;
 use crate::feagi_genome::data::containers::brain_region::BrainRegionContainerUniversal;
 use crate::feagi_genome::basis::brain_region::BrainRegionID;
-use crate::feagi_genome::data::genomes::file::{GenomeFileKind, GenomeFileSaveError};
+use crate::feagi_genome::data::genomes::file::{kind_of_file_start, GenomeFileKind, GenomeFileSaveError, GENOME_FILE_HEADER_LENGTH};
 use crate::feagi_genome::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
 use crate::feagi_genome::genome_worker::genome_server::brain_access::BrainAccess;
 use crate::feagi_genome::genome_worker::genome_load::{build, check, check_runnable, clear, BuiltInGenomes, GenomeSource, LoadStep, LoadStepRequester};
@@ -537,7 +537,7 @@ impl<FIQ: FeagiIndexQuantization> GenomeFiles<FIQ> {
             genome.set_title(title);
         }
         self.tell_saving(true);
-        let written = file_bytes(genome).and_then(|bytes| write_genome_file(&target, &bytes));
+        let written = file_bytes(genome).and_then(|bytes| write_genome_file(&target, &bytes, request.overwrite.unwrap_or(false)));
         self.tell_saving(false);
         written?;
         self.file_name = target.file_name().map(|name| name.to_string_lossy().into_owned());
@@ -573,9 +573,9 @@ fn save_target(file_path: Option<&str>, data_folder: Option<&Path>) -> Result<Pa
     Ok(path)
 }
 
-/// Writes `bytes` to a file beside `target`, then gives it that name, so that there is never half a file. Only a new genome file
-/// is overwritten
-fn write_genome_file(target: &Path, bytes: &[u8]) -> Result<(), GenomeFileError> {
+/// Writes `bytes` to a file beside `target`, then gives it that name, so that there is never half a file. Only a genome file
+/// is overwritten, and one with what a brain learned only if `overwrite` says so
+fn write_genome_file(target: &Path, bytes: &[u8], overwrite: bool) -> Result<(), GenomeFileError> {
     use std::io::{ErrorKind, Read, Write};
     let cannot_write = |error: std::io::Error| {
         feagi_error!(component::GENOME, "The genome file can't be written to {}. {error}", target.display());
@@ -589,11 +589,13 @@ fn write_genome_file(target: &Path, bytes: &[u8]) -> Result<(), GenomeFileError>
             let mut start = Vec::new();
             std::fs::File::open(target)
                 .map_err(cannot_write)?
-                .take(crate::feagi_genome::data::genomes::file::GENOME_FILE_MARKER.len() as u64)
+                .take(GENOME_FILE_HEADER_LENGTH as u64)
                 .read_to_end(&mut start)
                 .map_err(cannot_write)?;
-            if start != crate::feagi_genome::data::genomes::file::GENOME_FILE_MARKER {
-                return Err(GenomeFileError::WouldOverwriteAnotherFile);
+            match kind_of_file_start(&start) {
+                None => return Err(GenomeFileError::WouldOverwriteAnotherFile),
+                Some(GenomeFileKind::GenomePlus | GenomeFileKind::Connectome) if !overwrite => return Err(GenomeFileError::WouldOverwriteLearnedBrain),
+                Some(_) => {}
             }
         }
         Err(error) if error.kind() == ErrorKind::NotFound => {}
