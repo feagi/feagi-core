@@ -137,7 +137,8 @@ pub const fn supported_genome_schemas() -> &'static [u16] {
     &[super::schema_11::SCHEMA, GENOME_FILE_SCHEMA]
 }
 
-/// Loads the file as a brain would be loaded, so every reference in it is checked
+/// Loads a genome file as a brain would be loaded, so every reference in it is checked. The forms with what a brain
+/// learned are refused here
 pub fn check_genome_file<FIQ: FeagiIndexQuantization>(bytes: &[u8]) -> Result<(), DescribeGenomeFileError> {
     if bytes.len() > MAX_GENOME_FILE_BYTES {
         return Err(DescribeGenomeFileError::TooLarge);

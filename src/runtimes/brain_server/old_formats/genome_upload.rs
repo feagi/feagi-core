@@ -14,7 +14,7 @@ use crate::feagi_genome::data::genomes::file::GENOME_FILE_MARKER;
 use crate::feagi_genome::genome_worker::genome_file_worker::{Loaded, NotLoaded, Sent, Upload, UploadCalls};
 use crate::feagi_genome::genome_worker::genome_load::GenomeSource;
 use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_upload::{BuiltInName, AMALGAMATION_QUEUED};
-use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_file::GenomeLoadError;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_file::{GenomeLoadError, LeftOut};
 use crate::feagi_interop::transport::rest::server::server_basis::{ReadError, Refusal, RestReply, SentRequest, WriteRefusal};
 use serde::Serialize;
 
@@ -127,6 +127,7 @@ define_request_message_category! {
                 cortical_area_count: u32,
                 brain_region_count: u32,
                 agents_forgotten: u32, "Agents registered in another scope than the one given",
+                left_out: LeftOut, "What the loaded brain lacks because the file doesn't hold it. learned_links: Connections that memory areas learned. replay_patterns: Data needed to play memories back. Both are listed when the file may lack them. run_state: Neuron charges and recent firing, listed only for a connectome file",
                 conversion: Option<ConversionSummary>, "What was converted of a genome of the old FEAGI",
             },
             error: UploadError,
@@ -144,6 +145,7 @@ define_request_message_category! {
                 cortical_area_count: u32,
                 brain_region_count: u32,
                 agents_forgotten: u32, "Agents registered in another scope than the one given",
+                left_out: LeftOut, "What the loaded brain lacks because the file doesn't hold it. learned_links: Connections that memory areas learned. replay_patterns: Data needed to play memories back. Both are listed when the file may lack them. run_state: Neuron charges and recent firing, listed only for a connectome file",
                 conversion: Option<ConversionSummary>, "What was converted of a genome of the old FEAGI",
             },
             error: UploadError,
@@ -204,6 +206,7 @@ impl UploadCalls for OldUploads {
                 cortical_area_count: loaded.cortical_area_count,
                 brain_region_count: loaded.brain_region_count,
                 agents_forgotten: loaded.agents_forgotten,
+                left_out: loaded.left_out,
                 conversion,
             })),
             UploadCall::UploadFile => {
@@ -211,6 +214,7 @@ impl UploadCalls for OldUploads {
                     cortical_area_count: loaded.cortical_area_count,
                     brain_region_count: loaded.brain_region_count,
                     agents_forgotten: loaded.agents_forgotten,
+                    left_out: loaded.left_out,
                     conversion,
                 }))
             }
@@ -295,12 +299,14 @@ impl OldCalls for GenomeUploadRequestCategory {
                 reply.brain_region_count,
                 &reply.conversion,
                 reply.agents_forgotten,
+                reply.left_out,
             )),
             R::CreateUploadFile(Ok(reply)) => serde_json::to_string(&Uploaded::new(
                 reply.cortical_area_count,
                 reply.brain_region_count,
                 &reply.conversion,
                 reply.agents_forgotten,
+                reply.left_out,
             )),
             _ => return RestReply::AsMessage(response),
         };
@@ -321,6 +327,10 @@ impl OldCalls for GenomeUploadRequestCategory {
 
 fn is_zero(count: &u32) -> bool {
     *count == 0
+}
+
+fn nothing_left_out(left_out: &LeftOut) -> bool {
+    *left_out == LeftOut::default()
 }
 
 /// The names the old FEAGI takes for which built-in brain to add
@@ -349,11 +359,14 @@ struct Uploaded<'a> {
     /// Agents dropped for another scope. The old interface had no such field
     #[serde(skip_serializing_if = "is_zero")]
     agents_forgotten: u32,
+    /// Only for a file with what a brain learned. The old interface had no such field
+    #[serde(skip_serializing_if = "nothing_left_out")]
+    left_out: LeftOut,
 }
 
 impl<'a> Uploaded<'a> {
-    fn new(cortical_area_count: u32, brain_region_count: u32, conversion: &'a Option<ConversionSummary>, agents_forgotten: u32) -> Self {
-        Self { success: true, message: "Genome loaded", cortical_area_count, brain_region_count, conversion, agents_forgotten }
+    fn new(cortical_area_count: u32, brain_region_count: u32, conversion: &'a Option<ConversionSummary>, agents_forgotten: u32, left_out: LeftOut) -> Self {
+        Self { success: true, message: "Genome loaded", cortical_area_count, brain_region_count, conversion, agents_forgotten, left_out }
     }
 }
 

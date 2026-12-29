@@ -1022,6 +1022,46 @@ fn saving_over_what_was_learned_warns_first() {
     std::fs::remove_dir_all(&folder).unwrap();
 }
 
+/// Sends a file as the body, and gives the status and the reply as JSON
+fn send_file(address: SocketAddr, path: &str, file: &[u8]) -> (u16, Value) {
+    let (status, _, reply) = raw(address, "POST", path, file);
+    (status, serde_json::from_slice(&reply).unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&reply).into_owned())))
+}
+
+#[test]
+fn a_file_with_what_was_learned_loads_and_is_refused_as_a_block() {
+    let brain = Brain::start(essentials(), None);
+    let design = brain.download();
+    let forms = [("genome_plus", "IsAGenomePlus", "A Genome+ file", false), ("connectome", "IsAConnectome", "A connectome file", true)];
+    for (name, refusal, named, run_state) in forms {
+        let (status, _, file) = raw(brain.address, "GET", &format!("/v1/genome/download_{name}"), &[]);
+        assert_eq!(status, 200, "{name}");
+        let (status, reply) = send_file(brain.address, "/v1/genome/upload", &file);
+        assert_eq!(status, 200, "{name}: {reply}");
+        // Left out of the reply when nothing is missing
+        let missing = run_state.then(|| json!({ "learned_links": false, "replay_patterns": false, "run_state": true }));
+        assert_eq!(reply.get("left_out"), missing.as_ref(), "{name}");
+        assert_eq!(brain.download(), design, "{name}: the design changed on the way");
+
+        let message = format!("{named} holds a whole brain, so it can't be added as a circuit. Load it as a brain, or choose a genome file. The brain is unchanged");
+        let (status, reply) = send_file(brain.address, "/v1/genome/amalgamation_by_payload", &file);
+        assert_eq!((status, reply), (400, json!({ "error": refusal, "message": message })), "{name}");
+
+        let mut damaged = file.clone();
+        *damaged.last_mut().unwrap() ^= 1;
+        let before = burst_count(brain.address);
+        let (status, reply) = send_file(brain.address, "/v1/genome/upload", &damaged);
+        assert_eq!((status, &reply["error"]), (400, &json!("FileDamaged")), "{name}: {reply}");
+        let started = Instant::now();
+        while burst_count(brain.address) <= before {
+            assert!(started.elapsed() < Duration::from_secs(30), "{name}: the running brain was touched");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(brain.download(), design, "{name}");
+    }
+    brain.stop();
+}
+
 #[test]
 fn keeps_learned_forms_are_downloaded_under_their_paths() {
     let brain = Brain::start(essentials(), None);

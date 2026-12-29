@@ -200,13 +200,11 @@ fn a_bad_file_changes_nothing() {
     let too_large = vec![b'F'; 1];
     let mut new_file_too_large = good.clone();
     new_file_too_large.resize(16 * 1024 * 1024 + 1, 0);
-    // The kind is byte 11 of the header
+    // The kind is byte 11 of the header. A design under the kind of a connectome doesn't decode as one
     let mut connectome = good.clone();
     connectome[11] = 2;
-    let (status, reply) = call(address, "POST", "/v1/genome/upload", &connectome);
-    assert_eq!((status, reply["message"].as_str()), (400, Some("Connectome files can't be loaded yet. The brain is unchanged")), "{reply}");
     let cases: [(&str, &str, &[u8], u16, &str); 9] = [
-        ("connectome", "/v1/genome/upload", &connectome, 400, "IsAConnectome"),
+        ("design marked as a connectome", "/v1/genome/upload", &connectome, 400, "FileDamaged"),
         ("text", "/v1/genome/upload", b"not a genome", 400, "NotAGenome"),
         ("empty JSON object", "/v1/genome/upload", b"{}", 400, "NotAGenome"),
         ("other JSON", "/v1/genome/upload", br#"{"name":"not a brain","values":[1,2]}"#, 400, "NotAGenome"),

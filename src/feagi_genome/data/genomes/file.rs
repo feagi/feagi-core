@@ -882,12 +882,20 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageLiteOrFull<FIQ> {
         let (schema, content) = file_content::<FIQ>(bytes, GenomeFileKind::Genome)?;
         Ok(GenomeStorageLiteOrFull::Lite(decode(schema, content)?))
     }
+
+    /// Reads any of the three forms of a brain file, checked as [`Self::from_file_bytes`] checks a genome. Never panics
+    pub fn from_any_file_bytes(bytes: &[u8]) -> Result<Self, GenomeFileLoadError> {
+        match kind_of_file_start(bytes) {
+            Some(kind @ (GenomeFileKind::GenomePlus | GenomeFileKind::Connectome)) => {
+                Ok(GenomeStorageLiteOrFull::Full(GenomeStorageFull::from_learned_file_bytes(bytes, kind)?))
+            }
+            Some(GenomeFileKind::Genome) | None => Self::from_file_bytes(bytes),
+        }
+    }
 }
 
 impl<FIQ: FeagiIndexQuantization> GenomeStorageFull<FIQ> {
     /// The bytes of a Genome+ or connectome file, laid out as [`GenomeStorageLiteOrFull::to_file_bytes`]
-    // Only tests call the two here, until Genome+ does
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(in crate::feagi_genome) fn to_learned_file_bytes(&self, kind: GenomeFileKind) -> Result<Vec<u8>, GenomeFileSaveError> {
         match kind {
             GenomeFileKind::Genome => Err(GenomeFileSaveError::FullGenomeNotSupported),
@@ -896,7 +904,6 @@ impl<FIQ: FeagiIndexQuantization> GenomeStorageFull<FIQ> {
     }
 
     /// Reads a file of the `expected` learned form, refusing the other kinds by name. Never panics
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(in crate::feagi_genome) fn from_learned_file_bytes(bytes: &[u8], expected: GenomeFileKind) -> Result<Self, GenomeFileLoadError> {
         let (schema, content) = file_content::<FIQ>(bytes, expected)?;
         match expected {

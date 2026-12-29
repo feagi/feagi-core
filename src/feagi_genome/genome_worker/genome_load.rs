@@ -6,10 +6,10 @@
 
 use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome::AmalgamationPendingSummary;
 use crate::feagi_genome::data::genomes::designer::{GenomeConnectomeEditError, GenomeDesigner, LoadGenomeError};
-use crate::feagi_genome::data::genomes::file::GenomeFileLoadError;
+use crate::feagi_genome::data::genomes::file::{kind_of_file_start, GenomeFileKind, GenomeFileLoadError};
 use crate::feagi_genome::basis::brain_region::BrainRegionID;
 use crate::feagi_genome::data::genomes::storage::{GenomeStorageLite, GenomeStorageLiteOrFull};
-use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_file::{GenomeLoadError, OwnerDamage, GenomePart};
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_file::{GenomeLoadError, OwnerDamage, GenomePart, LeftOut};
 use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::exclusive_power::quantizations::NMExclusivePowerQuantKind;
 use crate::feagi_connectome::connectome_basis::neuron_models::neuron_models::{NMEnum, NMKind};
 use crate::basis::feagi_error;
@@ -101,6 +101,8 @@ pub(in crate::feagi_genome) struct Checked<FIQ: FeagiIndexQuantization> {
     pub genome: GenomeStorageLiteOrFull<FIQ>,
     pub cortical_areas: u32,
     pub brain_regions: u32,
+    /// What the brain had that the file does not hold
+    pub left_out: LeftOut,
 }
 
 /// Everything that can be told before the old brain is touched
@@ -109,6 +111,7 @@ pub(in crate::feagi_genome) fn check<FIQ: FeagiIndexQuantization>(
     built_ins: &BuiltInGenomes,
 ) -> Result<Checked<FIQ>, GenomeLoadError> {
     let built_in = |genome: Option<&'static [u8]>| read_file::<FIQ>(genome.ok_or(GenomeLoadError::BuiltInGenomeMissing)?);
+    let connectome = matches!(&source, GenomeSource::Upload(bytes) if kind_of_file_start(bytes) == Some(GenomeFileKind::Connectome));
     let genome = match source {
         GenomeSource::Barebones => built_in(built_ins.barebones)?,
         GenomeSource::Essential => built_in(built_ins.essential)?,
@@ -128,7 +131,20 @@ pub(in crate::feagi_genome) fn check<FIQ: FeagiIndexQuantization>(
     };
     // u32 holds the area count of every index level, and regions have no quantization type
     let count = |number: usize| u32::try_from(number).map_err(|_| GenomeLoadError::FileTooLarge);
-    Ok(Checked { genome, cortical_areas: count(cortical_areas)?, brain_regions: count(brain_regions)? })
+    let left_out = left_out_of(&genome, connectome);
+    Ok(Checked { genome, cortical_areas: count(cortical_areas)?, brain_regions: count(brain_regions)?, left_out })
+}
+
+/// What a learned file of this brain does not hold. A file holds neither learned links nor replay patterns
+fn left_out_of<FIQ: FeagiIndexQuantization>(genome: &GenomeStorageLiteOrFull<FIQ>, connectome: bool) -> LeftOut {
+    match genome {
+        GenomeStorageLiteOrFull::Lite(_) => LeftOut::default(),
+        GenomeStorageLiteOrFull::Full(genome) => LeftOut {
+            learned_links: !genome.get_learned_mappings().is_empty(),
+            replay_patterns: genome.get_memory_inputs().values().any(|input| input.twin.is_some()),
+            run_state: connectome,
+        },
+    }
 }
 
 /// What the neural engine runs. It refuses the others itself, but in a load the old brain is gone by then
@@ -162,7 +178,7 @@ pub(in crate::feagi_genome) fn check_runnable<FIQ: FeagiIndexQuantization>(genom
 }
 
 fn read_file<FIQ: FeagiIndexQuantization>(bytes: &[u8]) -> Result<GenomeStorageLiteOrFull<FIQ>, GenomeLoadError> {
-    GenomeStorageLiteOrFull::from_file_bytes(bytes).map_err(|error| {
+    GenomeStorageLiteOrFull::from_any_file_bytes(bytes).map_err(|error| {
         feagi_error!(component::GENOME, "The genome file can't be loaded. {error}");
         match error {
             GenomeFileLoadError::WrongMarker => GenomeLoadError::NotAGenome,

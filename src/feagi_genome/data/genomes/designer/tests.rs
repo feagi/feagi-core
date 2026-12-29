@@ -3345,7 +3345,7 @@ fn keeps_learned_forms_a_brain_with_odd_numbers_bursts() {
 //region Read out from a running brain
 
 use crate::feagi_genome::genome_worker::genome_file_worker::{GenomeFileWorkerBuilder, GenomeLoading};
-use crate::feagi_genome::genome_worker::genome_load::{create_load_step_channels, BuiltInGenomes};
+use crate::feagi_genome::genome_worker::genome_load::{check, check_runnable, create_load_step_channels, BuiltInGenomes, GenomeSource};
 use crate::feagi_genome::genome_worker::genome_server::brain_access::BrainAccess;
 use crate::feagi_genome::genome_worker::genome_server::genome_copy::{answer_genome_copy, create_genome_copy_channels, GenomeCopyQuestion, GenomeCopyRequester, GenomeCopyResponder};
 use crate::feagi_genome::genome_worker::genome_server::requests::categories::cortical_area::{CorticalAreaEdit, CorticalAreaRequests, CorticalAreaResponses, EditCorticalAreaFeagiRequestMessage, OwnCorticalAreaChanges};
@@ -3494,6 +3494,24 @@ fn keeps_learned_forms_a_running_brain_comes_back_from_its_genome_plus_and_conne
             copy.stop();
         }
     }
+}
+
+/// The checks of a load take both learned forms, and say what each file does not hold
+#[test]
+fn keeps_learned_forms_the_checks_of_a_load_take_them_and_say_what_is_left_out() {
+    let (genome, _) = keeps_learned_forms_driven(false);
+    let mut brain = TestBrain::new(genome);
+    brain.run(100);
+    for kind in [GenomeFileKind::GenomePlus, GenomeFileKind::Connectome] {
+        let checked = check::<F>(GenomeSource::Upload(brain.file(kind)), &BuiltInGenomes::default()).unwrap_or_else(|error| panic!("{kind:?}: {error}"));
+        let connectome = kind == GenomeFileKind::Connectome;
+        assert_eq!(checked.left_out, LeftOut { learned_links: true, replay_patterns: true, run_state: connectome }, "{kind:?}");
+        assert!(matches!(checked.genome, GenomeStorageLiteOrFull::Full(_)), "{kind:?}");
+        check_runnable(&checked.genome).unwrap();
+    }
+    let design = check::<F>(GenomeSource::Upload(brain.rules()), &BuiltInGenomes::default()).unwrap();
+    assert_eq!(design.left_out, LeftOut::default());
+    brain.stop();
 }
 
 #[test]

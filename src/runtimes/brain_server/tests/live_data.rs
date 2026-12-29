@@ -26,6 +26,8 @@ mod freeze;
 mod gaze;
 #[path = "live_data/genome.rs"]
 mod genome;
+#[path = "live_data/learned_files.rs"]
+mod learned_files;
 #[path = "live_data/lost_motor_values.rs"]
 mod lost_motor_values;
 #[path = "live_data/manual_stimulation.rs"]

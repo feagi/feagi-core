@@ -123,6 +123,8 @@ pub struct Loaded {
     pub brain_region_count: u32,
     /// Agents dropped for having been registered in another scope
     pub agents_forgotten: u32,
+    /// What the brain had that the file does not hold
+    pub left_out: LeftOut,
 }
 
 /// Why an upload left no new brain
@@ -462,7 +464,12 @@ impl<FIQ: FeagiIndexQuantization> GenomeFiles<FIQ> {
         let scope = scope.map(|scope| scope.trim().to_string()).filter(|scope| !scope.is_empty());
         self.step(LoadStep::Scope(scope)).await.map_err(NotLoaded::Load)?;
         let agents_forgotten = self.replace_brain(checked.genome).await.map_err(NotLoaded::Load)?;
-        let loaded = Loaded { cortical_area_count: checked.cortical_areas, brain_region_count: checked.brain_regions, agents_forgotten };
+        let loaded = Loaded {
+            cortical_area_count: checked.cortical_areas,
+            brain_region_count: checked.brain_regions,
+            agents_forgotten,
+            left_out: checked.left_out,
+        };
         self.file_name = file_name;
         Ok((loaded, report))
     }
@@ -501,8 +508,11 @@ impl<FIQ: FeagiIndexQuantization> GenomeFiles<FIQ> {
 
     /// Reads and checks a genome as for a load, and has the manager let it wait. The brain isn't touched
     async fn queue(&mut self, source: GenomeSource) -> Result<String, GenomeLoadError> {
+        let connectome = matches!(&source, GenomeSource::Upload(bytes) if kind_of_file_start(bytes) == Some(GenomeFileKind::Connectome));
+        // A block is a design, without what a brain learned
         let genome = match check::<FIQ>(source, &self.loading.built_in_genomes)?.genome {
             GenomeStorageLiteOrFull::Lite(genome) => genome,
+            GenomeStorageLiteOrFull::Full(_) if connectome => return Err(GenomeLoadError::IsAConnectome),
             GenomeStorageLiteOrFull::Full(_) => return Err(GenomeLoadError::IsAGenomePlus),
         };
         let region = BrainRegionID::new_now();

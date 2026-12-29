@@ -2,7 +2,7 @@
 
 use crate::feagi_genome::genome_worker::genome_file_worker::{Loaded, NotLoaded, Sent, Upload, UploadCalls};
 use crate::feagi_genome::genome_worker::genome_load::GenomeSource;
-use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_file::GenomeLoadError;
+use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_file::{GenomeLoadError, LeftOut};
 use core::convert::Infallible;
 use crate::basis::feagi_basis_proc_common::define_request_message_category;
 
@@ -63,6 +63,7 @@ define_request_message_category! {
                 cortical_area_count: u32,
                 brain_region_count: u32,
                 agents_forgotten: u32, "Agents registered in another scope than the one given",
+                left_out: LeftOut, "What the loaded brain lacks because the file doesn't hold it. learned_links: Connections that memory areas learned. replay_patterns: Data needed to play memories back. Both are listed when the file may lack them. run_state: Neuron charges and recent firing, listed only for a connectome file",
             },
             error: GenomeLoadError,
         },
@@ -79,6 +80,7 @@ define_request_message_category! {
                 cortical_area_count: u32,
                 brain_region_count: u32,
                 agents_forgotten: u32, "Agents registered in another scope than the one given",
+                left_out: LeftOut, "What the loaded brain lacks because the file doesn't hold it. learned_links: Connections that memory areas learned. replay_patterns: Data needed to play memories back. Both are listed when the file may lack them. run_state: Neuron charges and recent firing, listed only for a connectome file",
             },
             error: GenomeLoadError,
         },
@@ -160,12 +162,14 @@ impl UploadCalls for GenomeFileUploads {
                 cortical_area_count: loaded.cortical_area_count,
                 brain_region_count: loaded.brain_region_count,
                 agents_forgotten: loaded.agents_forgotten,
+                left_out: loaded.left_out,
             })),
             UploadCall::UploadFile => {
                 GenomeUploadResponses::CreateUploadFile(result.map(|loaded| CreateUploadFileFeagiRequestMessageResponse {
                     cortical_area_count: loaded.cortical_area_count,
                     brain_region_count: loaded.brain_region_count,
                     agents_forgotten: loaded.agents_forgotten,
+                    left_out: loaded.left_out,
                 }))
             }
         }
