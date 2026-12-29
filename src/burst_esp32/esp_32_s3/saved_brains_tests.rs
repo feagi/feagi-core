@@ -587,7 +587,7 @@ fn a_number_that_isnt_that_of_the_brain_is_damage() {
 /// Programs out there wrote brains of this version, so it has to go on being read as they meant it
 #[test]
 fn a_brain_that_was_stored_in_version_3_is_read() {
-    let stored = include_bytes!("saved_brain_version_3.bin");
+    let stored = include_bytes!("../tests/data/saved_brain_version_3.bin");
     assert_eq!(stored[7], 3);
     let mut original = engine(brain()).unwrap();
     run(&mut original, 20);
