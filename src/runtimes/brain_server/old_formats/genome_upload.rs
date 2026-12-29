@@ -12,7 +12,7 @@ use crate::basis::feagi_basis_proc_common::define_request_message_category;
 use crate::basis::feagi_message::request::feagi_request_response_payloads::FeagiMessageError;
 use crate::feagi_genome::data::genomes::file::GENOME_FILE_MARKER;
 use crate::feagi_genome::genome_worker::genome_file_worker::{Loaded, NotLoaded, Sent, Upload, UploadCalls};
-use crate::feagi_genome::genome_worker::genome_load::GenomeSource;
+use crate::feagi_genome::genome_worker::genome_load::{GenomeSource, MAX_GENOME_FILE_BYTES};
 use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_upload::{BuiltInName, AMALGAMATION_QUEUED};
 use crate::feagi_genome::genome_worker::genome_server::requests::categories::genome_file::{GenomeLoadError, LeftOut};
 use crate::feagi_interop::transport::rest::server::server_basis::{ReadError, Refusal, RestReply, SentRequest, WriteRefusal};
@@ -22,6 +22,21 @@ const TOO_LARGE: &str = r#"{"error":"FileTooLarge","message":"The file is larger
 /// Longest genome of the old FEAGI
 // Bytes of a file, not a quantity of the brain: fixed
 const MAX_OLD_GENOME_BYTES: usize = 64 * 1024 * 1024;
+/// Longest that a web form adds around its one file: two boundaries and the headers of the part
+// Bytes of a web form, not a quantity of the brain: fixed
+const MAX_FORM_ENVELOPE_BYTES: usize = 4 * 1024;
+
+/// The file of a call that takes a web form. Its length is checked here, as the body limit leaves room for the form
+fn sent_file<'a>(content_type: Option<&str>, body: &'a [u8]) -> Result<&'a [u8], UploadError> {
+    let file = match content_type {
+        Some(value) if is_form(content_type) => file_of_form(value, body)?,
+        _ => body,
+    };
+    if file.len() > MAX_GENOME_FILE_BYTES {
+        return Err(UploadError::Load(GenomeLoadError::FileTooLarge));
+    }
+    Ok(file)
+}
 
 /// What was converted of a genome of the old FEAGI and what was left out, in numbers
 // Counts of what an old genome file holds, which no index level of this brain bounds: fixed, in the types of the
@@ -253,11 +268,8 @@ impl OldCalls for GenomeUploadRequestCategory {
                 Ok(CreateAmalgamationByPayloadFeagiRequestMessage::new(body.to_vec()).into())
             }
             GenomeUploadPathMatch::CreateAmalgamationByUpload(_) => {
-                let file = match sent.content_type {
-                    Some(content_type) if is_form(sent.content_type) => file_of_form(content_type, body)
-                        .map_err(|error| ReadError::Refused(GenomeUploadResponses::CreateAmalgamationByUpload(Err(error))))?,
-                    _ => body,
-                };
+                let file = sent_file(sent.content_type, body)
+                    .map_err(|error| ReadError::Refused(GenomeUploadResponses::CreateAmalgamationByUpload(Err(error))))?;
                 Ok(CreateAmalgamationByUploadFeagiRequestMessage::new(file.to_vec()).into())
             }
             GenomeUploadPathMatch::CreateAmalgamationByFilename(_) => {
@@ -280,11 +292,8 @@ impl OldCalls for GenomeUploadRequestCategory {
                 Ok(CreateUploadFeagiRequestMessage::new(body.to_vec(), file_name, scope).into())
             }
             GenomeUploadPathMatch::CreateUploadFile(_) => {
-                let file = match sent.content_type {
-                    Some(content_type) if is_form(sent.content_type) => file_of_form(content_type, body)
-                        .map_err(|error| ReadError::Refused(GenomeUploadResponses::CreateUploadFile(Err(error))))?,
-                    _ => body,
-                };
+                let file = sent_file(sent.content_type, body)
+                    .map_err(|error| ReadError::Refused(GenomeUploadResponses::CreateUploadFile(Err(error))))?;
                 let UploadQuery { file_name, scope } = query();
                 Ok(CreateUploadFileFeagiRequestMessage::new(file.to_vec(), file_name, scope).into())
             }
@@ -319,6 +328,10 @@ impl OldCalls for GenomeUploadRequestCategory {
     fn body_limit(call: &GenomeUploadPathMatch) -> Option<(usize, &'static str)> {
         match call {
             GenomeUploadPathMatch::CreateAmalgamationByFilename(_) => None,
+            // Room for the form around the file, which is checked once it is out of the form
+            GenomeUploadPathMatch::CreateAmalgamationByUpload(_) | GenomeUploadPathMatch::CreateUploadFile(_) => {
+                Some((MAX_OLD_GENOME_BYTES + MAX_FORM_ENVELOPE_BYTES, TOO_LARGE))
+            }
             // The limit of a genome of the old FEAGI. That of a genome file is checked once it is known which it is
             _ => Some((MAX_OLD_GENOME_BYTES, TOO_LARGE)),
         }

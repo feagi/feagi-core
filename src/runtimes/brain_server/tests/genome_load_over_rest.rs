@@ -397,6 +397,37 @@ fn a_form_of_studio_or_the_visualizer_is_loaded() {
     brain.stop();
 }
 
+/// The form around a file doesn't count towards the limit of the file
+#[test]
+fn a_form_is_refused_for_the_length_of_its_file_only() {
+    const MOST: usize = 64 * 1024 * 1024;
+    let brain = Brain::started();
+    let address = brain.address;
+    let areas = areas_of_the_running_brain(address);
+    for path in ["/v1/genome/upload/file", "/v1/genome/amalgamation_by_upload"] {
+        let send = |length: usize| {
+            let mut file = essentials().to_file_bytes().unwrap();
+            file.resize(length, 0);
+            let body = form("b", "file", "application/octet-stream", &file);
+            let (status, text) = raw(address, "POST", path, "multipart/form-data; boundary=b", &body);
+            (status, serde_json::from_str::<Value>(text.trim()).unwrap_or(Value::String(text)))
+        };
+        // Read, and refused for what it holds
+        let (status, reply) = send(MOST);
+        assert_eq!((status, reply["error"].as_str()), (400, Some("FileDamaged")), "{path}: {reply}");
+        // The second one is refused by the length of the body
+        for length in [MOST + 1, MOST + 8 * 1024] {
+            let before = burst_count(address);
+            let (status, reply) = send(length);
+            assert_eq!((status, reply["error"].as_str()), (413, Some("FileTooLarge")), "{path} {length}: {reply}");
+            assert!(burst_count(address) > before, "{path}: the brain was started again");
+        }
+        assert_eq!(areas_of_the_running_brain(address), areas, "{path}");
+        assert_eq!(health(address)["genome_num"], json!(1), "{path}");
+    }
+    brain.stop();
+}
+
 /// A stop waits for the running load, and returns. `Brain::stop` holds the time limit
 #[test]
 fn stopping_during_an_upload_returns() {
