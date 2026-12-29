@@ -358,6 +358,10 @@ pub mod routing {
         }
     }
 
+    fn is_time_out(error: &impl picoserve::io::Error) -> bool {
+        matches!(error.kind(), picoserve::io::ErrorKind::TimedOut)
+    }
+
     //region Group
 
     /// How many requests of slow categories hold a connection at once: one that runs and one that waits. The
@@ -705,6 +709,8 @@ pub mod routing {
                 }
             },
         };
+        // The body didn't come in time, so nothing is asked of anyone
+        let mut timed_out = false;
         let read = if method == FeagiMessageEnum::Read || request.body_connection.content_length() == 0 {
             Some(forms.read(path_match, SentRequest { method, query: request.parts.query().unwrap_or_default(), body: None, content_type: None }).await)
         } else {
@@ -720,15 +726,20 @@ pub mod routing {
             #[cfg(not(feature = "alloc"))]
             let content_type = None;
             let body = request.body_connection.body();
+            let timed_out_reading = |error: picoserve::request::ReadAllBodyError| {
+                matches!(error, picoserve::request::ReadAllBodyError::IO(picoserve::io::ErrorKind::TimedOut))
+            };
             #[cfg(feature = "alloc")]
             let body = if max_body_len.is_some() && !body.entire_body_fits_into_buffer() {
                 long_body.resize(body.content_length(), 0);
-                body.reader().read_exact(&mut long_body).await.ok().map(|()| long_body.as_slice())
+                let read = body.reader().read_exact(&mut long_body).await;
+                timed_out = matches!(&read, Err(picoserve::io::ReadExactError::Other(error)) if is_time_out(error));
+                read.ok().map(|()| long_body.as_slice())
             } else {
-                body.read_all().await.ok().map(|body| &*body)
+                body.read_all().await.map_err(|error| timed_out = timed_out_reading(error)).ok().map(|body| &*body)
             };
             #[cfg(not(feature = "alloc"))]
-            let body = body.read_all().await.ok().map(|body| &*body);
+            let body = body.read_all().await.map_err(|error| timed_out = timed_out_reading(error)).ok().map(|body| &*body);
             match body {
                 Some(body) => Some(forms.read(path_match, SentRequest { method, query: request.parts.query().unwrap_or_default(), body: Some(body), content_type }).await),
                 None => None,
@@ -755,6 +766,10 @@ pub mod routing {
                     .with_content_type("application/json")
                     .write_to(request.body_connection.finalize().await?, response_writer)
                     .await;
+            }
+            None if timed_out => {
+                let message = "The data didn't arrive in time, so nothing was changed. Check your connection, then try again";
+                return write_status(request, response_writer, StatusCode::REQUEST_TIMEOUT, message).await;
             }
             Some(Err(ReadError::Unreadable)) | None => {
                 return write_status(request, response_writer, StatusCode::BAD_REQUEST, "Request payload could not be parsed").await;

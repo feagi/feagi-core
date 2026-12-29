@@ -1,6 +1,6 @@
 #[cfg(any(all(feature = "std", feature = "rest_swagger_ui"), all(feature = "std", feature = "rest_server")))]
 #[allow(dead_code)]
-mod common;
+pub(in crate::feagi_interop) mod common;
 pub(super) mod rest_server_manual;
 pub(super) mod rest_server_requests;
 pub(super) mod rest_server_requests_manual;

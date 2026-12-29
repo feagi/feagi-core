@@ -25,13 +25,30 @@ use crate::basis::{feagi_error, feagi_info};
 
 //region Local Configs
 
-/// One request per TCP connection. The read deadline covers a whole request, body included, so it is
-/// long enough for a large upload over a slow network
+/// One request per TCP connection. `read_request` is the longest a whole request may take to arrive;
+/// [`StdThreadTimer`] ends it sooner by [`ARRIVAL_LIMITS`]
 static CONFIG: picoserve::Config = picoserve::Config::new(picoserve::Timeouts {
-    read_request: picoserve::time::Duration::from_secs(30),
+    read_request: picoserve::time::Duration::from_secs(ARRIVAL_LIMITS.total.as_secs()),
     ..picoserve::Timeouts::const_default()
 })
 .close_connection_after_response();
+
+/// How long a request may take to arrive
+#[derive(Clone, Copy)]
+struct ArrivalLimits {
+    /// For the request line and headers
+    headers: core::time::Duration,
+    /// Without any data, once the headers are there
+    silence: core::time::Duration,
+    /// For the whole request
+    total: core::time::Duration,
+}
+
+const ARRIVAL_LIMITS: ArrivalLimits = ArrivalLimits {
+    headers: core::time::Duration::from_secs(30),
+    silence: core::time::Duration::from_secs(30),
+    total: core::time::Duration::from_secs(600),
+};
 
 /// Requests queued for the server worker. Only `Stop` is ever sent so it doesn't need to be long here
 const REQUEST_QUEUE_CAPACITY: usize = 1;
@@ -74,6 +91,7 @@ pub struct StdRestServerBuilder<Group, Forms = AsMessages, Refusals = NothingRef
     /// The longest request body taken, in bytes. A longer one is answered with 413. With none, a
     /// body has to fit the request buffer (`HTTP_BUFFER_LEN`) beside the request line and headers
     pub max_body_len: Option<usize>,
+    arrival_limits: ArrivalLimits,
     /// The OpenAPI document served at `OPEN_API_JSON_PATH`, built at compile time with
     /// `feagi_open_api_json!` for the same group. Without one, that path is answered with 404
     #[cfg(feature = "rest_open_api")]
@@ -90,6 +108,7 @@ impl<Group> RestServerWorkerBuilder<FeagiRequestResponseChannelsAllocBackend> fo
             accept_poll_interval: DEFAULT_ACCEPT_POLL_INTERVAL,
             web_page_access: WebPageAccess::default(),
             max_body_len: None,
+            arrival_limits: ARRIVAL_LIMITS,
             #[cfg(feature = "rest_open_api")]
             open_api_json: None,
             forms: AsMessages,
@@ -107,6 +126,7 @@ impl<Group, Refusals> StdRestServerBuilder<Group, AsMessages, Refusals> {
             accept_poll_interval: self.accept_poll_interval,
             web_page_access: self.web_page_access,
             max_body_len: self.max_body_len,
+            arrival_limits: self.arrival_limits,
             #[cfg(feature = "rest_open_api")]
             open_api_json: self.open_api_json,
             forms,
@@ -124,6 +144,7 @@ impl<Group, Forms, Refusals> StdRestServerBuilder<Group, Forms, Refusals> {
             accept_poll_interval: self.accept_poll_interval,
             web_page_access: self.web_page_access,
             max_body_len: self.max_body_len,
+            arrival_limits: self.arrival_limits,
             #[cfg(feature = "rest_open_api")]
             open_api_json: self.open_api_json,
             forms: self.forms,
@@ -167,6 +188,7 @@ where
         let accept_poll_interval = self.accept_poll_interval;
         let web_page_access = self.web_page_access;
         let max_body_len = self.max_body_len;
+        let arrival_limits = self.arrival_limits;
         let forms = self.forms;
         let refusals = self.refusals;
         #[cfg(feature = "rest_open_api")]
@@ -187,7 +209,7 @@ where
             // Last, so it covers every route, including the ones added just above
             let router = router.layer(WebPageAccessLayer::new(web_page_access));
 
-            run_rest_server(move || listener.accept(), requests, accept_poll_interval, router)
+            run_rest_server(move || listener.accept(), requests, accept_poll_interval, arrival_limits, router)
         })?;
         Ok((FeagiWorker::new(requester, handle), ()))
     }
@@ -221,6 +243,7 @@ async fn run_rest_server<Router: picoserve::routing::PathRouter>(
     next_connection: impl Fn() -> NextConnection,
     requests: FeagiResponderAlloc<FeagiWorkerRequest<()>, FeagiWorkerResponse<()>>,
     accept_poll_interval: core::time::Duration,
+    arrival_limits: ArrivalLimits,
     router: picoserve::Router<Router>,
 ) {
     //let router = route_brain_visualizer_startup(router);
@@ -230,8 +253,14 @@ async fn run_rest_server<Router: picoserve::routing::PathRouter>(
     // for the bytes of its client. One at a time, a slow or silent client holds up every other request, the
     // health check included, for up to the read deadline. The slots are futures that this one worker polls, so
     // it needs no thread and no lock of its own
-    let slot = || serve_slot(&router, &CONFIG, StdThreadTimer, async || Some(accept(&next_connection, accept_poll_interval, &activity).await));
-    let mut slots: [Pin<&mut _>; CONNECTION_SLOTS] = [pin!(slot()), pin!(slot()), pin!(slot()), pin!(slot())];
+    let arrivals: [Arrival; CONNECTION_SLOTS] = Default::default();
+    let slot = |arrival| {
+        let (next_connection, activity) = (&next_connection, &activity);
+        let timer = StdThreadTimer { arrival, limits: arrival_limits };
+        serve_slot(&router, &CONFIG, timer, async move || Some(accept(next_connection, accept_poll_interval, activity, arrival).await))
+    };
+    let [first, second, third, fourth] = &arrivals;
+    let mut slots: [Pin<&mut _>; CONNECTION_SLOTS] = [pin!(slot(first)), pin!(slot(second)), pin!(slot(third)), pin!(slot(fourth))];
 
     poll_fn(|context| {
         activity.moved.set(false);
@@ -266,6 +295,52 @@ struct Activity {
     failing: Cell<bool>,
 }
 
+/// What one connection has sent so far
+#[derive(Default)]
+struct Arrival {
+    /// When bytes last came
+    heard: Cell<Option<std::time::Instant>>,
+    /// The last byte other than a carriage return ended a line
+    line_start: Cell<bool>,
+    /// The empty line after the headers has come
+    headers_done: Cell<bool>,
+}
+
+impl Arrival {
+    fn take(&self, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        self.heard.set(Some(std::time::Instant::now()));
+        for byte in bytes {
+            if self.headers_done.get() {
+                return;
+            }
+            match byte {
+                b'\n' => self.headers_done.set(self.line_start.replace(true)),
+                b'\r' => {}
+                _ => self.line_start.set(false),
+            }
+        }
+    }
+
+    fn start_over(&self) {
+        self.heard.set(None);
+        self.line_start.set(false);
+        self.headers_done.set(false);
+    }
+
+    /// Whether a request that started to arrive at `start` has run out of time
+    fn overdue(&self, start: std::time::Instant, limits: ArrivalLimits) -> bool {
+        let part = if self.headers_done.get() {
+            self.heard.get().map_or(start, |heard| heard.max(start)).elapsed() >= limits.silence
+        } else {
+            start.elapsed() >= limits.headers
+        };
+        part || start.elapsed() >= limits.total
+    }
+}
+
 /// Does `operation` on a non-blocking socket, pending while it would block. Nothing wakes the task:
 /// only for futures of `run_rest_server`, which polls again
 async fn when_ready<T>(activity: &Activity, mut operation: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
@@ -286,7 +361,12 @@ async fn when_ready<T>(activity: &Activity, mut operation: impl FnMut() -> std::
 type NextConnection = std::io::Result<(std::net::TcpStream, std::net::SocketAddr)>;
 
 /// The next connection. After an error it waits a poll interval, without holding the other slots up, and tries again
-async fn accept<'a>(next_connection: &impl Fn() -> NextConnection, retry_after: core::time::Duration, activity: &'a Activity) -> StdThreadSocket<'a> {
+async fn accept<'a>(
+    next_connection: &impl Fn() -> NextConnection,
+    retry_after: core::time::Duration,
+    activity: &'a Activity,
+    arrival: &'a Arrival,
+) -> StdThreadSocket<'a> {
     loop {
         match when_ready(activity, next_connection).await {
             Ok((stream, _peer)) => {
@@ -296,7 +376,8 @@ async fn accept<'a>(next_connection: &impl Fn() -> NextConnection, retry_after: 
                 // Accepted streams don't inherit non-blocking mode on every platform. One that can't be set is dropped
                 if stream.set_nonblocking(true).is_ok() {
                     activity.open.set(activity.open.get() + 1);
-                    return StdThreadSocket { stream, activity };
+                    arrival.start_over();
+                    return StdThreadSocket { stream, activity, arrival };
                 }
             }
             Err(error) => {
@@ -397,15 +478,24 @@ fn route_brain_visualizer_startup<R: picoserve::routing::PathRouter>(
 /// Marker paired with [`StdThreadTimer`] and [`StdThreadSocket`].
 struct StdThreadRuntime;
 
-/// Ready once the duration has passed. Nothing wakes the task: only for futures of `run_rest_server`, which
-/// polls again within its sleep
+/// Ready once the duration has passed, and the wait for a request once [`Arrival::overdue`] says so. Nothing
+/// wakes the task: only for futures of `run_rest_server`, which polls again within its sleep
 #[derive(Clone, Copy)]
-struct StdThreadTimer;
+struct StdThreadTimer<'a> {
+    arrival: &'a Arrival,
+    limits: ArrivalLimits,
+}
 
-impl picoserve::time::Timer<StdThreadRuntime> for StdThreadTimer {
+impl picoserve::time::Timer<StdThreadRuntime> for StdThreadTimer<'_> {
     fn delay(&self, duration: picoserve::time::Duration) -> impl Future<Output = ()> {
-        let end = std::time::Instant::now() + core::time::Duration::from_millis(duration.as_millis());
-        poll_fn(move |_| if std::time::Instant::now() >= end { Poll::Ready(()) } else { Poll::Pending })
+        let start = std::time::Instant::now();
+        let request = duration == CONFIG.timeouts.read_request;
+        let fixed = core::time::Duration::from_millis(duration.as_millis());
+        let timer = *self;
+        poll_fn(move |_| {
+            let over = if request { timer.arrival.overdue(start, timer.limits) } else { start.elapsed() >= fixed };
+            if over { Poll::Ready(()) } else { Poll::Pending }
+        })
     }
 }
 //endregion
@@ -445,6 +535,7 @@ impl picoserve::io::Error for StdThreadIoError {
 struct StdThreadSocket<'a> {
     stream: std::net::TcpStream,
     activity: &'a Activity,
+    arrival: &'a Arrival,
 }
 
 impl Drop for StdThreadSocket<'_> {
@@ -465,7 +556,7 @@ impl picoserve::io::Socket<StdThreadRuntime> for StdThreadSocket<'_> {
         Self: 'a;
 
     fn split(&mut self) -> (Self::ReadHalf<'_>, Self::WriteHalf<'_>) {
-        let half = || StdThreadHalf { stream: &self.stream, activity: self.activity };
+        let half = || StdThreadHalf { stream: &self.stream, activity: self.activity, arrival: self.arrival };
         (half(), half())
     }
 
@@ -501,6 +592,7 @@ impl picoserve::io::Socket<StdThreadRuntime> for StdThreadSocket<'_> {
 struct StdThreadHalf<'a> {
     stream: &'a std::net::TcpStream,
     activity: &'a Activity,
+    arrival: &'a Arrival,
 }
 
 impl StdThreadHalf<'_> {
@@ -524,7 +616,9 @@ impl picoserve::io::ErrorType for StdThreadHalf<'_> {
 impl picoserve::io::Read for StdThreadHalf<'_> {
     async fn read(&mut self, buf: &mut [u8]) -> Result<usize, Self::Error> {
         let mut stream = self.stream;
-        when_ready(self.activity, || std::io::Read::read(&mut stream, buf)).await.map_err(StdThreadIoError)
+        let read = when_ready(self.activity, || std::io::Read::read(&mut stream, buf)).await.map_err(StdThreadIoError)?;
+        self.arrival.take(&buf[..read]);
+        Ok(read)
     }
 }
 
@@ -560,6 +654,8 @@ impl picoserve::io::Write for StdThreadHalf<'_> {
 mod tests {
     use super::*;
     use crate::basis::parallelism::block_on_thread;
+    use crate::feagi_interop::tests::common::{start_counting_coffee_shop, ShopGroup};
+    use crate::test_ports as ports;
     use picoserve::routing::get;
     use std::io::{Read, Write};
     use std::net::{TcpListener, TcpStream};
@@ -603,7 +699,7 @@ mod tests {
             let _requester = requester;
             // Before the server's first try
             let start = Instant::now();
-            scope.spawn(|| block_on_thread(run_rest_server(next, requests, Duration::from_millis(50), router)));
+            scope.spawn(|| block_on_thread(run_rest_server(next, requests, Duration::from_millis(50), ARRIVAL_LIMITS, router)));
             let answer = answer(request(address));
             assert!(answer.starts_with("HTTP/1.1 200 "), "{answer:?}");
             // Each of the 4 slots waits out each of its failures, so 12 of them take 3 waits
@@ -623,7 +719,7 @@ mod tests {
         let router = picoserve::Router::new().route("/", get(|| async { "here" }));
         std::thread::scope(|scope| {
             let _requester = requester;
-            scope.spawn(|| block_on_thread(run_rest_server(next, requests, Duration::from_secs(2), router)));
+            scope.spawn(|| block_on_thread(run_rest_server(next, requests, Duration::from_secs(2), ARRIVAL_LIMITS, router)));
             let mut stream = TcpStream::connect(address).unwrap();
             stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
             // The first try is made before the connection is there, the next one a poll interval later
@@ -642,7 +738,7 @@ mod tests {
             for interval in [Duration::ZERO, Duration::from_millis(20)] {
                 let (requester, requests) = FeagiRequestResponseChannelsAllocBackend::create_channels(REQUEST_QUEUE_CAPACITY);
                 let router = picoserve::Router::new().route("/", get(|| async { "here" }));
-                let handle = FeagiStdThreadSpawner.spawn_worker(move || run_rest_server(failure, requests, interval, router)).unwrap();
+                let handle = FeagiStdThreadSpawner.spawn_worker(move || run_rest_server(failure, requests, interval, ARRIVAL_LIMITS, router)).unwrap();
                 let mut server: StdRestServerWorker = FeagiWorker::new(requester, handle);
                 std::thread::sleep(Duration::from_millis(100));
                 let start = Instant::now();
@@ -653,5 +749,109 @@ mod tests {
                 assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
             }
         }
+    }
+
+    fn connect(address: &str, sent: &str) -> TcpStream {
+        let mut stream = TcpStream::connect(address).expect("server accepts connections");
+        stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        stream.write_all(sent.as_bytes()).unwrap();
+        stream
+    }
+
+    const ORDER: &str = "GET /shops/downtown/orders/7 HTTP/1.1\r\nHost: localhost\r\n\r\n";
+
+    const LATE: &str = "The data didn't arrive in time, so nothing was changed. Check your connection, then try again";
+
+    /// The head of a stock change whose body is `length` bytes long
+    fn stock_head(length: usize) -> String {
+        format!("PUT /shops/downtown/stock HTTP/1.1\r\nHost: localhost\r\nContent-Length: {length}\r\n\r\n")
+    }
+
+    /// Sends a byte now and then until the server answers, and gives that answer
+    fn trickle(mut stream: TcpStream, every: Duration) -> String {
+        stream.set_read_timeout(Some(every)).unwrap();
+        let start = Instant::now();
+        let mut answer = [0u8; 512];
+        loop {
+            assert!(start.elapsed() < Duration::from_secs(20), "no answer");
+            let _ = stream.write_all(b" ");
+            match stream.read(&mut answer) {
+                // The answer comes in more than one piece
+                Ok(read) if read > 0 => {
+                    let mut all = String::from_utf8_lossy(&answer[..read]).into_owned();
+                    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                    let _ = stream.read_to_string(&mut all);
+                    return all;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn a_body_may_take_long_while_it_keeps_coming() {
+        let address = &ports::free_address().to_string();
+        let (group, configurables, responder_thread, answered) = start_counting_coffee_shop("downtown");
+        let mut server = StdRestServerBuilder::<ShopGroup>::new(address.parse().unwrap());
+        server.max_body_len = Some(8192);
+        server.arrival_limits = ArrivalLimits { headers: Duration::from_secs(1), silence: Duration::from_secs(1), total: Duration::from_secs(4) };
+        let (mut server, ()) = server.build_worker(&FeagiStdThreadSpawner, (group, configurables)).expect("REST server starts");
+
+        // A short body, which fits the request buffer, and a long one, which doesn't
+        for padding in [0, 4000] {
+            let body = format!("{}{}", " ".repeat(padding), "{\"mocha\":5}");
+            let start = Instant::now();
+            let mut slow = connect(address, &stock_head(body.len()));
+            for piece in body.as_bytes().chunks(body.len().div_ceil(8)) {
+                std::thread::sleep(Duration::from_millis(250));
+                slow.write_all(piece).unwrap();
+                // Others are answered meanwhile
+                let other = answer(connect(address, ORDER));
+                assert!(other.starts_with("HTTP/1.1 200 "), "{other}");
+            }
+            let done = answer(slow);
+            assert!(done.starts_with("HTTP/1.1 200 "), "{done}");
+            assert!(start.elapsed() > Duration::from_secs(1), "{:?}", start.elapsed());
+
+            // One that stops coming, with and without a first part of the body
+            for sent in [0, padding / 2 + 1] {
+                let before = answered.load(Ordering::SeqCst);
+                let start = Instant::now();
+                let silent = connect(address, &format!("{}{}", stock_head(body.len()), &body[..sent]));
+                let late = answer(silent);
+                assert!(late.starts_with("HTTP/1.1 408 ") && late.contains(LATE), "{late}");
+                assert!(start.elapsed() >= Duration::from_secs(1), "{:?}", start.elapsed());
+                assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
+                assert_eq!(answered.load(Ordering::SeqCst), before);
+            }
+        }
+
+        // One that never pauses long, but never ends
+        let before = answered.load(Ordering::SeqCst);
+        let start = Instant::now();
+        let late = trickle(connect(address, &stock_head(6000)), Duration::from_millis(200));
+        assert!(late.starts_with("HTTP/1.1 408 ") && late.contains(LATE), "{late}");
+        assert!(start.elapsed() >= Duration::from_secs(4), "{:?}", start.elapsed());
+        assert!(start.elapsed() < Duration::from_secs(6), "{:?}", start.elapsed());
+        assert_eq!(answered.load(Ordering::SeqCst), before);
+
+        // Headers that never end have the time of their own, silent or not: the connection is closed
+        let start = Instant::now();
+        let mut unfinished = connect(address, "PUT /shops/downtown/stock HTTP/1.1\r\nX-Slow: ");
+        unfinished.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+        let mut byte = [0u8; 1];
+        loop {
+            assert!(start.elapsed() < Duration::from_secs(3), "the headers were not ended");
+            let _ = unfinished.write_all(b"a");
+            match unfinished.read(&mut byte) {
+                Err(error) if matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+                _ => break,
+            }
+        }
+        assert!(start.elapsed() >= Duration::from_secs(1), "{:?}", start.elapsed());
+
+        block_on_thread(server.stop()).expect("REST server acknowledges stopping");
+        server.join().expect("REST server worker did not panic");
+        responder_thread.join().unwrap();
     }
 }
